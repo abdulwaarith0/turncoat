@@ -75,3 +75,15 @@ fn missing_dir_exits_two() {
         .unwrap();
     assert_eq!(out.status.code(), Some(2));
 }
+
+#[test]
+fn import_chain_is_printed() {
+    let out = run("deep-install-chain", &["--no-color"]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains(
+            "lib/net.js:3  (reached from: main, postinstall; chain: scripts/setup.js -> lib/util.js -> lib/net.js)"
+        ),
+        "{stdout}"
+    );
+}
