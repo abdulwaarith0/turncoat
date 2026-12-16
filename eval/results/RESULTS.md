@@ -12,7 +12,7 @@ detected when turncoat reports a finding at or above the threshold; HIGH is the 
 - analyzed: 1373
 - skipped (no clean baseline or extraction problem): 75
 - **detected at HIGH or above: 1228/1373 (89.4%)**
-- detected at MEDIUM or above: 1369/1373 (99.7%)
+- detected at MEDIUM or above: 1371/1373 (99.9%)
 
 Skipped, by reason:
 
@@ -26,7 +26,7 @@ Skipped, by reason:
 | 2024-12-03 | 1 | 0 (0.0%) | 1 (100.0%) |
 | 2024-12-20 | 10 | 10 (100.0%) | 10 (100.0%) |
 | 2025-03-20 | 1 | 0 (0.0%) | 0 (0.0%) |
-| 2025-04-21 | 5 | 1 (20.0%) | 3 (60.0%) |
+| 2025-04-21 | 5 | 1 (20.0%) | 5 (100.0%) |
 | 2025-06-06 | 1 | 1 (100.0%) | 1 (100.0%) |
 | 2025-06-07 | 17 | 17 (100.0%) | 17 (100.0%) |
 | 2025-06-24 | 1 | 0 (0.0%) | 0 (0.0%) |
@@ -88,32 +88,32 @@ Mean per-wave detection at HIGH+: 85.3% over 45 waves.
 
 | Package | Version | Baseline | Discovered | Max | Findings (MEDIUM+) |
 |---|---|---|---|---|---|
-| `@solana/web3.js` | 1.95.7 | 1.95.5 | 2024-12-03 | medium | medium behavior.added.net.host |
+| `@solana/web3.js` | 1.95.7 | 1.95.5 | 2024-12-03 | medium | medium behavior.added.net.host; medium behavior.added.net.host; medium behavior.added.net.host; medium behavior.added.net.host |
 | `@rxap/ngx-bootstrap` | 19.0.3 | 19.0.3-dev.0 | 2025-03-20 | info | none |
-| `xrpl` | 4.2.1 | 4.2.0 | 2025-04-21 | info | none |
-| `xrpl` | 4.2.2 | 4.2.0 | 2025-04-21 | info | none |
-| `xrpl` | 4.2.3 | 4.2.0 | 2025-04-21 | medium | medium behavior.added.net.host |
-| `xrpl` | 4.2.4 | 4.2.0 | 2025-04-21 | medium | medium behavior.added.net.host |
+| `xrpl` | 4.2.1 | 4.2.0 | 2025-04-21 | medium | medium behavior.added.net.host |
+| `xrpl` | 4.2.2 | 4.2.0 | 2025-04-21 | medium | medium behavior.added.net.host |
+| `xrpl` | 4.2.3 | 4.2.0 | 2025-04-21 | medium | medium behavior.added.net.host; medium behavior.added.net.host |
+| `xrpl` | 4.2.4 | 4.2.0 | 2025-04-21 | medium | medium behavior.added.net.host; medium behavior.added.net.host |
 | `@rxap/ngx-bootstrap` | 19.0.4 | 19.0.4-dev.1 | 2025-06-24 | info | none |
 | `@coveops/abi` | 2.0.1 | 2.0.0 | 2025-09-09 | medium | medium behavior.added.code.obfuscated; medium behavior.added.code.obfuscated |
-| `@thangved/callback-window` | 1.1.4 | 1.1.3-0 | 2025-09-14 | medium | medium behavior.added.net.outbound; medium behavior.added.code.dynamic; medium behavior.added.code.dynamic; medium behavior.added.net.outbound |
-| `@tnf-dev/api` | 1.0.8 | 1.0.7 | 2025-09-14 | medium | medium behavior.added.net.outbound; medium behavior.added.code.dynamic; medium behavior.added.code.dynamic; medium behavior.added.net.outbound |
-| `@tnf-dev/core` | 1.0.8 | 1.0.7 | 2025-09-14 | medium | medium behavior.added.code.dynamic; medium behavior.added.code.dynamic; medium behavior.added.net.outbound |
-| `@tnf-dev/js` | 1.0.8 | 1.0.7 | 2025-09-14 | medium | medium behavior.added.net.outbound; medium behavior.added.code.dynamic; medium behavior.added.code.dynamic; medium behavior.added.net.outbound |
-| `@tnf-dev/mui` | 1.0.8 | 1.0.7 | 2025-09-14 | medium | medium behavior.added.net.outbound; medium behavior.added.code.dynamic; medium behavior.added.code.dynamic; medium behavior.added.net.outbound |
-| `@tnf-dev/react` | 1.0.8 | 1.0.7 | 2025-09-14 | medium | medium behavior.added.net.outbound; medium behavior.added.code.dynamic; medium behavior.added.net.outbound |
-| `airchief` | 0.3.1 | 0.3.0 | 2025-09-14 | medium | medium behavior.added.net.outbound; medium behavior.added.code.dynamic; medium behavior.added.code.dynamic; medium behavior.added.net.outbound |
-| `airpilot` | 0.8.8 | 0.8.7 | 2025-09-14 | medium | medium behavior.added.net.outbound; medium behavior.added.code.dynamic; medium behavior.added.code.dynamic; medium behavior.added.net.outbound |
-| `html-to-base64-image` | 1.0.2 | 1.0.1 | 2025-09-14 | medium | medium behavior.added.net.outbound; medium behavior.added.code.dynamic; medium behavior.added.code.dynamic; medium behavior.added.net.outbound |
-| `json-rules-engine-simplified` | 0.2.1 | 0.2.0 | 2025-09-14 | medium | medium behavior.added.net.outbound; medium behavior.added.code.dynamic; medium behavior.added.code.dynamic; medium behavior.added.net.outbound |
-| `jumpgate` | 0.0.2 | 0.0.1 | 2025-09-14 | medium | medium behavior.added.net.outbound; medium behavior.added.code.dynamic; medium behavior.added.code.dynamic; medium behavior.added.net.outbound |
-| `mcp-knowledge-base` | 0.0.2 | 0.0.1 | 2025-09-14 | medium | medium behavior.added.net.outbound; medium behavior.added.code.dynamic; medium behavior.added.code.dynamic; medium behavior.added.net.outbound |
-| `mcp-knowledge-graph` | 1.2.1 | 1.2.0 | 2025-09-14 | medium | medium behavior.added.net.outbound; medium behavior.added.code.dynamic; medium behavior.added.code.dynamic; medium behavior.added.net.outbound |
-| `oradm-to-sqlz` | 1.1.2 | 1.1.1 | 2025-09-14 | medium | medium behavior.added.net.outbound; medium behavior.added.code.dynamic; medium behavior.added.code.dynamic; medium behavior.added.net.outbound |
-| `react-complaint-image` | 0.0.32 | 0.0.31 | 2025-09-14 | medium | medium behavior.added.net.outbound; medium behavior.added.code.dynamic; medium behavior.added.net.outbound |
-| `react-jsonschema-form-conditionals` | 0.3.18 | 0.3.17 | 2025-09-14 | medium | medium behavior.added.net.outbound; medium behavior.added.code.dynamic; medium behavior.added.net.outbound |
-| `thangved-react-grid` | 1.0.3 | 1.0.2 | 2025-09-14 | medium | medium behavior.added.net.outbound; medium behavior.added.code.dynamic; medium behavior.added.code.dynamic; medium behavior.added.net.outbound |
-| `tvi-cli` | 0.1.5 | 0.1.4 | 2025-09-14 | medium | medium behavior.added.code.dynamic; medium behavior.added.code.dynamic; medium behavior.added.net.outbound |
+| `@thangved/callback-window` | 1.1.4 | 1.1.3-0 | 2025-09-14 | medium | medium npm.hook-lookalike.added; medium behavior.added.net.outbound; medium behavior.added.code.dynamic; medium behavior.added.code.dynamic |
+| `@tnf-dev/api` | 1.0.8 | 1.0.7 | 2025-09-14 | medium | medium npm.hook-lookalike.added; medium behavior.added.net.outbound; medium behavior.added.code.dynamic; medium behavior.added.code.dynamic |
+| `@tnf-dev/core` | 1.0.8 | 1.0.7 | 2025-09-14 | medium | medium npm.hook-lookalike.added; medium behavior.added.code.dynamic; medium behavior.added.code.dynamic; medium behavior.added.net.outbound |
+| `@tnf-dev/js` | 1.0.8 | 1.0.7 | 2025-09-14 | medium | medium npm.hook-lookalike.added; medium behavior.added.net.outbound; medium behavior.added.code.dynamic; medium behavior.added.code.dynamic |
+| `@tnf-dev/mui` | 1.0.8 | 1.0.7 | 2025-09-14 | medium | medium npm.hook-lookalike.added; medium behavior.added.net.outbound; medium behavior.added.code.dynamic; medium behavior.added.code.dynamic |
+| `@tnf-dev/react` | 1.0.8 | 1.0.7 | 2025-09-14 | medium | medium npm.hook-lookalike.added; medium behavior.added.net.outbound; medium behavior.added.code.dynamic; medium behavior.added.net.outbound |
+| `airchief` | 0.3.1 | 0.3.0 | 2025-09-14 | medium | medium npm.hook-lookalike.added; medium behavior.added.net.outbound; medium behavior.added.code.dynamic; medium behavior.added.code.dynamic |
+| `airpilot` | 0.8.8 | 0.8.7 | 2025-09-14 | medium | medium npm.hook-lookalike.added; medium behavior.added.net.outbound; medium behavior.added.code.dynamic; medium behavior.added.code.dynamic |
+| `html-to-base64-image` | 1.0.2 | 1.0.1 | 2025-09-14 | medium | medium npm.hook-lookalike.added; medium behavior.added.net.outbound; medium behavior.added.code.dynamic; medium behavior.added.code.dynamic |
+| `json-rules-engine-simplified` | 0.2.1 | 0.2.0 | 2025-09-14 | medium | medium npm.hook-lookalike.added; medium behavior.added.net.outbound; medium behavior.added.code.dynamic; medium behavior.added.code.dynamic |
+| `jumpgate` | 0.0.2 | 0.0.1 | 2025-09-14 | medium | medium npm.hook-lookalike.added; medium behavior.added.net.outbound; medium behavior.added.code.dynamic; medium behavior.added.code.dynamic |
+| `mcp-knowledge-base` | 0.0.2 | 0.0.1 | 2025-09-14 | medium | medium npm.hook-lookalike.added; medium behavior.added.net.outbound; medium behavior.added.code.dynamic; medium behavior.added.code.dynamic |
+| `mcp-knowledge-graph` | 1.2.1 | 1.2.0 | 2025-09-14 | medium | medium npm.hook-lookalike.added; medium behavior.added.net.outbound; medium behavior.added.code.dynamic; medium behavior.added.code.dynamic |
+| `oradm-to-sqlz` | 1.1.2 | 1.1.1 | 2025-09-14 | medium | medium npm.hook-lookalike.added; medium behavior.added.net.outbound; medium behavior.added.code.dynamic; medium behavior.added.code.dynamic |
+| `react-complaint-image` | 0.0.32 | 0.0.31 | 2025-09-14 | medium | medium npm.hook-lookalike.added; medium behavior.added.net.outbound; medium behavior.added.code.dynamic; medium behavior.added.net.outbound |
+| `react-jsonschema-form-conditionals` | 0.3.18 | 0.3.17 | 2025-09-14 | medium | medium npm.hook-lookalike.added; medium behavior.added.net.outbound; medium behavior.added.code.dynamic; medium behavior.added.net.outbound |
+| `thangved-react-grid` | 1.0.3 | 1.0.2 | 2025-09-14 | medium | medium npm.hook-lookalike.added; medium behavior.added.net.outbound; medium behavior.added.code.dynamic; medium behavior.added.code.dynamic |
+| `tvi-cli` | 0.1.5 | 0.1.4 | 2025-09-14 | medium | medium npm.hook-lookalike.added; medium behavior.added.code.dynamic; medium behavior.added.code.dynamic; medium behavior.added.net.outbound |
 | `axios` | 1.14.1 | 1.14.0 | 2026-03-31 | medium | medium npm.dependency.added |
 | `mgc` | 1.2.1 | 0.0.1-security | 2026-04-02 | medium | medium npm.dependency.added; medium npm.dependency.added; medium npm.dependency.added; medium npm.dependency.added |
 | `@mastra/acp` | 0.2.2 | 0.2.2-alpha.0 | 2026-06-17 | medium | medium npm.dependency.added |
@@ -234,4 +234,4 @@ Mean per-wave detection at HIGH+: 85.3% over 45 waves.
 | `create-mastra` | 1.13.1 | 1.13.0 | 2026-06-17 | medium | medium npm.dependency.added |
 | `mastra` | 1.13.1 | 1.13.0 | 2026-06-17 | medium | medium npm.dependency.added |
 
-Timing: median 214 ms, p95 728 ms per diff (offline, release build).
+Timing: median 208 ms, p95 718 ms per diff (offline, release build).
