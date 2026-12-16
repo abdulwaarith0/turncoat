@@ -258,6 +258,30 @@ const HTTP_CLIENTS: &[&str] = &[
     "phin",
     "ky",
 ];
+/// What an HTTP client exports that makes requests, or makes a client that does (`create`,
+/// `extend`, `defaults`: `const api = axios.create()` is how most code reaches `api.post`).
+/// Anything else (`axios.interceptors`, `axios.isCancel`, an `on` of an unrelated object
+/// that a minifier happened to name like the client) is not a request.
+const CLIENT_REQUEST_FNS: &[&str] = &[
+    "default",
+    "request",
+    "get",
+    "post",
+    "put",
+    "patch",
+    "delete",
+    "del",
+    "head",
+    "options",
+    "fetch",
+    "stream",
+    "postForm",
+    "putForm",
+    "patchForm",
+    "create",
+    "extend",
+    "defaults",
+];
 const GLOBAL_OBJECTS: &[&str] = &["globalThis", "global", "window", "self"];
 
 /// Map `module.export` to a capability. `export` is `default` for calling the module itself.
@@ -278,7 +302,7 @@ fn classify(module: &str, export: &str) -> Option<(Capability, String)> {
             hit(Capability::NetOutbound)
         }
         "vm" if VM_FNS.contains(&export) => hit(Capability::CodeDynamic),
-        _ if HTTP_CLIENTS.contains(&module) => {
+        _ if HTTP_CLIENTS.contains(&module) && CLIENT_REQUEST_FNS.contains(&export) => {
             let api = if export == "default" {
                 format!("{module}()")
             } else {
@@ -1072,6 +1096,25 @@ mod tests {
         ] {
             assert!(sends(src).is_empty(), "{src}");
         }
+    }
+
+    #[test]
+    fn http_client_members_that_are_not_requests() {
+        // A minified bundle: `d` is axios here, and unrelated objects elsewhere.
+        let src = "var d = require('axios');\nd.on('x'); d.features; d.note = 1;\n\
+                   d.interceptors.request.use(f); d.isCancel(e);";
+        assert!(apis(src).is_empty(), "{:?}", apis(src));
+        // Making a client still counts, as do requests by any name.
+        let src = "import got from 'got';\nimport { request } from 'undici';\n\
+                   const api = axios.create(); got.extend({}); request(u);";
+        assert_eq!(
+            apis(&format!("import axios from 'axios';\n{src}")),
+            vec![
+                "net.outbound axios.create",
+                "net.outbound got.extend",
+                "net.outbound undici.request"
+            ]
+        );
     }
 
     #[test]
