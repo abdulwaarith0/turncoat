@@ -83,7 +83,7 @@ Misses at HIGH, by cause (248):
 
 | Samples | Wave | Cause | Planned fix |
 |---|---|---|---|
-| 117 | 2026-06-17 (`@mastra/*`) | payload lives in a new registry dependency, `easy-day-js` (a `dayjs` look-alike) | analyze new dependencies' own code (lockfile mode, M3); look-alike name check |
+| 117 | 2026-06-17 (`@mastra/*`) | payload lives in a new registry dependency, `easy-day-js` (a `dayjs` look-alike) | **fixed**, see Fix 4 |
 | 60 | 2026-05-11 (`@tanstack/*`) | new optional dependency from a **GitHub commit**; git deps run their build script on install | **fixed**, see Fix 1 |
 | 18 | 2025-09-14 (Shai-Hulud 1) | hook spelled `postInstall`. **Tested: npm 10.9 and yarn 1.22 don't run it** (exact names only; pnpm 11 runs no dependency scripts unapproved), so the payload never runs on install. Not a real miss | explained, see Fix 3 |
 | 18 | 2025-09-08/09 (chalk/debug, duckdb) | obfuscated browser wallet drainer that *wraps* `fetch`/`XMLHttpRequest` instead of calling them: zero findings | **fixed**, see Fix 2 (1 left: see below) |
@@ -153,6 +153,48 @@ Lookalike fired on all 24 `postInstall` samples of that wave. Lost 0; 30 benign 
 
 Excluding the 18 samples whose payload cannot run on install, HIGH detection is
 1,228 / 1,355 (90.6%).
+
+### Fix 4: look inside new dependencies
+
+When a release adds a registry dependency, turncoat now resolves the version npm would install
+(npm-pick-manifest's rules: dist-tag, else `latest` if it satisfies, else the highest match,
+non-deprecated first; ranges via `nodejs-semver`), downloads it with the same hash check and
+limits, and reports what its install hooks run, one level deep. Decided severities:
+
+- a new dependency's install script is HIGH; a standard native-build helper (`node-gyp-build`,
+  `prebuild-install`, a `binding.gyp`, ...) is MEDIUM;
+- what that install code does is capped at HIGH: the dependency arrives with this behavior
+  rather than changing, so CRITICAL stays for a package's own code turning;
+- `npm.dependency.taken-down` (HIGH): every version of the new dependency is npm's
+  `0.0.1-security` placeholder, i.e. npm removed it as malware. Live today this is what the
+  axios 1.14.1 diff shows for `plain-crypto-js`;
+- a dependency that can't be fetched or resolved is LOW with the reason, never a failed diff;
+  at most 25 new dependencies per diff (`--no-new-deps` turns the check off).
+
+npm has removed both malicious dependencies, so the eval serves them from a mirror on the
+offline container's loopback: the real version lists, plus the dataset's own copies
+(`samples/npm/malicious_intent`, decrypted in memory) in place of the placeholders. The
+takedown rule therefore never fires in the eval; detection comes from the code.
+
+| | Before | After |
+|---|---|---|
+| HIGH or above | 1,228 (89.4%) | **1,346 (98.0%)** |
+| MEDIUM or above | 1,371 (99.9%) | 1,371 (99.9%) |
+
+- Gained 118: all 117 of the Mastra wave (`easy-day-js@1.11.22`: postinstall, obfuscated
+  install code, request to `23.254.164.92`) and axios 1.14.1 (`plain-crypto-js@4.2.1`:
+  postinstall). Lost 0; no other sample changed severity. 257 samples add some dependency.
+- Version choice matters: `easy-day-js@1.11.21`, published a day earlier, is a clean copy of
+  dayjs with no install script. Resolution picks 1.11.22 because the range is `^1.11.21`.
+- False-alarm check: on the 30 benign bumps the check adds nothing. typescript 7 adds 20
+  platform packages, vite and bcrypt one each; all were downloaded and none has an install
+  script. A release adding a package like esbuild (downloads a binary on install) is HIGH by
+  design: that is the same mechanism an attacker uses, and worth a look before upgrading.
+
+Excluding the 18 samples whose payload cannot run on install, HIGH detection is
+1,346 / 1,355 (99.3%). Left at HIGH: xrpl 4.2.1-4.2.4 and `@solana/web3.js` 1.95.7 (key
+theft to a new host from code that already talks to the network; MEDIUM today), `@coveops/abi`
+(CDN loader), `mgc` (baseline is a placeholder), `@rxap/ngx-bootstrap` (not yet examined).
 
 ## Next
 
