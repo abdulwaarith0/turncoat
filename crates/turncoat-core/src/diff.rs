@@ -39,6 +39,8 @@ pub struct PackageAnalysis {
     pub dependencies: BTreeMap<String, (String, String)>,
     /// Present when the package came from a registry.
     pub registry: Option<RegistryInfo>,
+    /// Scripts that look like install hooks but don't run: (name, hook, command).
+    pub hook_lookalikes: Vec<(String, String, String)>,
 }
 
 /// Facts only the registry knows: who published, and how.
@@ -66,6 +68,7 @@ pub fn analyze_npm_with(
         .ok_or_else(|| Error::BadManifest("no package.json at the package root".into()))?;
     let manifest = Manifest::parse(manifest_bytes)?;
     let hooks = npm::hooks(&manifest, tree);
+    let hook_lookalikes = npm::hook_lookalikes(&manifest);
     let entries = npm::entry_tiers(&manifest, &hooks, tree);
 
     let unparsed = || JsAnalysis {
@@ -159,6 +162,7 @@ pub fn analyze_npm_with(
             name: manifest.name,
             version: manifest.version,
         },
+        hook_lookalikes,
         hooks,
         files,
         dependencies: manifest.dependencies,
@@ -260,6 +264,20 @@ fn command_facts(command: &str) -> Vec<Fact> {
 pub fn diff_npm(old: &PackageAnalysis, new: &PackageAnalysis) -> Report {
     let mut findings = Vec::new();
     diff_hooks(old, new, &mut findings);
+    for look in &new.hook_lookalikes {
+        if !old.hook_lookalikes.contains(look) {
+            let (name, hook, command) = look;
+            findings.push(meta_finding(
+                "npm.hook-lookalike.added",
+                Severity::Medium,
+                Change::Added,
+                format!(
+                    "New script `{name}` is named like the install hook `{hook}` but with different letter case: npm and yarn match names exactly, so it does not run on install, but it looks intended to"
+                ),
+                Some(command.clone()),
+            ));
+        }
+    }
     diff_dependencies(old, new, &mut findings);
     diff_registry(old, new, &mut findings);
     let files = diff_files(old, new, &mut findings);
