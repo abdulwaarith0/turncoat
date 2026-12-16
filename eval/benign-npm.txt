@@ -1,0 +1,35 @@
+# Real npm version bumps that must stay quiet (no finding at or above the allowed severity).
+# Format: <name>@<old>..<new> [max-allowed-severity]  (default: medium)
+# Picked 2026-12-16: latest two stable versions of popular packages, incl. native/install-script ones.
+# Any entry allowed above medium must say why.
+
+react@19.3.0..19.3.1
+react-dom@19.3.0..19.3.1
+lodash@4.18.0..4.18.1
+express@5.2.1..5.3.0
+axios@1.21.0..1.21.1
+chalk@6.0.0..6.0.1
+commander@15.0.0..15.1.0
+debug@4.4.1..4.4.3
+typescript@6.0.3..7.0.2 high  # TS 7 is the native rewrite: import-time code now spawns the compiler binary (true positive)
+esbuild@0.28.1..0.28.2
+vite@8.3.8..8.4.0
+webpack@5.112.2..5.113.0
+eslint@10.15.0..10.16.0
+prettier@3.10.0..3.10.1
+jest@30.5.1..30.5.2
+next@16.4.5..16.4.6
+@babel/core@8.1.3..8.1.4
+uuid@14.0.2..14.0.3
+semver@7.8.5..7.8.6
+yargs@18.1.0..18.2.0
+dotenv@18.0.9..18.0.10
+zod@4.6.6..4.6.7
+rollup@4.69.0..4.69.1
+sharp@0.35.5..0.35.6
+puppeteer@25.18.1..25.19.0
+bcrypt@5.1.1..6.0.0
+sqlite3@5.1.7..6.0.1
+@swc/core@1.16.21..1.16.22
+node-gyp@13.0.2..13.1.0
+nodemon@3.1.13..3.1.14
