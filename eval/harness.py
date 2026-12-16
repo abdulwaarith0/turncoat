@@ -11,6 +11,8 @@ Phases (each is a separate container run):
   analyze     network OFF, read-only data: extract each sample to a noexec tmpfs, diff it against
               its clean predecessor with turncoat, record findings, delete it. turncoat's only
               registry is a mirror on the container's loopback (see `Mirror`).
+  benign      network ON, no samples opened: diff each clean baseline against the clean version
+              before it (~1,000 real updates) to measure false alarms into /out/benign.jsonl.
   report      no data needed: summarize /out/results.jsonl into /out/RESULTS.md.
 
 Nothing here executes package code. Samples never leave the container's tmpfs in plain form.
@@ -29,6 +31,7 @@ import tarfile
 import tempfile
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 import urllib.parse
 import urllib.request
 import zipfile
@@ -293,6 +296,48 @@ def cmd_fetch_deps():
         json.dump(overlay, f, indent=1)
     log(f"dataset copies of malicious dependencies: {len(overlay)} zips for {len(wanted)} names: "
         + ", ".join(wanted))
+
+
+# ------------------------------------------------------------------------------------------
+# benign
+# ------------------------------------------------------------------------------------------
+
+
+def cmd_benign():
+    """False alarms: each distinct clean baseline diffed against the clean version before it.
+    Both sides are registry versions the dataset doesn't list as malicious; no sample is opened."""
+    with open(os.path.join(DATASET, "samples/npm/manifest.json")) as f:
+        manifest = json.load(f)
+    with open(PLAN) as f:
+        plan = json.load(f)
+    pairs = []
+    for name, base in sorted({(s["name"], s["baseline"]) for s in plan if s["baseline"]}):
+        prior, _ = pick_baseline({"name": name, "version": base}, set(manifest.get(name) or []))
+        if prior:
+            pairs.append((name, prior, base))
+    log(f"{len(pairs)} clean updates")
+
+    def run(pair):
+        name, old, new = pair
+        # Own cache: version lists fetched here must not change what the analyze mirror serves.
+        p = subprocess.run(["turncoat", "diff", f"npm:{name}@{old}..{new}", "--format", "json",
+                            "--min-severity", "info"], capture_output=True, text=True,
+                           env={**os.environ, "TURNCOAT_CACHE": os.path.join(DATA, "benign-cache")})
+        rec = {"name": name, "old": old, "new": new}
+        if p.returncode == 2:
+            return {**rec, "status": "turncoat_error", "error": p.stderr.strip()[:300]}
+        findings = json.loads(p.stdout)["findings"]
+        top = max((SEVERITIES.index(f["severity"]) for f in findings), default=-1)
+        return {**rec, "status": "ok", "max_severity": SEVERITIES[top] if top >= 0 else None,
+                "findings": [{k: f.get(k) for k in ("severity", "rule", "tier", "file", "line", "message")}
+                             for f in findings if SEVERITIES.index(f["severity"]) >= 3][:40]}
+
+    with open(os.path.join(OUT, "benign.jsonl"), "w") as out, ThreadPoolExecutor(8) as pool:
+        for i, rec in enumerate(pool.map(run, pairs), 1):
+            out.write(json.dumps(rec) + "\n")
+            if i % 100 == 0:
+                log(f"  {i}/{len(pairs)}")
+    log("wrote /out/benign.jsonl")
 
 
 # ------------------------------------------------------------------------------------------
@@ -604,6 +649,23 @@ def cmd_report():
                   f"- detected at HIGH through a new dependency's install-time behavior: {len(via_dep)}",
                   f"- of those, detected *only* that way: {len(only_dep)}"]
 
+    benign_path = os.path.join(OUT, "benign.jsonl")
+    if os.path.exists(benign_path):
+        with open(benign_path) as f:
+            ben = [r for r in map(json.loads, f) if r.get("status") == "ok"]
+        flagged = [r for r in ben if r["max_severity"] and SEVERITIES.index(r["max_severity"]) >= 3]
+        brules = Counter()
+        for r in flagged:
+            brules.update({f["rule"] for f in r["findings"]})
+        lines += ["", "## False alarms on clean updates", "",
+                  "Each clean baseline diffed against the clean version before it (both from the",
+                  "registry, neither listed as malicious). Some of these HIGHs are real changes worth a",
+                  "look (a new install script is one); this counts them all as alarms.", "",
+                  f"- clean updates: {len(ben)}",
+                  f"- **flagged at HIGH or above: {len(flagged)} ({pct(len(flagged), len(ben))})**", "",
+                  "| Rule (HIGH+, once per update) | Updates |", "|---|---|"]
+        lines += [f"| `{rule}` | {n} |" for rule, n in brules.most_common()]
+
     misses = [r for r in ok if sev(r) < 3]
     lines += ["", "## Missed at HIGH", ""]
     if misses:
@@ -630,5 +692,6 @@ def pct(a, b):
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
     {"fetch": cmd_fetch, "probe": lambda: cmd_probe(*sys.argv[2:]), "newdeps": cmd_newdeps,
-     "fetch-deps": cmd_fetch_deps, "analyze": cmd_analyze, "report": cmd_report}.get(
-        cmd, lambda: sys.exit("usage: harness.py fetch|probe|newdeps|fetch-deps|analyze|report"))()
+     "fetch-deps": cmd_fetch_deps, "analyze": cmd_analyze, "benign": cmd_benign,
+     "report": cmd_report}.get(
+        cmd, lambda: sys.exit("usage: harness.py fetch|probe|newdeps|fetch-deps|analyze|benign|report"))()
