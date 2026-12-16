@@ -7,6 +7,7 @@
 use std::path::{Path, PathBuf};
 
 pub mod diff;
+pub mod graph;
 pub mod js;
 pub mod model;
 pub mod npm;
