@@ -93,7 +93,8 @@ fn refactor_that_moves_code_is_info_only() {
     assert!(
         r.findings
             .iter()
-            .all(|f| f.change == Change::Moved && f.tier == Some(Tier::Call))
+            // lib/b.js is reached from `main` through index.js, so it runs on import.
+            .all(|f| f.change == Change::Moved && f.tier == Some(Tier::Import))
     );
 }
 
@@ -109,4 +110,25 @@ fn hook_changed_to_curl() {
             "HIGH Added T0 behavior.added.net.host",
         ]
     );
+}
+
+#[test]
+fn install_tier_reaches_through_imports() {
+    let r = diff("deep-install-chain");
+    assert_eq!(
+        summary(&r, Severity::Low),
+        vec![
+            "CRITICAL Added T0 behavior.added.net.outbound",
+            "HIGH Added T0 behavior.added.net.host",
+            "HIGH Added T0 npm.install-hook.added",
+        ]
+    );
+    // lib/net.js is byte-identical to the old version: only its tier changed.
+    let net = &r.findings[0];
+    assert_eq!(net.file.as_deref(), Some("lib/net.js"));
+    assert_eq!(
+        net.via,
+        vec!["scripts/setup.js", "lib/util.js", "lib/net.js"]
+    );
+    assert_eq!(net.reached_from, vec!["main", "postinstall"]);
 }
