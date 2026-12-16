@@ -52,6 +52,9 @@ pub enum Capability {
     /// Hides what it does: machine-obfuscated, or pushed off-screen with whitespace.
     #[serde(rename = "code.obfuscated")]
     CodeObfuscated,
+    /// Sends program data to a host written into the code (`fetch('https://h/x', {body})`).
+    #[serde(rename = "net.send")]
+    NetSend,
 }
 
 impl Capability {
@@ -62,6 +65,7 @@ impl Capability {
             Capability::ExecProcess => "exec.process",
             Capability::CodeDynamic => "code.dynamic",
             Capability::CodeObfuscated => "code.obfuscated",
+            Capability::NetSend => "net.send",
         }
     }
 }
