@@ -84,11 +84,27 @@ Misses at HIGH, by cause (248):
 | Samples | Wave | Cause | Planned fix |
 |---|---|---|---|
 | 117 | 2026-06-17 (`@mastra/*`) | payload lives in a new registry dependency, `easy-day-js` (a `dayjs` look-alike) | analyze new dependencies' own code (lockfile mode, M3); look-alike name check |
-| 60 | 2026-05-11 (`@tanstack/*`) | new optional dependency from a **GitHub commit**; git deps run their build script on install | new git/URL dependency = HIGH |
+| 60 | 2026-05-11 (`@tanstack/*`) | new optional dependency from a **GitHub commit**; git deps run their build script on install | **fixed**, see Fix 1 |
 | 18 | 2025-09-14 (Shai-Hulud 1) | hook spelled `postInstall`; likely not run by npm (case-sensitive), unverified | flag hook-like script names |
 | 18 | 2025-09-08/09 (chalk/debug, duckdb) | obfuscated browser wallet drainer that *wraps* `fetch`/`XMLHttpRequest` instead of calling them: zero findings | detect newly obfuscated code; overriding network globals |
 | 17 | 2025-06-07 (gluestack) | obfuscated RAT: module names are computed, so no capability is visible | same obfuscation signal |
 | 18 | various | not yet examined | |
+
+### Fix 1: dependencies that skip the registry
+
+Dependency specs are classified the way npm reads them (registry range, `npm:` alias, git,
+tarball URL, local path). New: a new git/URL dependency is HIGH, a registry dependency moved to
+git/URL is HIGH, and a dependency re-pointed to a different package through an alias is HIGH.
+
+| | Before | After |
+|---|---|---|
+| HIGH or above | 1,125 (81.9%) | **1,192 (86.8%)** |
+| MEDIUM or above | 1,332 (97.0%) | 1,332 (97.0%) |
+
+- Gained 67 (60 from 2026-05-11, 7 from the neighboring 2026-05-12/19 waves), all through
+  `npm.dependency.added-unregistered`. Lost 0. No other sample changed severity.
+- False-alarm check: the 30 benign bumps stay quiet; of 993 distinct *clean* baseline versions
+  only 2 ship any git dependency at all, so a release *adding* one is rare.
 
 ## Next
 
