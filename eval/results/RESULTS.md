@@ -11,7 +11,7 @@ detected when turncoat reports a finding at or above the threshold; HIGH is the 
 - samples: 1448
 - analyzed: 1373
 - skipped (no clean baseline or extraction problem): 75
-- **detected at HIGH or above: 1125/1373 (81.9%)**
+- **detected at HIGH or above: 1192/1373 (86.8%)**
 - detected at MEDIUM or above: 1332/1373 (97.0%)
 
 Skipped, by reason:
@@ -56,10 +56,10 @@ Skipped, by reason:
 | 2026-04-22 | 2 | 2 (100.0%) | 2 (100.0%) |
 | 2026-04-23 | 1 | 1 (100.0%) | 1 (100.0%) |
 | 2026-04-29 | 4 | 4 (100.0%) | 4 (100.0%) |
-| 2026-05-11 | 159 | 99 (62.3%) | 159 (100.0%) |
-| 2026-05-12 | 4 | 1 (25.0%) | 4 (100.0%) |
+| 2026-05-11 | 159 | 159 (100.0%) | 159 (100.0%) |
+| 2026-05-12 | 4 | 4 (100.0%) | 4 (100.0%) |
 | 2026-05-14 | 1 | 0 (0.0%) | 0 (0.0%) |
-| 2026-05-19 | 51 | 47 (92.2%) | 51 (100.0%) |
+| 2026-05-19 | 51 | 51 (100.0%) | 51 (100.0%) |
 | 2026-06-01 | 16 | 16 (100.0%) | 16 (100.0%) |
 | 2026-06-03 | 3 | 3 (100.0%) | 3 (100.0%) |
 | 2026-06-04 | 40 | 40 (100.0%) | 40 (100.0%) |
@@ -69,7 +69,7 @@ Skipped, by reason:
 | 2026-10-05 | 1 | 1 (100.0%) | 1 (100.0%) |
 | 2026-10-08 | 1 | 1 (100.0%) | 1 (100.0%) |
 
-Mean per-wave detection at HIGH+: 72.0% over 45 waves.
+Mean per-wave detection at HIGH+: 74.7% over 45 waves.
 
 ## What fired on detected samples (HIGH+, once per sample)
 
@@ -80,6 +80,7 @@ Mean per-wave detection at HIGH+: 72.0% over 45 waves.
 | `behavior.added.exec.process` | 674 |
 | `behavior.added.net.outbound` | 538 |
 | `behavior.added.code.dynamic` | 392 |
+| `npm.dependency.added-unregistered` | 111 |
 | `npm.install-hook.changed` | 12 |
 
 ## Missed at HIGH
@@ -149,74 +150,7 @@ Mean per-wave detection at HIGH+: 72.0% over 45 waves.
 | `tvi-cli` | 0.1.5 | 0.1.4 | 2025-09-14 | medium | medium behavior.added.code.dynamic; medium behavior.added.code.dynamic; medium behavior.added.net.outbound |
 | `axios` | 1.14.1 | 1.14.0 | 2026-03-31 | medium | medium npm.dependency.added |
 | `mgc` | 1.2.1 | 0.0.1-security | 2026-04-02 | medium | medium npm.dependency.added; medium npm.dependency.added; medium npm.dependency.added; medium npm.dependency.added |
-| `@tanstack/arktype-adapter` | 1.166.12 | 1.166.9 | 2026-05-11 | medium | medium npm.dependency.added; medium behavior.added.net.outbound; medium behavior.added.net.outbound; medium behavior.added.net.outbound |
-| `@tanstack/eslint-plugin-router` | 1.161.12 | 1.161.6 | 2026-05-11 | medium | medium npm.dependency.added; medium behavior.added.net.outbound; medium behavior.added.net.outbound; medium behavior.added.net.outbound |
-| `@tanstack/eslint-plugin-router` | 1.161.9 | 1.161.6 | 2026-05-11 | medium | medium npm.dependency.added; medium behavior.added.net.outbound; medium behavior.added.net.outbound; medium behavior.added.net.outbound |
-| `@tanstack/eslint-plugin-start` | 0.0.4 | 0.0.1 | 2026-05-11 | medium | medium npm.dependency.added; medium behavior.added.net.outbound; medium behavior.added.net.outbound; medium behavior.added.net.outbound |
-| `@tanstack/eslint-plugin-start` | 0.0.7 | 0.0.1 | 2026-05-11 | medium | medium npm.dependency.added; medium behavior.added.net.outbound; medium behavior.added.net.outbound; medium behavior.added.net.outbound |
-| `@tanstack/history` | 1.161.9 | 1.161.6 | 2026-05-11 | medium | medium npm.dependency.added; medium behavior.added.net.outbound; medium behavior.added.net.outbound; medium behavior.added.net.outbound |
-| `@tanstack/nitro-v2-vite-plugin` | 1.154.12 | 1.154.9 | 2026-05-11 | medium | medium npm.dependency.added; medium behavior.added.net.outbound; medium behavior.added.net.outbound; medium behavior.added.net.outbound |
-| `@tanstack/react-router` | 1.169.5 | 1.169.2 | 2026-05-11 | medium | medium npm.dependency.added; medium behavior.added.net.outbound; medium behavior.added.net.outbound; medium behavior.added.net.outbound |
-| `@tanstack/react-router` | 1.169.8 | 1.169.2 | 2026-05-11 | medium | medium npm.dependency.added; medium behavior.added.net.outbound; medium behavior.added.net.outbound; medium behavior.added.net.outbound |
-| `@tanstack/react-router-devtools` | 1.166.16 | 1.166.13 | 2026-05-11 | medium | medium npm.dependency.added; medium behavior.added.net.outbound; medium behavior.added.net.outbound; medium behavior.added.net.outbound |
-| `@tanstack/react-start` | 1.167.68 | 1.167.65 | 2026-05-11 | medium | medium npm.dependency.added; medium behavior.added.net.outbound; medium behavior.added.net.outbound; medium behavior.added.net.outbound |
-| `@tanstack/react-start` | 1.167.71 | 1.167.65 | 2026-05-11 | medium | medium npm.dependency.added; medium behavior.added.net.outbound; medium behavior.added.net.outbound; medium behavior.added.net.outbound |
-| `@tanstack/react-start-client` | 1.166.51 | 1.166.48 | 2026-05-11 | medium | medium npm.dependency.added; medium behavior.added.net.outbound; medium behavior.added.net.outbound; medium behavior.added.net.outbound |
-| `@tanstack/react-start-client` | 1.166.54 | 1.166.48 | 2026-05-11 | medium | medium npm.dependency.added; medium behavior.added.net.outbound; medium behavior.added.net.outbound; medium behavior.added.net.outbound |
-| `@tanstack/react-start-rsc` | 0.0.47 | 0.0.44 | 2026-05-11 | medium | medium npm.dependency.added; medium behavior.added.net.outbound; medium behavior.added.net.outbound; medium behavior.added.net.outbound |
-| `@tanstack/react-start-rsc` | 0.0.50 | 0.0.44 | 2026-05-11 | medium | medium npm.dependency.added; medium behavior.added.net.outbound; medium behavior.added.net.outbound; medium behavior.added.net.outbound |
-| `@tanstack/react-start-server` | 1.166.55 | 1.166.52 | 2026-05-11 | medium | medium npm.dependency.added; medium behavior.added.net.outbound; medium behavior.added.net.outbound; medium behavior.added.net.outbound |
-| `@tanstack/router-cli` | 1.166.46 | 1.166.43 | 2026-05-11 | medium | medium npm.dependency.added; medium behavior.added.net.outbound; medium behavior.added.net.outbound; medium behavior.added.net.outbound |
-| `@tanstack/router-cli` | 1.166.49 | 1.166.43 | 2026-05-11 | medium | medium npm.dependency.added; medium behavior.added.net.outbound; medium behavior.added.net.outbound; medium behavior.added.net.outbound |
-| `@tanstack/router-core` | 1.169.5 | 1.169.2 | 2026-05-11 | medium | medium npm.dependency.added; medium behavior.added.net.outbound; medium behavior.added.net.outbound; medium behavior.added.net.outbound |
-| `@tanstack/router-core` | 1.169.8 | 1.169.2 | 2026-05-11 | medium | medium npm.dependency.added; medium behavior.added.net.outbound; medium behavior.added.net.outbound; medium behavior.added.net.outbound |
-| `@tanstack/router-devtools` | 1.166.16 | 1.166.13 | 2026-05-11 | medium | medium npm.dependency.added; medium behavior.added.net.outbound; medium behavior.added.net.outbound; medium behavior.added.net.outbound |
-| `@tanstack/router-devtools-core` | 1.167.6 | 1.167.3 | 2026-05-11 | medium | medium npm.dependency.added; medium behavior.added.net.outbound; medium behavior.added.net.outbound; medium behavior.added.net.outbound |
-| `@tanstack/router-devtools-core` | 1.167.9 | 1.167.3 | 2026-05-11 | medium | medium npm.dependency.added; medium behavior.added.net.outbound; medium behavior.added.net.outbound; medium behavior.added.net.outbound |
-| `@tanstack/router-generator` | 1.166.45 | 1.166.42 | 2026-05-11 | medium | medium npm.dependency.added; medium behavior.added.net.outbound; medium behavior.added.net.outbound; medium behavior.added.net.outbound |
-| `@tanstack/router-generator` | 1.166.48 | 1.166.42 | 2026-05-11 | medium | medium npm.dependency.added; medium behavior.added.net.outbound; medium behavior.added.net.outbound; medium behavior.added.net.outbound |
-| `@tanstack/router-plugin` | 1.167.38 | 1.167.35 | 2026-05-11 | medium | medium npm.dependency.added; medium behavior.added.net.outbound; medium behavior.added.net.outbound; medium behavior.added.net.outbound |
-| `@tanstack/router-plugin` | 1.167.41 | 1.167.35 | 2026-05-11 | medium | medium npm.dependency.added; medium behavior.added.net.outbound; medium behavior.added.net.outbound; medium behavior.added.net.outbound |
-| `@tanstack/router-ssr-query-core` | 1.168.3 | 1.168.0 | 2026-05-11 | medium | medium npm.dependency.added; medium behavior.added.net.outbound; medium behavior.added.net.outbound; medium behavior.added.net.outbound |
-| `@tanstack/router-ssr-query-core` | 1.168.6 | 1.168.0 | 2026-05-11 | medium | medium npm.dependency.added; medium behavior.added.net.outbound; medium behavior.added.net.outbound; medium behavior.added.net.outbound |
-| `@tanstack/router-utils` | 1.161.11 | 1.161.8 | 2026-05-11 | medium | medium npm.dependency.added; medium behavior.added.net.outbound; medium behavior.added.net.outbound; medium behavior.added.net.outbound |
-| `@tanstack/router-utils` | 1.161.14 | 1.161.8 | 2026-05-11 | medium | medium npm.dependency.added; medium behavior.added.net.outbound; medium behavior.added.net.outbound; medium behavior.added.net.outbound |
-| `@tanstack/router-vite-plugin` | 1.166.53 | 1.166.50 | 2026-05-11 | medium | medium npm.dependency.added; medium behavior.added.net.outbound; medium behavior.added.net.outbound; medium behavior.added.net.outbound |
-| `@tanstack/solid-router` | 1.169.5 | 1.169.2 | 2026-05-11 | medium | medium npm.dependency.added; medium behavior.added.net.outbound; medium behavior.added.net.outbound; medium behavior.added.net.outbound |
-| `@tanstack/solid-router` | 1.169.8 | 1.169.2 | 2026-05-11 | medium | medium npm.dependency.added; medium behavior.added.net.outbound; medium behavior.added.net.outbound; medium behavior.added.net.outbound |
-| `@tanstack/solid-router-devtools` | 1.166.16 | 1.166.13 | 2026-05-11 | medium | medium npm.dependency.added; medium behavior.added.net.outbound; medium behavior.added.net.outbound; medium behavior.added.net.outbound |
-| `@tanstack/solid-router-ssr-query` | 1.166.15 | 1.166.12 | 2026-05-11 | medium | medium npm.dependency.added; medium behavior.added.net.outbound; medium behavior.added.net.outbound; medium behavior.added.net.outbound |
-| `@tanstack/solid-start` | 1.167.65 | 1.167.62 | 2026-05-11 | medium | medium npm.dependency.added; medium behavior.added.net.outbound; medium behavior.added.net.outbound; medium behavior.added.net.outbound |
-| `@tanstack/solid-start` | 1.167.68 | 1.167.62 | 2026-05-11 | medium | medium npm.dependency.added; medium behavior.added.net.outbound; medium behavior.added.net.outbound; medium behavior.added.net.outbound |
-| `@tanstack/solid-start-client` | 1.166.50 | 1.166.47 | 2026-05-11 | medium | medium npm.dependency.added; medium behavior.added.net.outbound; medium behavior.added.net.outbound; medium behavior.added.net.outbound |
-| `@tanstack/solid-start-server` | 1.166.54 | 1.166.51 | 2026-05-11 | medium | medium npm.dependency.added; medium behavior.added.net.outbound; medium behavior.added.net.outbound; medium behavior.added.net.outbound |
-| `@tanstack/start-client-core` | 1.168.5 | 1.168.2 | 2026-05-11 | medium | medium npm.dependency.added; medium behavior.added.net.outbound; medium behavior.added.net.outbound; medium behavior.added.net.outbound |
-| `@tanstack/start-client-core` | 1.168.8 | 1.168.2 | 2026-05-11 | medium | medium npm.dependency.added; medium behavior.added.net.outbound; medium behavior.added.net.outbound; medium behavior.added.net.outbound |
-| `@tanstack/start-fn-stubs` | 1.161.9 | 1.161.6 | 2026-05-11 | medium | medium npm.dependency.added; medium behavior.added.net.outbound; medium behavior.added.net.outbound; medium behavior.added.net.outbound |
-| `@tanstack/start-plugin-core` | 1.169.23 | 1.169.20 | 2026-05-11 | medium | medium npm.dependency.added; medium behavior.added.net.outbound; medium behavior.added.net.outbound; medium behavior.added.net.outbound |
-| `@tanstack/start-plugin-core` | 1.169.26 | 1.169.20 | 2026-05-11 | medium | medium npm.dependency.added; medium behavior.added.net.outbound; medium behavior.added.net.outbound; medium behavior.added.net.outbound |
-| `@tanstack/start-server-core` | 1.167.33 | 1.167.30 | 2026-05-11 | medium | medium npm.dependency.added; medium behavior.added.net.outbound; medium behavior.added.net.outbound; medium behavior.added.net.outbound |
-| `@tanstack/start-server-core` | 1.167.36 | 1.167.30 | 2026-05-11 | medium | medium npm.dependency.added; medium behavior.added.net.outbound; medium behavior.added.net.outbound; medium behavior.added.net.outbound |
-| `@tanstack/start-static-server-functions` | 1.166.44 | 1.166.41 | 2026-05-11 | medium | medium npm.dependency.added; medium behavior.added.net.outbound; medium behavior.added.net.outbound; medium behavior.added.net.outbound |
-| `@tanstack/start-storage-context` | 1.166.38 | 1.166.35 | 2026-05-11 | medium | medium npm.dependency.added; medium behavior.added.net.outbound; medium behavior.added.net.outbound; medium behavior.added.net.outbound |
-| `@tanstack/virtual-file-routes` | 1.161.10 | 1.161.7 | 2026-05-11 | medium | medium npm.dependency.added; medium behavior.added.net.outbound; medium behavior.added.net.outbound; medium behavior.added.net.outbound |
-| `@tanstack/vue-router` | 1.169.5 | 1.169.2 | 2026-05-11 | medium | medium npm.dependency.added; medium behavior.added.net.outbound; medium behavior.added.net.outbound; medium behavior.added.net.outbound |
-| `@tanstack/vue-router` | 1.169.8 | 1.169.2 | 2026-05-11 | medium | medium npm.dependency.added; medium behavior.added.net.outbound; medium behavior.added.net.outbound; medium behavior.added.net.outbound |
-| `@tanstack/vue-router-devtools` | 1.166.16 | 1.166.13 | 2026-05-11 | medium | medium npm.dependency.added; medium behavior.added.net.outbound; medium behavior.added.net.outbound; medium behavior.added.net.outbound |
-| `@tanstack/vue-router-ssr-query` | 1.166.15 | 1.166.12 | 2026-05-11 | medium | medium npm.dependency.added; medium behavior.added.net.outbound; medium behavior.added.net.outbound; medium behavior.added.net.outbound |
-| `@tanstack/vue-start` | 1.167.61 | 1.167.58 | 2026-05-11 | medium | medium npm.dependency.added; medium behavior.added.net.outbound; medium behavior.added.net.outbound; medium behavior.added.net.outbound |
-| `@tanstack/vue-start` | 1.167.64 | 1.167.58 | 2026-05-11 | medium | medium npm.dependency.added; medium behavior.added.net.outbound; medium behavior.added.net.outbound; medium behavior.added.net.outbound |
-| `@tanstack/vue-start-client` | 1.166.46 | 1.166.43 | 2026-05-11 | medium | medium npm.dependency.added; medium behavior.added.net.outbound; medium behavior.added.net.outbound; medium behavior.added.net.outbound |
-| `@tanstack/vue-start-server` | 1.166.50 | 1.166.47 | 2026-05-11 | medium | medium npm.dependency.added; medium behavior.added.net.outbound; medium behavior.added.net.outbound; medium behavior.added.net.outbound |
-| `@tanstack/zod-adapter` | 1.166.12 | 1.166.9 | 2026-05-11 | medium | medium npm.dependency.added; medium behavior.added.net.outbound; medium behavior.added.net.outbound; medium behavior.added.net.outbound |
-| `@opensearch-project/opensearch` | 3.5.3 | 3.5.1 | 2026-05-12 | medium | medium npm.dependency.added |
-| `@opensearch-project/opensearch` | 3.7.0 | 3.6.0 | 2026-05-12 | medium | medium npm.dependency.added |
-| `@opensearch-project/opensearch` | 3.8.0 | 3.6.0 | 2026-05-12 | medium | medium npm.dependency.added |
 | `node-ipc` | 12.0.1 | 12.0.0 | 2026-05-14 | info | none |
-| `echarts-for-react` | 3.0.7 | 3.0.6 | 2026-05-19 | medium | medium npm.dependency.added |
-| `jest-canvas-mock` | 2.5.3 | 2.5.2 | 2026-05-19 | medium | medium npm.dependency.added |
-| `jest-date-mock` | 1.0.11 | 1.0.10 | 2026-05-19 | medium | medium npm.dependency.added |
-| `size-sensor` | 1.0.4 | 1.0.3 | 2026-05-19 | medium | medium npm.dependency.added |
 | `@mastra/acp` | 0.2.2 | 0.2.2-alpha.0 | 2026-06-17 | medium | medium npm.dependency.added |
 | `@mastra/agent-browser` | 0.3.2 | 0.3.1 | 2026-06-17 | medium | medium npm.dependency.added |
 | `@mastra/agentcore` | 0.2.2 | 0.2.1 | 2026-06-17 | medium | medium npm.dependency.added |
@@ -335,4 +269,4 @@ Mean per-wave detection at HIGH+: 72.0% over 45 waves.
 | `create-mastra` | 1.13.1 | 1.13.0 | 2026-06-17 | medium | medium npm.dependency.added |
 | `mastra` | 1.13.1 | 1.13.0 | 2026-06-17 | medium | medium npm.dependency.added |
 
-Timing: median 188 ms, p95 614 ms per diff (offline, release build).
+Timing: median 187 ms, p95 631 ms per diff (offline, release build).
