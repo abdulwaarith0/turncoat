@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Run the evaluation with the isolation flags. Usage: eval/run.sh build|fetch|probe|analyze|report
+# Run the evaluation with the isolation flags.
+# Usage: eval/run.sh build|fetch|probe|newdeps|fetch-deps|analyze|report
 #
 # Samples live only in the Docker volume `turncoat-eval` (inside Docker's Linux VM, never on the
 # host filesystem). Phases that open samples run with no network, a read-only root and data
@@ -34,6 +35,14 @@ case "${1:-}" in
   probe)
     docker run "${hardened[@]}" --network none -v "$VOLUME:/data:ro" "$IMAGE" probe "${2:-12}"
     ;;
+  newdeps)
+    # Opens samples: offline, read-only data. Writes names and ranges to eval/results.
+    docker run "${hardened[@]}" --network none -v "$VOLUME:/data:ro" -v "$RESULTS:/out" "$IMAGE" newdeps
+    ;;
+  fetch-deps)
+    # Network on: warms the cache with those dependencies. Opens no sample.
+    docker run "${hardened[@]}" -v "$VOLUME:/data" -v "$RESULTS:/out:ro" "$IMAGE" fetch-deps
+    ;;
   analyze)
     docker run "${hardened[@]}" --network none -v "$VOLUME:/data:ro" -v "$RESULTS:/out" "$IMAGE" analyze
     ;;
@@ -41,7 +50,7 @@ case "${1:-}" in
     docker run "${hardened[@]}" --network none -v "$RESULTS:/out" "$IMAGE" report
     ;;
   *)
-    echo "usage: $0 build|fetch|probe|analyze|report" >&2
+    echo "usage: $0 build|fetch|probe|newdeps|fetch-deps|analyze|report" >&2
     exit 2
     ;;
 esac
