@@ -1,0 +1,241 @@
+//! npm ecosystem model: which code runs automatically, and when.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde_json::Value;
+
+use crate::Error;
+use crate::model::Tier;
+use crate::tree::{FileTree, normalize};
+
+/// Lifecycle scripts npm runs without the user calling the package.
+///
+/// `prepare` runs when installing from git or a local folder, so it is install-time too.
+pub const INSTALL_HOOKS: &[&str] = &["preinstall", "install", "postinstall", "prepare"];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Hook {
+    pub name: String,
+    pub command: String,
+    /// True when npm runs it without a `scripts` entry (`binding.gyp` triggers `node-gyp rebuild`).
+    pub implicit: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct Manifest {
+    pub name: String,
+    pub version: String,
+    pub scripts: BTreeMap<String, String>,
+    pub main: Option<String>,
+    /// File targets from `exports` (all conditions).
+    pub exports: Vec<String>,
+    /// File targets from `bin`.
+    pub bin: Vec<String>,
+}
+
+impl Manifest {
+    pub fn parse(bytes: &[u8]) -> Result<Self, Error> {
+        let v: Value = serde_json::from_slice(bytes)
+            .map_err(|e| Error::BadManifest(format!("package.json: {e}")))?;
+        let str_field = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
+        let scripts = v
+            .get("scripts")
+            .and_then(Value::as_object)
+            .map(|m| {
+                m.iter()
+                    .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string())))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut exports = Vec::new();
+        if let Some(e) = v.get("exports") {
+            collect_strings(e, &mut exports);
+        }
+        let mut bin = Vec::new();
+        if let Some(b) = v.get("bin") {
+            collect_strings(b, &mut bin);
+        }
+        Ok(Self {
+            name: str_field("name").unwrap_or_else(|| "<unnamed>".into()),
+            version: str_field("version").unwrap_or_else(|| "<unversioned>".into()),
+            scripts,
+            main: str_field("main"),
+            exports,
+            bin,
+        })
+    }
+}
+
+fn collect_strings(v: &Value, out: &mut Vec<String>) {
+    match v {
+        Value::String(s) => out.push(s.clone()),
+        Value::Array(a) => a.iter().for_each(|x| collect_strings(x, out)),
+        Value::Object(o) => o.values().for_each(|x| collect_strings(x, out)),
+        _ => {}
+    }
+}
+
+/// Install-time hooks, explicit and implicit.
+pub fn hooks(manifest: &Manifest, tree: &FileTree) -> Vec<Hook> {
+    let mut out: Vec<Hook> = INSTALL_HOOKS
+        .iter()
+        .filter_map(|&name| {
+            manifest.scripts.get(name).map(|cmd| Hook {
+                name: name.to_string(),
+                command: cmd.clone(),
+                implicit: false,
+            })
+        })
+        .collect();
+    // npm runs `node-gyp rebuild` when binding.gyp exists and neither install nor preinstall is set.
+    let has_install =
+        manifest.scripts.contains_key("install") || manifest.scripts.contains_key("preinstall");
+    if tree.contains("binding.gyp") && !has_install {
+        out.push(Hook {
+            name: "install".into(),
+            command: "node-gyp rebuild".into(),
+            implicit: true,
+        });
+    }
+    out
+}
+
+/// JS files a shell command runs, e.g. `node scripts/setup.js && echo ok` -> `scripts/setup.js`.
+pub fn command_targets(command: &str, tree: &FileTree) -> Vec<String> {
+    let mut out = Vec::new();
+    for token in
+        command.split(|c: char| c.is_whitespace() || matches!(c, '&' | '|' | ';' | '(' | ')'))
+    {
+        let token = token.trim_matches(|c| c == '"' || c == '\'');
+        if token.is_empty() || token.starts_with('-') {
+            continue;
+        }
+        if let Some(path) = resolve_file(token, tree)
+            && crate::js::is_js_path(&path)
+            && !out.contains(&path)
+        {
+            out.push(path);
+        }
+    }
+    out
+}
+
+/// Resolve a package-relative module path the way Node would for a file: exact, `.js`,
+/// `.cjs`, `.mjs`, `.json`, then `index.*`.
+pub fn resolve_file(spec: &str, tree: &FileTree) -> Option<String> {
+    let base = normalize(spec)?;
+    let candidates = [
+        base.clone(),
+        format!("{base}.js"),
+        format!("{base}.cjs"),
+        format!("{base}.mjs"),
+        format!("{base}/index.js"),
+        format!("{base}/index.cjs"),
+        format!("{base}/index.mjs"),
+    ];
+    candidates
+        .into_iter()
+        .find(|c| !c.is_empty() && tree.contains(c))
+}
+
+/// Files that run automatically, with the tier and the entry points that reach them.
+///
+/// M0 maps only the entry files themselves; the import graph walk comes in M1.
+pub fn entry_tiers(
+    manifest: &Manifest,
+    hooks: &[Hook],
+    tree: &FileTree,
+) -> BTreeMap<String, Entry> {
+    let mut map: BTreeMap<String, Entry> = BTreeMap::new();
+    let mut mark = |path: String, tier: Tier, via: String| {
+        let e = map.entry(path).or_insert(Entry {
+            tier,
+            reached_from: BTreeSet::new(),
+        });
+        e.tier = e.tier.min(tier);
+        e.reached_from.insert(via);
+    };
+    for hook in hooks {
+        for path in command_targets(&hook.command, tree) {
+            mark(path, Tier::Install, hook.name.clone());
+        }
+    }
+    let main = manifest.main.clone().unwrap_or_else(|| "index.js".into());
+    if let Some(path) = resolve_file(&main, tree) {
+        mark(path, Tier::Import, "main".into());
+    }
+    for target in &manifest.exports {
+        if let Some(path) = resolve_file(target, tree) {
+            mark(path, Tier::Import, "exports".into());
+        }
+    }
+    for target in &manifest.bin {
+        if let Some(path) = resolve_file(target, tree) {
+            mark(path, Tier::Call, "bin".into());
+        }
+    }
+    map
+}
+
+#[derive(Debug, Clone)]
+pub struct Entry {
+    pub tier: Tier,
+    pub reached_from: BTreeSet<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tree(files: &[(&str, &str)]) -> FileTree {
+        let mut t = FileTree::new();
+        for (p, c) in files {
+            t.insert(*p, c.as_bytes().to_vec());
+        }
+        t
+    }
+
+    #[test]
+    fn explicit_and_implicit_hooks() {
+        let m = Manifest::parse(br#"{"name":"a","version":"1.0.0","scripts":{"postinstall":"node x.js","test":"jest"}}"#).unwrap();
+        let t = tree(&[("binding.gyp", "{}"), ("x.js", "")]);
+        let h = hooks(&m, &t);
+        assert_eq!(h.len(), 2);
+        assert_eq!(h[0].name, "postinstall");
+        assert!(h[1].implicit && h[1].command == "node-gyp rebuild");
+    }
+
+    #[test]
+    fn install_script_suppresses_implicit_gyp() {
+        let m =
+            Manifest::parse(br#"{"scripts":{"install":"prebuild-install || node-gyp rebuild"}}"#)
+                .unwrap();
+        let t = tree(&[("binding.gyp", "{}")]);
+        assert!(hooks(&m, &t).iter().all(|h| !h.implicit));
+    }
+
+    #[test]
+    fn command_targets_resolve() {
+        let t = tree(&[("scripts/setup.js", ""), ("lib/index.js", "")]);
+        assert_eq!(
+            command_targets("node ./scripts/setup.js --flag && node lib", &t),
+            vec!["scripts/setup.js", "lib/index.js"]
+        );
+    }
+
+    #[test]
+    fn tiers_take_the_most_automatic() {
+        let m =
+            Manifest::parse(br#"{"main":"lib/a.js","scripts":{"postinstall":"node lib/a.js"}}"#)
+                .unwrap();
+        let t = tree(&[("lib/a.js", "")]);
+        let h = hooks(&m, &t);
+        let e = entry_tiers(&m, &h, &t);
+        let a = &e["lib/a.js"];
+        assert_eq!(a.tier, Tier::Install);
+        assert_eq!(
+            a.reached_from.iter().cloned().collect::<Vec<_>>(),
+            vec!["main", "postinstall"]
+        );
+    }
+}
