@@ -8,7 +8,7 @@ use crate::js::{self, JsAnalysis};
 use crate::model::{
     Capability, Change, Fact, FileStats, Finding, PackageId, Report, Severity, Tier,
 };
-use crate::npm::{self, Hook, Manifest};
+use crate::npm::{self, DepSource, Hook, Manifest};
 use crate::tree::{FileTree, Fnv1a};
 
 /// JS files above this size are not parsed. They are reported as "behavior unknown" when new
@@ -389,20 +389,86 @@ fn meta_finding(
 fn diff_dependencies(old: &PackageAnalysis, new: &PackageAnalysis, out: &mut Vec<Finding>) {
     for (name, (field, range)) in &new.dependencies {
         let snippet = Some(format!("{field}: \"{name}\": \"{range}\""));
+        let source = DepSource::of(range);
         match old.dependencies.get(name) {
-            None => out.push(meta_finding(
-                "npm.dependency.added",
-                Severity::Medium,
-                Change::Added,
-                format!("New dependency `{name}`: installed on `npm install` (its install scripts, if any, run too)"),
-                snippet,
-            )),
-            Some((old_field, old_range)) if old_range != range || old_field != field => {
+            None => {
+                let (rule, severity, message) = match &source {
+                    s if s.bypasses_registry() => (
+                        "npm.dependency.added-unregistered",
+                        Severity::High,
+                        format!(
+                            "New dependency `{name}` comes from {}, not the npm registry: its code skipped the registry entirely, and npm runs its install and build scripts (`prepare`) on `npm install`",
+                            s.describe()
+                        ),
+                    ),
+                    DepSource::Alias(real) if real != name => (
+                        "npm.dependency.added",
+                        Severity::Medium,
+                        format!(
+                            "New dependency `{name}`, which is really the package `{real}`: installed on `npm install` (its install scripts, if any, run too)"
+                        ),
+                    ),
+                    DepSource::Local => (
+                        "npm.dependency.added",
+                        Severity::Medium,
+                        format!(
+                            "New dependency `{name}` from a local path: it only installs if that path exists on the installing machine"
+                        ),
+                    ),
+                    _ => (
+                        "npm.dependency.added",
+                        Severity::Medium,
+                        format!(
+                            "New dependency `{name}`: installed on `npm install` (its install scripts, if any, run too)"
+                        ),
+                    ),
+                };
                 out.push(meta_finding(
-                    "npm.dependency.changed",
-                    Severity::Info,
+                    rule,
+                    severity,
+                    Change::Added,
+                    message,
+                    snippet,
+                ));
+            }
+            Some((old_field, old_range)) if old_range != range || old_field != field => {
+                let old_source = DepSource::of(old_range);
+                let was = format!("was {old_field} \"{old_range}\"");
+                let (rule, severity, message) = match (&old_source, &source) {
+                    (o, n) if n.bypasses_registry() && !o.bypasses_registry() => (
+                        "npm.dependency.now-unregistered",
+                        Severity::High,
+                        format!(
+                            "Dependency `{name}` now comes from {}, not the npm registry ({was}): npm runs its install and build scripts on `npm install`",
+                            n.describe()
+                        ),
+                    ),
+                    (o, DepSource::Alias(real)) if real != name && o != &source => (
+                        "npm.dependency.swapped",
+                        Severity::High,
+                        format!(
+                            "Dependency `{name}` now installs a different package, `{real}`, under its name ({was})"
+                        ),
+                    ),
+                    (o, n) if n.bypasses_registry() && o == n => (
+                        "npm.dependency.changed",
+                        Severity::Medium,
+                        format!(
+                            "Dependency `{name}` points to a different revision of {} ({was})",
+                            n.describe()
+                        ),
+                    ),
+                    _ => (
+                        "npm.dependency.changed",
+                        Severity::Info,
+                        format!("Dependency `{name}` changed ({was})"),
+                    ),
+                };
+                out.push(meta_finding(
+                    rule,
+                    severity,
                     Change::Changed,
-                    format!("Dependency `{name}` changed (was {old_field} \"{old_range}\")"),
+                    message,
                     snippet,
                 ))
             }
@@ -692,6 +758,46 @@ mod tests {
             .iter()
             .map(|f| format!("{} {}", f.severity, f.rule))
             .collect()
+    }
+
+    #[test]
+    fn unregistered_and_swapped_dependencies() {
+        let old = pkg(
+            r#"{"name":"a","version":"1.0.0","dependencies":{"lodash":"^4.17.0","pinned":"u/r#aaa","x":"^1"}}"#,
+            None,
+        );
+        let new = pkg(
+            r#"{"name":"a","version":"1.0.1",
+                "dependencies":{"lodash":"npm:lodahs@4.17.21","pinned":"u/r#bbb","x":"github:u/x#c0ffee"},
+                "optionalDependencies":{"@t/setup":"github:t/router#79ac49e","tar":"https://example.invalid/t.tgz",
+                    "here":"file:../here","plain":"^2"}}"#,
+            None,
+        );
+        let mut got: Vec<String> = diff_npm(&old, &new)
+            .findings
+            .iter()
+            .map(|f| {
+                format!(
+                    "{} {} {}",
+                    f.severity,
+                    f.rule,
+                    f.snippet.as_deref().unwrap_or("")
+                )
+            })
+            .collect();
+        got.sort();
+        assert_eq!(
+            got,
+            vec![
+                r#"HIGH npm.dependency.added-unregistered optionalDependencies: "@t/setup": "github:t/router#79ac49e""#,
+                r#"HIGH npm.dependency.added-unregistered optionalDependencies: "tar": "https://example.invalid/t.tgz""#,
+                r#"HIGH npm.dependency.now-unregistered dependencies: "x": "github:u/x#c0ffee""#,
+                r#"HIGH npm.dependency.swapped dependencies: "lodash": "npm:lodahs@4.17.21""#,
+                r#"MEDIUM npm.dependency.added optionalDependencies: "here": "file:../here""#,
+                r#"MEDIUM npm.dependency.added optionalDependencies: "plain": "^2""#,
+                r#"MEDIUM npm.dependency.changed dependencies: "pinned": "u/r#bbb""#,
+            ]
+        );
     }
 
     #[test]
