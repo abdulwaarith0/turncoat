@@ -20,24 +20,32 @@ built so that a mistake still can't hurt the host:
   filesystem and are never committed.
 - Every container runs as a non-root user, with a read-only root filesystem, all capabilities
   dropped and `no-new-privileges`.
-- Phases that **open** a sample (`probe`, `analyze`) also run with `--network none` and the
-  data volume mounted read-only. Each sample is decrypted into a `noexec` tmpfs, diffed, and
-  deleted before the next one.
+- Phases that **open** a sample (`probe`, `newdeps`, `analyze`) also run with `--network none`
+  and the data volume mounted read-only. Each sample is decrypted into a `noexec` tmpfs,
+  diffed, and deleted before the next one.
 - Archive extraction keeps regular files only: entries that escape the target folder, and
   symlinks or hardlinks, are dropped (7-Zip with `-snl-`, a hand-written tar filter).
-- The only phase with network access (`fetch`) downloads the encrypted samples and the clean
-  baselines but opens no sample.
+- The phases with network access (`fetch`, `fetch-deps`) download the encrypted samples, the
+  clean baselines and the samples' new dependencies, but open no sample. `fetch-deps` reads
+  only names and version ranges that `newdeps` wrote out.
+- In `analyze`, turncoat's registry is a mirror on the container's loopback, inside the same
+  offline container: the version lists saved by `fetch-deps`, plus, for dependencies npm has
+  since removed as malware, the dataset's own copies (decrypted into memory, never written to
+  the volume) in place of npm's `0.0.1-security` placeholders. That recreates the registry as
+  it was while each attack was live, without network access.
 
 ## Running
 
 Requires Docker. From the repo root (Linux, macOS, or Git Bash on Windows):
 
 ```
-eval/run.sh build     # build the image (turncoat release binary + harness)
-eval/run.sh fetch     # network: sparse-clone the dataset, choose baselines, warm the cache
-eval/run.sh probe     # offline: list entries of a few sample zips (no extraction)
-eval/run.sh analyze   # offline: decrypt + diff each sample  -> eval/results/results.jsonl
-eval/run.sh report    # summarize                             -> eval/results/RESULTS.md
+eval/run.sh build       # build the image (turncoat release binary + harness)
+eval/run.sh fetch       # network: sparse-clone the dataset, choose baselines, warm the cache
+eval/run.sh probe       # offline: list entries of a few sample zips (no extraction)
+eval/run.sh newdeps     # offline: dependencies each sample adds -> eval/results/newdeps.json
+eval/run.sh fetch-deps  # network: cache them; add the dataset's copies of removed malware
+eval/run.sh analyze     # offline: decrypt + diff each sample    -> eval/results/results.jsonl
+eval/run.sh report      # summarize                               -> eval/results/RESULTS.md
 ```
 
 To remove every sample afterwards: `docker volume rm turncoat-eval`.
@@ -49,5 +57,6 @@ To remove every sample afterwards: `docker volume rm turncoat-eval`.
   per-wave rates are reported next to the overall rate.
 - A sample is skipped when no clean earlier version exists on the registry (e.g. the package
   was created by the attacker, or every version was hijacked). Skips are counted, not hidden.
-- Known limit: a payload hidden only in a *new dependency* is reported as "new dependency"
-  (MEDIUM), not analyzed, until lockfile mode (M3).
+- New dependencies are inspected one level deep (their install hooks and the code those reach).
+  A takedown by npm is a finding of its own (`npm.dependency.taken-down`), but the mirror hides
+  takedowns, so it never counts toward these numbers: detection comes from the code.
