@@ -32,6 +32,17 @@ pub struct PackageAnalysis {
     pub hooks: Vec<Hook>,
     /// Real files, plus one pseudo-file per install hook command (see [`hook_key`]).
     pub files: BTreeMap<String, FileInfo>,
+    /// name -> (field, range), from package.json.
+    pub dependencies: BTreeMap<String, (String, String)>,
+    /// Present when the package came from a registry.
+    pub registry: Option<RegistryInfo>,
+}
+
+/// Facts only the registry knows: who published, and how.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RegistryInfo {
+    pub publisher: Option<String>,
+    pub provenance: bool,
 }
 
 /// Pseudo-file key under which an install hook's shell command is analyzed.
@@ -40,6 +51,13 @@ pub fn hook_key(hook: &str) -> String {
 }
 
 pub fn analyze_npm(tree: &FileTree) -> Result<PackageAnalysis, Error> {
+    analyze_npm_with(tree, None)
+}
+
+pub fn analyze_npm_with(
+    tree: &FileTree,
+    registry: Option<RegistryInfo>,
+) -> Result<PackageAnalysis, Error> {
     let manifest_bytes = tree
         .get("package.json")
         .ok_or_else(|| Error::BadManifest("no package.json at the package root".into()))?;
@@ -101,7 +119,7 @@ pub fn analyze_npm(tree: &FileTree) -> Result<PackageAnalysis, Error> {
             hook_key(&hook.name),
             FileInfo {
                 hash: fnv1a(hook.command.as_bytes()),
-                tier: Tier::Install,
+                tier: hook.tier(),
                 reached_from: vec![hook.name.clone()],
                 chain: Vec::new(),
                 analysis: Some(JsAnalysis {
@@ -119,6 +137,8 @@ pub fn analyze_npm(tree: &FileTree) -> Result<PackageAnalysis, Error> {
         },
         hooks,
         files,
+        dependencies: manifest.dependencies,
+        registry,
     })
 }
 
@@ -216,6 +236,8 @@ fn command_facts(command: &str) -> Vec<Fact> {
 pub fn diff_npm(old: &PackageAnalysis, new: &PackageAnalysis) -> Report {
     let mut findings = Vec::new();
     diff_hooks(old, new, &mut findings);
+    diff_dependencies(old, new, &mut findings);
+    diff_registry(old, new, &mut findings);
     let files = diff_files(old, new, &mut findings);
     findings.sort_by(|a, b| {
         b.severity
@@ -237,28 +259,49 @@ fn diff_hooks(old: &PackageAnalysis, new: &PackageAnalysis, out: &mut Vec<Findin
     let old_hooks: HashMap<&str, &Hook> = old.hooks.iter().map(|h| (h.name.as_str(), h)).collect();
     let new_hooks: HashMap<&str, &Hook> = new.hooks.iter().map(|h| (h.name.as_str(), h)).collect();
     for hook in &new.hooks {
+        // Routine changes get less than the default severity; anything else stays HIGH.
+        let (severity, note) = if hook.git_only {
+            (
+                Severity::Low,
+                " (runs only when installed from git or a local folder)",
+            )
+        } else if npm::is_known_build_helper(&hook.command) {
+            (Severity::Medium, " (a standard native-build helper)")
+        } else {
+            (Severity::High, "")
+        };
         let (rule, change, severity, message) = match old_hooks.get(hook.name.as_str()) {
             None if hook.implicit => (
                 "npm.install-hook.added",
                 Change::Added,
+                // A new native build is a new way to run code on install, helper or not.
                 Severity::High,
                 "binding.gyp added: npm now runs `node-gyp rebuild` (native build) on install"
                     .to_string(),
             ),
+            None if hook.git_only => (
+                "npm.install-hook.added",
+                Change::Added,
+                severity,
+                format!("New `{}` script{note}", hook.name),
+            ),
             None => (
                 "npm.install-hook.added",
                 Change::Added,
-                Severity::High,
+                severity,
                 format!(
-                    "New `{}` script runs automatically on `npm install`",
+                    "New `{}` script runs automatically on `npm install`{note}",
                     hook.name
                 ),
             ),
             Some(prev) if prev.command != hook.command => (
                 "npm.install-hook.changed",
                 Change::Changed,
-                Severity::High,
-                format!("`{}` script changed (was: {})", hook.name, prev.command),
+                severity,
+                format!(
+                    "`{}` script changed{note} (was: {})",
+                    hook.name, prev.command
+                ),
             ),
             Some(_) => continue,
         };
@@ -267,7 +310,7 @@ fn diff_hooks(old: &PackageAnalysis, new: &PackageAnalysis, out: &mut Vec<Findin
             severity,
             change,
             message,
-            tier: Some(Tier::Install),
+            tier: Some(hook.tier()),
             file: Some(if hook.implicit {
                 "binding.gyp".into()
             } else {
@@ -294,6 +337,99 @@ fn diff_hooks(old: &PackageAnalysis, new: &PackageAnalysis, out: &mut Vec<Findin
                 via: Vec::new(),
             });
         }
+    }
+}
+
+fn meta_finding(
+    rule: &str,
+    severity: Severity,
+    change: Change,
+    message: String,
+    snippet: Option<String>,
+) -> Finding {
+    Finding {
+        rule: rule.into(),
+        severity,
+        change,
+        message,
+        tier: Some(Tier::Install),
+        file: Some("package.json".into()),
+        line: None,
+        snippet,
+        reached_from: Vec::new(),
+        via: Vec::new(),
+    }
+}
+
+/// New dependencies get installed, and their own install scripts run, on `npm install`.
+fn diff_dependencies(old: &PackageAnalysis, new: &PackageAnalysis, out: &mut Vec<Finding>) {
+    for (name, (field, range)) in &new.dependencies {
+        let snippet = Some(format!("{field}: \"{name}\": \"{range}\""));
+        match old.dependencies.get(name) {
+            None => out.push(meta_finding(
+                "npm.dependency.added",
+                Severity::Medium,
+                Change::Added,
+                format!("New dependency `{name}`: installed on `npm install` (its install scripts, if any, run too)"),
+                snippet,
+            )),
+            Some((old_field, old_range)) if old_range != range || old_field != field => {
+                out.push(meta_finding(
+                    "npm.dependency.changed",
+                    Severity::Info,
+                    Change::Changed,
+                    format!("Dependency `{name}` changed (was {old_field} \"{old_range}\")"),
+                    snippet,
+                ))
+            }
+            Some(_) => {}
+        }
+    }
+    for (name, (field, range)) in &old.dependencies {
+        if !new.dependencies.contains_key(name) {
+            out.push(meta_finding(
+                "npm.dependency.removed",
+                Severity::Info,
+                Change::Removed,
+                format!("Dependency `{name}` removed"),
+                Some(format!("{field}: \"{name}\": \"{range}\"")),
+            ));
+        }
+    }
+}
+
+/// Publisher and provenance changes. Only meaningful when both versions came from a registry.
+fn diff_registry(old: &PackageAnalysis, new: &PackageAnalysis, out: &mut Vec<Finding>) {
+    let (Some(o), Some(n)) = (&old.registry, &new.registry) else {
+        return;
+    };
+    if o.provenance && !n.provenance {
+        out.push(meta_finding(
+            "npm.provenance.dropped",
+            Severity::High,
+            Change::Removed,
+            "Provenance attestation dropped: the previous version was built and attested by CI, this one was not (typical of a publish with a stolen token)".into(),
+            None,
+        ));
+    } else if !o.provenance && n.provenance {
+        out.push(meta_finding(
+            "npm.provenance.added",
+            Severity::Info,
+            Change::Added,
+            "Now published with a provenance attestation".into(),
+            None,
+        ));
+    }
+    if let (Some(op), Some(np)) = (&o.publisher, &n.publisher)
+        && op != np
+    {
+        out.push(meta_finding(
+            "npm.publisher.changed",
+            Severity::Medium,
+            Change::Changed,
+            format!("Published by a different npm account: `{np}` (previous version: `{op}`)"),
+            None,
+        ));
     }
 }
 
@@ -521,6 +657,86 @@ mod tests {
         assert_eq!(pipe_targets("a | sh -s && b || node x"), vec!["sh"]);
         assert_eq!(pipe_targets("iwr https://x | iex"), vec!["iex"]);
         assert!(pipe_targets("test -f x || exit 0").is_empty());
+    }
+
+    fn pkg(manifest: &str, registry: Option<RegistryInfo>) -> PackageAnalysis {
+        let mut tree = FileTree::new();
+        tree.insert("package.json", manifest.as_bytes().to_vec());
+        analyze_npm_with(&tree, registry).unwrap()
+    }
+
+    fn rules(r: &Report) -> Vec<String> {
+        r.findings
+            .iter()
+            .map(|f| format!("{} {}", f.severity, f.rule))
+            .collect()
+    }
+
+    #[test]
+    fn dependency_changes() {
+        let old = pkg(
+            r#"{"name":"a","version":"1.0.0","dependencies":{"keep":"^1","bump":"^1","gone":"1"}}"#,
+            None,
+        );
+        let new = pkg(
+            r#"{"name":"a","version":"1.0.1","dependencies":{"keep":"^1","bump":"^2"},
+                "optionalDependencies":{"sneaky":"0.0.1"},"peerDependencies":{"peer":"*"}}"#,
+            None,
+        );
+        assert_eq!(
+            rules(&diff_npm(&old, &new)),
+            vec![
+                "MEDIUM npm.dependency.added",
+                "MEDIUM npm.dependency.added",
+                "INFO npm.dependency.changed",
+                "INFO npm.dependency.removed",
+            ]
+        );
+        let added: Vec<_> = diff_npm(&old, &new)
+            .findings
+            .into_iter()
+            .filter(|f| f.rule == "npm.dependency.added")
+            .map(|f| f.snippet.unwrap())
+            .collect();
+        assert_eq!(
+            added,
+            vec![
+                r#"peerDependencies: "peer": "*""#,
+                r#"optionalDependencies: "sneaky": "0.0.1""#
+            ]
+        );
+    }
+
+    #[test]
+    fn provenance_dropped_and_publisher_changed() {
+        let m = r#"{"name":"a","version":"1.0.0"}"#;
+        let attested = RegistryInfo {
+            publisher: Some("alice".into()),
+            provenance: true,
+        };
+        let stolen = RegistryInfo {
+            publisher: Some("mallory".into()),
+            provenance: false,
+        };
+        let r = diff_npm(&pkg(m, Some(attested.clone())), &pkg(m, Some(stolen)));
+        assert_eq!(
+            rules(&r),
+            vec![
+                "HIGH npm.provenance.dropped",
+                "MEDIUM npm.publisher.changed"
+            ]
+        );
+        assert!(
+            r.findings[1]
+                .message
+                .contains("`mallory` (previous version: `alice`)")
+        );
+        // Same publisher, same provenance: nothing.
+        let r = diff_npm(&pkg(m, Some(attested.clone())), &pkg(m, Some(attested)));
+        assert!(r.findings.is_empty());
+        // A local directory has no registry facts: nothing to compare.
+        let r = diff_npm(&pkg(m, None), &pkg(m, None));
+        assert!(r.findings.is_empty());
     }
 
     #[test]
