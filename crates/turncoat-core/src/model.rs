@@ -168,6 +168,9 @@ pub struct Finding {
     /// Entry points that make this code run, e.g. `preinstall` or `main`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub reached_from: Vec<String>,
+    /// Import chain from the entry file to this file, when it is not the entry file itself.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub via: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
