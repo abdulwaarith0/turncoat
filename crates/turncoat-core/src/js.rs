@@ -1,0 +1,703 @@
+//! JavaScript / TypeScript analyzer.
+//!
+//! Parses a file with oxc and records capability facts: network access, process execution and
+//! dynamic code. Two passes: the first learns which local names are bound to which modules
+//! (`const cp = require('child_process')`, `import { exec } from 'node:child_process'`), the
+//! second records uses of those names and of risky globals.
+//!
+//! Binding tracking is name-based and ignores shadowing. That can over-report in rare cases, but
+//! because turncoat compares two versions, a consistent over-report cancels out in the diff.
+
+use std::collections::{BTreeSet, HashMap};
+
+use oxc_allocator::Allocator;
+use oxc_ast::ast::{
+    Argument, BindingPattern, CallExpression, ComputedMemberExpression, Expression,
+    ImportDeclaration, ImportDeclarationSpecifier, ImportExpression, ModuleExportName,
+    NewExpression, StaticMemberExpression, StringLiteral, TemplateLiteral, VariableDeclarator,
+};
+use oxc_ast_visit::{Visit, walk};
+use oxc_parser::Parser;
+use oxc_span::{SourceType, Span};
+
+use crate::model::{Capability, Fact};
+
+/// Result of analyzing one file.
+#[derive(Debug, Clone, Default)]
+pub struct JsAnalysis {
+    pub facts: Vec<Fact>,
+    /// Literal module specifiers this file loads (`require('x')`, `import 'x'`).
+    pub imports: BTreeSet<String>,
+    /// False if the parser could not produce an AST; facts are then empty.
+    pub parsed: bool,
+}
+
+/// Whether turncoat analyzes this path as JavaScript/TypeScript.
+pub fn is_js_path(path: &str) -> bool {
+    if path.ends_with(".d.ts") || path.ends_with(".d.mts") || path.ends_with(".d.cts") {
+        return false;
+    }
+    [".js", ".cjs", ".mjs", ".ts", ".cts", ".mts", ".jsx", ".tsx"]
+        .iter()
+        .any(|ext| path.ends_with(ext))
+}
+
+pub fn analyze(path: &str, source: &str) -> JsAnalysis {
+    let mut tried: Vec<SourceType> = vec![first_source_type(path)];
+    // Plain `.js` may be CommonJS (top-level `return`) or ESM; try both before giving up.
+    if path.ends_with(".js") {
+        tried.push(SourceType::cjs());
+        tried.push(SourceType::mjs());
+    }
+    for source_type in tried {
+        if let Some(analysis) = analyze_as(source, source_type) {
+            return analysis;
+        }
+    }
+    JsAnalysis {
+        parsed: false,
+        ..JsAnalysis::default()
+    }
+}
+
+fn first_source_type(path: &str) -> SourceType {
+    if path.ends_with(".cjs") {
+        SourceType::cjs()
+    } else if path.ends_with(".mjs") {
+        SourceType::mjs()
+    } else if path.ends_with(".js") {
+        SourceType::unambiguous()
+    } else {
+        SourceType::from_path(path).unwrap_or_else(|_| SourceType::unambiguous())
+    }
+}
+
+fn analyze_as(source: &str, source_type: SourceType) -> Option<JsAnalysis> {
+    let allocator = Allocator::default();
+    let ret = Parser::new(&allocator, source, source_type).parse();
+    if ret.fatal_error {
+        return None;
+    }
+    let mut binder = Binder::default();
+    binder.visit_program(&ret.program);
+
+    let lines = LineIndex::new(source);
+    let mut detector = Detector {
+        source,
+        lines: &lines,
+        modules: &binder.modules,
+        named: &binder.named,
+        facts: Vec::new(),
+        imports: BTreeSet::new(),
+    };
+    // Named imports of risky functions are facts in their own right (`promisify(exec)` never
+    // calls `exec` directly).
+    for site in &binder.named_sites {
+        if let Some((cap, api)) = classify(&site.module, &site.export) {
+            detector.push(cap, api, site.span);
+        }
+    }
+    detector.visit_program(&ret.program);
+    let Detector { facts, imports, .. } = detector;
+    Some(JsAnalysis {
+        facts,
+        imports,
+        parsed: true,
+    })
+}
+
+// ---------------------------------------------------------------------------------------------
+// Classification tables
+// ---------------------------------------------------------------------------------------------
+
+const EXEC_FNS: &[&str] = &[
+    "exec",
+    "execSync",
+    "execFile",
+    "execFileSync",
+    "spawn",
+    "spawnSync",
+    "fork",
+];
+const VM_FNS: &[&str] = &[
+    "runInNewContext",
+    "runInThisContext",
+    "runInContext",
+    "compileFunction",
+    "Script",
+    "SourceTextModule",
+];
+/// Third-party HTTP clients: any use is outbound network.
+const HTTP_CLIENTS: &[&str] = &[
+    "axios",
+    "node-fetch",
+    "cross-fetch",
+    "got",
+    "undici",
+    "request",
+    "superagent",
+    "needle",
+    "phin",
+    "ky",
+];
+const GLOBAL_OBJECTS: &[&str] = &["globalThis", "global", "window", "self"];
+
+/// Map `module.export` to a capability. `export` is `default` for calling the module itself.
+fn classify(module: &str, export: &str) -> Option<(Capability, String)> {
+    let module = module.strip_prefix("node:").unwrap_or(module);
+    let base = module.split('/').next().unwrap_or(module);
+    let api = || format!("{module}.{export}");
+    let hit = |cap: Capability| Some((cap, api()));
+    match base {
+        "child_process" if EXEC_FNS.contains(&export) => hit(Capability::ExecProcess),
+        "http" | "https" if matches!(export, "request" | "get") => hit(Capability::NetOutbound),
+        "http2" | "tls" if export == "connect" => hit(Capability::NetOutbound),
+        "net" if matches!(export, "connect" | "createConnection" | "Socket") => {
+            hit(Capability::NetOutbound)
+        }
+        "dgram" if export == "createSocket" => hit(Capability::NetOutbound),
+        "dns" if export == "lookup" || export == "Resolver" || export.starts_with("resolve") => {
+            hit(Capability::NetOutbound)
+        }
+        "vm" if VM_FNS.contains(&export) => hit(Capability::CodeDynamic),
+        _ if HTTP_CLIENTS.contains(&module) => {
+            let api = if export == "default" {
+                format!("{module}()")
+            } else {
+                api()
+            };
+            Some((Capability::NetOutbound, api))
+        }
+        _ => None,
+    }
+}
+
+/// Modules where computed, non-static property access (`cp[name]`) hides which function runs.
+fn sensitive_module_capability(module: &str) -> Option<Capability> {
+    let module = module.strip_prefix("node:").unwrap_or(module);
+    match module.split('/').next().unwrap_or(module) {
+        "child_process" => Some(Capability::ExecProcess),
+        "vm" => Some(Capability::CodeDynamic),
+        "http" | "https" | "http2" | "net" | "tls" | "dgram" | "dns" => {
+            Some(Capability::NetOutbound)
+        }
+        _ => None,
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Pass 1: bindings
+// ---------------------------------------------------------------------------------------------
+
+struct NamedSite {
+    module: String,
+    export: String,
+    span: Span,
+}
+
+#[derive(Default)]
+struct Binder {
+    /// local name -> module (`const cp = require('child_process')`, `import * as cp`).
+    modules: HashMap<String, String>,
+    /// local name -> (module, export) (`const { exec } = require(...)`, `import { exec }`).
+    named: HashMap<String, (String, String)>,
+    named_sites: Vec<NamedSite>,
+}
+
+impl Binder {
+    fn bind_named(&mut self, local: &str, module: &str, export: &str, span: Span) {
+        self.named
+            .insert(local.to_string(), (module.to_string(), export.to_string()));
+        self.named_sites.push(NamedSite {
+            module: module.to_string(),
+            export: export.to_string(),
+            span,
+        });
+    }
+}
+
+impl<'a> Visit<'a> for Binder {
+    fn visit_variable_declarator(&mut self, it: &VariableDeclarator<'a>) {
+        if let Some(init) = &it.init {
+            let init = init.without_parentheses();
+            if let Some(module) = require_literal(init) {
+                match &it.id {
+                    BindingPattern::BindingIdentifier(id) => {
+                        self.modules.insert(id.name.as_str().to_string(), module);
+                    }
+                    BindingPattern::ObjectPattern(obj) => {
+                        for prop in &obj.properties {
+                            let Some(export) = prop.key.name() else {
+                                continue;
+                            };
+                            let Some(export) = export.as_js_str().as_str().map(str::to_string)
+                            else {
+                                continue;
+                            };
+                            if let Some(local) = binding_name(&prop.value) {
+                                self.bind_named(local, &module, &export, prop.span);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            } else if let Some(member) = init.get_member_expr() {
+                // `const exec = require('child_process').exec`
+                if let (Some(module), Some(export), BindingPattern::BindingIdentifier(id)) = (
+                    require_literal(member.object()),
+                    member.static_property_name(),
+                    &it.id,
+                ) && let Some(export) = export.as_str()
+                {
+                    self.bind_named(id.name.as_str(), &module, export, it.span);
+                }
+            }
+        }
+        walk::walk_variable_declarator(self, it);
+    }
+
+    fn visit_import_declaration(&mut self, it: &ImportDeclaration<'a>) {
+        let Some(module) = it.source.value.as_str() else {
+            return;
+        };
+        if let Some(specifiers) = &it.specifiers {
+            for spec in specifiers {
+                match spec {
+                    ImportDeclarationSpecifier::ImportDefaultSpecifier(s) => {
+                        self.modules
+                            .insert(s.local.name.as_str().to_string(), module.to_string());
+                    }
+                    ImportDeclarationSpecifier::ImportNamespaceSpecifier(s) => {
+                        self.modules
+                            .insert(s.local.name.as_str().to_string(), module.to_string());
+                    }
+                    ImportDeclarationSpecifier::ImportSpecifier(s) => {
+                        let export = match &s.imported {
+                            ModuleExportName::IdentifierName(n) => n.name.as_str(),
+                            ModuleExportName::IdentifierReference(n) => n.name.as_str(),
+                            ModuleExportName::StringLiteral(l) => match l.value.as_str() {
+                                Some(v) => v,
+                                None => continue,
+                            },
+                        };
+                        self.bind_named(s.local.name.as_str(), module, export, s.span);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn binding_name<'b>(pattern: &'b BindingPattern<'_>) -> Option<&'b str> {
+    match pattern {
+        BindingPattern::BindingIdentifier(id) => Some(id.name.as_str()),
+        BindingPattern::AssignmentPattern(p) => binding_name(&p.left),
+        _ => None,
+    }
+}
+
+/// `require('x')` or `` require(`x`) `` with a literal specifier.
+fn require_literal(expr: &Expression<'_>) -> Option<String> {
+    let Expression::CallExpression(call) = expr.without_parentheses() else {
+        return None;
+    };
+    if !call.is_require_call() {
+        return None;
+    }
+    literal_argument(call.arguments.first()?)
+}
+
+fn literal_argument(arg: &Argument<'_>) -> Option<String> {
+    match arg {
+        Argument::StringLiteral(s) => s.value.as_str().map(str::to_string),
+        Argument::TemplateLiteral(t) if t.expressions.is_empty() && t.quasis.len() == 1 => t.quasis
+            [0]
+        .value
+        .cooked
+        .and_then(|c| c.as_str())
+        .map(str::to_string),
+        _ => None,
+    }
+}
+
+fn literal_expression(expr: &Expression<'_>) -> Option<String> {
+    match expr.without_parentheses() {
+        Expression::StringLiteral(s) => s.value.as_str().map(str::to_string),
+        Expression::TemplateLiteral(t) if t.expressions.is_empty() && t.quasis.len() == 1 => t
+            .quasis[0]
+            .value
+            .cooked
+            .and_then(|c| c.as_str())
+            .map(str::to_string),
+        _ => None,
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Pass 2: detection
+// ---------------------------------------------------------------------------------------------
+
+struct Detector<'s> {
+    source: &'s str,
+    lines: &'s LineIndex,
+    modules: &'s HashMap<String, String>,
+    named: &'s HashMap<String, (String, String)>,
+    facts: Vec<Fact>,
+    imports: BTreeSet<String>,
+}
+
+impl Detector<'_> {
+    fn push(&mut self, capability: Capability, api: String, span: Span) {
+        let (line, column) = self.lines.position(span.start);
+        let snippet = self.lines.line_text(self.source, line);
+        self.facts.push(Fact {
+            capability,
+            api,
+            line,
+            column,
+            snippet,
+        });
+    }
+
+    fn member_access(&mut self, object: &Expression<'_>, property: Option<&str>, span: Span) {
+        let module = match object.without_parentheses() {
+            Expression::Identifier(id) => {
+                let name = id.name.as_str();
+                if GLOBAL_OBJECTS.contains(&name) {
+                    match property {
+                        Some("fetch") => self.push(Capability::NetOutbound, "fetch".into(), span),
+                        Some("eval") => self.push(Capability::CodeDynamic, "eval".into(), span),
+                        Some("Function") => {
+                            self.push(Capability::CodeDynamic, "Function".into(), span)
+                        }
+                        _ => {}
+                    }
+                    return;
+                }
+                match self.modules.get(name) {
+                    Some(m) => m.clone(),
+                    None => return,
+                }
+            }
+            other => match require_literal(other) {
+                Some(m) => m,
+                None => return,
+            },
+        };
+        match property {
+            Some(prop) => {
+                if let Some((cap, api)) = classify(&module, prop) {
+                    self.push(cap, api, span);
+                }
+            }
+            None => {
+                if let Some(cap) = sensitive_module_capability(&module) {
+                    let module = module.strip_prefix("node:").unwrap_or(&module).to_string();
+                    self.push(cap, format!("{module}[<computed>]"), span);
+                }
+            }
+        }
+    }
+
+    fn hosts(&mut self, text: &str, span: Span) {
+        for host in extract_hosts(text) {
+            self.push(Capability::NetHost, host, span);
+        }
+    }
+}
+
+impl<'a> Visit<'a> for Detector<'_> {
+    fn visit_static_member_expression(&mut self, it: &StaticMemberExpression<'a>) {
+        self.member_access(&it.object, Some(it.property.name.as_str()), it.span);
+        walk::walk_static_member_expression(self, it);
+    }
+
+    fn visit_computed_member_expression(&mut self, it: &ComputedMemberExpression<'a>) {
+        let prop = it
+            .static_property_name()
+            .and_then(|p| p.as_str())
+            .map(str::to_string);
+        self.member_access(&it.object, prop.as_deref(), it.span);
+        walk::walk_computed_member_expression(self, it);
+    }
+
+    fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
+        if let Expression::Identifier(id) = it.callee.without_parentheses() {
+            let name = id.name.as_str();
+            match name {
+                "eval" => self.push(Capability::CodeDynamic, "eval".into(), it.span),
+                "Function" => self.push(Capability::CodeDynamic, "Function".into(), it.span),
+                "fetch" => self.push(Capability::NetOutbound, "fetch".into(), it.span),
+                "require" => match it.arguments.first().and_then(literal_argument) {
+                    Some(module) => {
+                        self.imports.insert(module);
+                    }
+                    None if !it.arguments.is_empty() => self.push(
+                        Capability::CodeDynamic,
+                        "require(<non-literal>)".into(),
+                        it.span,
+                    ),
+                    None => {}
+                },
+                _ => {
+                    if let Some((module, export)) = self.named.get(name).cloned() {
+                        if let Some((cap, api)) = classify(&module, &export) {
+                            self.push(cap, api, it.span);
+                        }
+                    } else if let Some(module) = self.modules.get(name).cloned()
+                        && let Some((cap, api)) = classify(&module, "default")
+                    {
+                        self.push(cap, api, it.span);
+                    }
+                }
+            }
+        }
+        walk::walk_call_expression(self, it);
+    }
+
+    fn visit_new_expression(&mut self, it: &NewExpression<'a>) {
+        if let Expression::Identifier(id) = it.callee.without_parentheses() {
+            let name = id.name.as_str();
+            match name {
+                "Function" => self.push(Capability::CodeDynamic, "Function".into(), it.span),
+                "WebSocket" | "XMLHttpRequest" | "EventSource" => {
+                    self.push(Capability::NetOutbound, name.to_string(), it.span)
+                }
+                _ => {
+                    if let Some((module, export)) = self.named.get(name).cloned()
+                        && let Some((cap, api)) = classify(&module, &export)
+                    {
+                        self.push(cap, api, it.span);
+                    }
+                }
+            }
+        }
+        walk::walk_new_expression(self, it);
+    }
+
+    fn visit_import_expression(&mut self, it: &ImportExpression<'a>) {
+        match literal_expression(&it.source) {
+            Some(module) => {
+                self.imports.insert(module);
+            }
+            None => self.push(
+                Capability::CodeDynamic,
+                "import(<non-literal>)".into(),
+                it.span,
+            ),
+        }
+        walk::walk_import_expression(self, it);
+    }
+
+    fn visit_import_declaration(&mut self, it: &ImportDeclaration<'a>) {
+        if let Some(module) = it.source.value.as_str() {
+            self.imports.insert(module.to_string());
+        }
+        // Don't walk into the source literal: a module specifier is not a host mention.
+    }
+
+    fn visit_string_literal(&mut self, it: &StringLiteral<'a>) {
+        if let Some(text) = it.value.as_str() {
+            self.hosts(text, it.span);
+        }
+    }
+
+    fn visit_template_literal(&mut self, it: &TemplateLiteral<'a>) {
+        for quasi in &it.quasis {
+            self.hosts(quasi.value.raw.as_str(), quasi.span);
+        }
+        walk::walk_template_literal(self, it);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------------------------
+
+const SCHEMES: &[&str] = &["http://", "https://", "ws://", "wss://", "ftp://"];
+
+/// Hosts of URLs that appear in `text`, lowercased and de-duplicated, in order of appearance.
+pub fn extract_hosts(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let lower = text.to_ascii_lowercase();
+    for scheme in SCHEMES {
+        let mut from = 0;
+        while let Some(pos) = lower[from..].find(scheme) {
+            let start = from + pos + scheme.len();
+            let rest = &lower[start..];
+            let end = rest
+                .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_')))
+                .unwrap_or(rest.len());
+            let host = rest[..end].trim_end_matches('.');
+            if host.contains('.') || host == "localhost" {
+                let host = host.to_string();
+                if !out.contains(&host) {
+                    out.push(host);
+                }
+            }
+            from = start;
+        }
+    }
+    out
+}
+
+struct LineIndex {
+    starts: Vec<u32>,
+}
+
+impl LineIndex {
+    fn new(source: &str) -> Self {
+        let mut starts = vec![0u32];
+        for (i, b) in source.bytes().enumerate() {
+            if b == b'\n' {
+                starts.push(i as u32 + 1);
+            }
+        }
+        Self { starts }
+    }
+
+    /// 1-based line and column (column counted in bytes).
+    fn position(&self, offset: u32) -> (u32, u32) {
+        let idx = match self.starts.binary_search(&offset) {
+            Ok(i) => i,
+            Err(i) => i - 1,
+        };
+        (idx as u32 + 1, offset - self.starts[idx] + 1)
+    }
+
+    fn line_text(&self, source: &str, line: u32) -> String {
+        let idx = (line - 1) as usize;
+        let start = self.starts[idx] as usize;
+        let end = self
+            .starts
+            .get(idx + 1)
+            .map(|&e| e as usize)
+            .unwrap_or(source.len());
+        let text = source[start..end].trim();
+        truncate(text, 160)
+    }
+}
+
+fn truncate(text: &str, max: usize) -> String {
+    if text.len() <= max {
+        return text.to_string();
+    }
+    let mut cut = max;
+    while !text.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    format!("{}...", &text[..cut])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn apis(src: &str) -> Vec<String> {
+        let mut v: Vec<String> = analyze("index.js", src)
+            .facts
+            .into_iter()
+            .map(|f| format!("{} {}", f.capability, f.api))
+            .collect();
+        v.sort();
+        v.dedup();
+        v
+    }
+
+    #[test]
+    fn require_member_call() {
+        let src = "const cp = require('child_process');\ncp.exec('id');";
+        assert_eq!(apis(src), vec!["exec.process child_process.exec"]);
+    }
+
+    #[test]
+    fn destructured_require_and_promisify() {
+        let src = "const { execSync: run } = require('node:child_process');\nrun('whoami');";
+        assert_eq!(apis(src), vec!["exec.process child_process.execSync"]);
+    }
+
+    #[test]
+    fn esm_named_import() {
+        let src = "import { request } from 'https';\nrequest('https://x.example.invalid/a');";
+        assert_eq!(
+            apis(src),
+            vec!["net.host x.example.invalid", "net.outbound https.request"]
+        );
+    }
+
+    #[test]
+    fn inline_require_member() {
+        let src = "require('https').get('https://a.example.invalid');";
+        assert_eq!(
+            apis(src),
+            vec!["net.host a.example.invalid", "net.outbound https.get"]
+        );
+    }
+
+    #[test]
+    fn dynamic_code() {
+        let src = "eval(x); new Function('a', b); require(name); import(mod); globalThis.eval(y);";
+        assert_eq!(
+            apis(src),
+            vec![
+                "code.dynamic Function",
+                "code.dynamic eval",
+                "code.dynamic import(<non-literal>)",
+                "code.dynamic require(<non-literal>)",
+            ]
+        );
+    }
+
+    #[test]
+    fn computed_access_on_sensitive_module() {
+        let src = "const cp = require('child_process');\ncp['ex' + 'ec']('id');";
+        assert_eq!(apis(src), vec!["exec.process child_process[<computed>]"]);
+    }
+
+    #[test]
+    fn fetch_and_http_clients() {
+        let src =
+            "import axios from 'axios';\nfetch(u); axios(u); axios.post(u);\nnew WebSocket(u);";
+        assert_eq!(
+            apis(src),
+            vec![
+                "net.outbound WebSocket",
+                "net.outbound axios()",
+                "net.outbound axios.post",
+                "net.outbound fetch",
+            ]
+        );
+    }
+
+    #[test]
+    fn benign_code_has_no_facts() {
+        let src = "const path = require('path');\nmodule.exports = (a, b) => path.join(a, b);";
+        assert!(apis(src).is_empty());
+        assert!(analyze("index.js", src).imports.contains("path"));
+    }
+
+    #[test]
+    fn commonjs_top_level_return_parses() {
+        let src = "if (process.env.X) return;\nrequire('child_process').spawn('sh');";
+        let a = analyze("index.js", src);
+        assert!(a.parsed);
+        assert_eq!(apis(src), vec!["exec.process child_process.spawn"]);
+    }
+
+    #[test]
+    fn hosts() {
+        assert_eq!(
+            extract_hosts("see https://Docs.Example.com/x and wss://ws.example.org:443/"),
+            vec!["docs.example.com", "ws.example.org"]
+        );
+        assert!(extract_hosts("http://").is_empty());
+    }
+
+    #[test]
+    fn positions_and_snippet() {
+        let a = analyze("index.js", "// hi\n  eval(code)\n");
+        let f = &a.facts[0];
+        assert_eq!((f.line, f.column), (2, 3));
+        assert_eq!(f.snippet, "eval(code)");
+    }
+}
