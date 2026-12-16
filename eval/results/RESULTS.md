@@ -11,7 +11,7 @@ detected when turncoat reports a finding at or above the threshold; HIGH is the 
 - samples: 1448
 - analyzed: 1373
 - skipped (no clean baseline or extraction problem): 75
-- **detected at HIGH or above: 1228/1373 (89.4%)**
+- **detected at HIGH or above: 1346/1373 (98.0%)**
 - detected at MEDIUM or above: 1371/1373 (99.9%)
 
 Skipped, by reason:
@@ -49,7 +49,7 @@ Skipped, by reason:
 | 2026-03-21 | 10 | 10 (100.0%) | 10 (100.0%) |
 | 2026-03-24 | 1 | 1 (100.0%) | 1 (100.0%) |
 | 2026-03-25 | 1 | 1 (100.0%) | 1 (100.0%) |
-| 2026-03-31 | 1 | 0 (0.0%) | 1 (100.0%) |
+| 2026-03-31 | 1 | 1 (100.0%) | 1 (100.0%) |
 | 2026-04-02 | 4 | 3 (75.0%) | 4 (100.0%) |
 | 2026-04-08 | 1 | 1 (100.0%) | 1 (100.0%) |
 | 2026-04-21 | 14 | 14 (100.0%) | 14 (100.0%) |
@@ -63,13 +63,13 @@ Skipped, by reason:
 | 2026-06-01 | 16 | 16 (100.0%) | 16 (100.0%) |
 | 2026-06-03 | 3 | 3 (100.0%) | 3 (100.0%) |
 | 2026-06-04 | 40 | 40 (100.0%) | 40 (100.0%) |
-| 2026-06-17 | 119 | 2 (1.7%) | 119 (100.0%) |
+| 2026-06-17 | 119 | 119 (100.0%) | 119 (100.0%) |
 | 2026-06-25 | 1 | 1 (100.0%) | 1 (100.0%) |
 | 2026-09-23 | 3 | 3 (100.0%) | 3 (100.0%) |
 | 2026-10-05 | 1 | 1 (100.0%) | 1 (100.0%) |
 | 2026-10-08 | 1 | 1 (100.0%) | 1 (100.0%) |
 
-Mean per-wave detection at HIGH+: 85.3% over 45 waves.
+Mean per-wave detection at HIGH+: 89.7% over 45 waves.
 
 ## What fired on detected samples (HIGH+, once per sample)
 
@@ -80,9 +80,20 @@ Mean per-wave detection at HIGH+: 85.3% over 45 waves.
 | `behavior.added.exec.process` | 674 |
 | `behavior.added.net.outbound` | 538 |
 | `behavior.added.code.dynamic` | 392 |
+| `dependency.npm.install-hook.added` | 147 |
+| `dependency.behavior.added.net.host` | 146 |
+| `dependency.behavior.added.net.outbound` | 146 |
+| `dependency.behavior.added.code.dynamic` | 119 |
+| `dependency.behavior.added.code.obfuscated` | 119 |
 | `npm.dependency.added-unregistered` | 111 |
 | `behavior.added.code.obfuscated` | 89 |
 | `npm.install-hook.changed` | 12 |
+
+## New dependencies
+
+- samples that add at least one dependency: 257
+- detected at HIGH through a new dependency's install-time behavior: 147
+- of those, detected *only* that way: 118
 
 ## Missed at HIGH
 
@@ -114,124 +125,6 @@ Mean per-wave detection at HIGH+: 85.3% over 45 waves.
 | `react-jsonschema-form-conditionals` | 0.3.18 | 0.3.17 | 2025-09-14 | medium | medium npm.hook-lookalike.added; medium behavior.added.net.outbound; medium behavior.added.code.dynamic; medium behavior.added.net.outbound |
 | `thangved-react-grid` | 1.0.3 | 1.0.2 | 2025-09-14 | medium | medium npm.hook-lookalike.added; medium behavior.added.net.outbound; medium behavior.added.code.dynamic; medium behavior.added.code.dynamic |
 | `tvi-cli` | 0.1.5 | 0.1.4 | 2025-09-14 | medium | medium npm.hook-lookalike.added; medium behavior.added.code.dynamic; medium behavior.added.code.dynamic; medium behavior.added.net.outbound |
-| `axios` | 1.14.1 | 1.14.0 | 2026-03-31 | medium | medium npm.dependency.added |
 | `mgc` | 1.2.1 | 0.0.1-security | 2026-04-02 | medium | medium npm.dependency.added; medium npm.dependency.added; medium npm.dependency.added; medium npm.dependency.added |
-| `@mastra/acp` | 0.2.2 | 0.2.2-alpha.0 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/agent-browser` | 0.3.2 | 0.3.1 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/agentcore` | 0.2.2 | 0.2.1 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/agentfs` | 0.1.1 | 0.1.0 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/ai-sdk` | 1.4.6 | 1.4.5 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/arize` | 1.2.3 | 1.2.2 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/arthur` | 0.3.3 | 0.3.2 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/auth` | 1.0.3 | 1.0.3-alpha.0 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/auth-auth0` | 1.0.2 | 1.0.1 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/auth-better-auth` | 1.0.4 | 1.0.4-alpha.0 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/auth-clerk` | 1.0.3 | 1.0.2 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/auth-cloud` | 1.1.4 | 1.1.3 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/auth-firebase` | 1.0.1 | 1.0.0 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/auth-okta` | 0.0.5 | 0.0.4 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/auth-studio` | 1.2.4 | 1.2.3 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/auth-supabase` | 1.0.2 | 1.0.1 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/auth-workos` | 1.5.3 | 1.5.2 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/azure` | 0.2.3 | 0.2.2 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/braintrust` | 1.1.4 | 1.1.3 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/brightdata` | 0.2.2 | 0.2.1 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/browser-viewer` | 0.1.3 | 0.1.2 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/chroma` | 1.0.2 | 1.0.2-alpha.0 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/claude` | 1.0.3 | 1.0.2 | 2026-06-17 | medium | medium npm.dependency.added; medium npm.dependency.added |
-| `@mastra/clickhouse` | 1.10.1 | 1.10.1-alpha.0 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/client-js` | 1.24.1 | 1.24.0 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/cloud` | 0.1.24 | 0.1.23 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/cloudflare` | 1.4.2 | 1.4.2-alpha.0 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/cloudflare-d1` | 1.0.7 | 1.0.7-alpha.0 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/codemod` | 1.0.4 | 1.0.3 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/convex` | 1.2.2 | 1.2.2-alpha.0 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/core` | 1.42.1 | 1.42.0 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/couchbase` | 1.0.4 | 1.0.4-alpha.0 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/cursor` | 0.2.1 | 0.2.1-alpha.0 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/dane` | 1.0.2 | 1.0.1 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/daytona` | 0.4.2 | 0.4.2-alpha.0 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/deployer` | 1.42.1 | 1.42.0 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/deployer-cloud` | 1.42.1 | 1.42.0 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/deployer-cloudflare` | 1.1.44 | 1.1.43 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/deployer-netlify` | 1.1.20 | 1.1.19 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/deployer-vercel` | 1.1.38 | 1.1.37 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/docker` | 0.3.1 | 0.3.1-alpha.0 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/duckdb` | 1.4.3 | 1.4.3-alpha.0 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/dynamodb` | 1.0.9 | 1.0.9-alpha.0 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/e2b` | 0.3.4 | 0.3.3 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/editor` | 0.11.3 | 0.11.2 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/elasticsearch` | 1.2.1 | 1.2.0 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/engine` | 0.1.1 | 0.1.0-alpha.84 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/express` | 1.3.31 | 1.3.30 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/files-sdk` | 0.2.1 | 0.2.0 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/gcs` | 0.2.3 | 0.2.3-alpha.0 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/github-signals` | 0.1.2 | 0.1.1 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/google-drive` | 0.1.1 | 0.1.0 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/hono` | 1.4.26 | 1.4.25 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/inngest` | 1.5.2 | 1.5.2-alpha.0 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/koa` | 1.5.14 | 1.5.13 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/laminar` | 1.2.3 | 1.2.2 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/libsql` | 1.13.1 | 1.13.0 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/mcp` | 1.10.1 | 1.10.1-alpha.0 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/mcp-docs-server` | 1.1.47 | 1.1.46 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/memory` | 1.20.4 | 1.20.3 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/modal` | 0.2.2 | 0.2.1 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/mongodb` | 1.9.3 | 1.9.2 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/mysql` | 0.1.1 | 0.1.0 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/nestjs` | 0.1.15 | 0.1.14 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/node-audio` | 0.1.8 | 0.1.7 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/node-speaker` | 0.1.1 | 0.1.0 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/openai` | 1.0.2 | 1.0.1-alpha.50 | 2026-06-17 | medium | medium npm.dependency.added; medium npm.dependency.added |
-| `@mastra/opencode` | 0.0.47 | 0.0.46 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/opensearch` | 1.0.3 | 1.0.2 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/otel-bridge` | 1.2.3 | 1.2.2 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/otel-exporter` | 1.2.3 | 1.2.2 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/perplexity` | 0.1.1 | 0.1.0 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/pg` | 1.13.1 | 1.13.0 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/pinecone` | 1.0.2 | 1.0.2-alpha.0 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/playground-ui` | 33.0.1 | 33.0.0 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/posthog` | 1.0.29 | 1.0.28 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/qdrant` | 1.0.3 | 1.0.3-alpha.0 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/rag` | 2.2.2 | 2.2.2-alpha.0 | 2026-06-17 | medium | medium npm.dependency.added; medium npm.dependency.added; medium npm.dependency.added |
-| `@mastra/railway` | 0.1.1 | 0.1.0 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/react` | 1.0.1 | 1.0.0-beta.25 | 2026-06-17 | medium | medium npm.dependency.added; medium npm.dependency.added |
-| `@mastra/redis` | 1.1.3 | 1.1.3-alpha.0 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/redis-streams` | 0.0.4 | 0.0.3 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/s3` | 0.5.3 | 0.5.3-alpha.0 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/s3vectors` | 1.0.7 | 1.0.7-alpha.0 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/schema-compat` | 1.2.12 | 1.2.11 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/sentry` | 1.1.4 | 1.1.3 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/slack` | 1.3.1 | 1.3.0 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/spanner` | 1.1.2 | 1.1.1 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/speech-azure` | 0.2.1 | 0.2.0-alpha.1 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/speech-elevenlabs` | 0.2.1 | 0.2.0-alpha.1 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/speech-google` | 0.2.1 | 0.2.0-alpha.1 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/speech-murf` | 0.2.1 | 0.2.0-alpha.1 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/speech-replicate` | 0.2.1 | 0.2.0-alpha.1 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/stagehand` | 0.2.5 | 0.2.4 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/tavily` | 1.0.3 | 1.0.2 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/temporal` | 0.1.14 | 0.1.13 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/turbopuffer` | 1.0.3 | 1.0.3-alpha.0 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/twilio` | 1.0.2 | 1.0.1-alpha.55 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/upstash` | 1.1.3 | 1.1.2 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/vectorize` | 1.0.3 | 1.0.3-alpha.0 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/voice-cloudflare` | 0.12.3 | 0.12.2 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/voice-deepgram` | 0.12.2 | 0.12.2-alpha.0 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/voice-elevenlabs` | 0.12.2 | 0.12.2-alpha.0 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/voice-gladia` | 0.12.2 | 0.12.1 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/voice-google` | 0.12.3 | 0.12.3-alpha.0 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/voice-google-gemini-live` | 0.12.2 | 0.12.1 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/voice-inworld` | 0.3.1 | 0.3.0 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/voice-modelslab` | 0.1.2 | 0.1.1 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/voice-murf` | 0.12.3 | 0.12.2 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/voice-openai` | 0.12.3 | 0.12.3-alpha.0 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/voice-openai-realtime` | 0.12.6 | 0.12.5 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/voice-playai` | 0.12.2 | 0.12.1 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/voice-sarvam` | 1.0.2 | 1.0.1 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/voice-speechify` | 0.12.2 | 0.12.1 | 2026-06-17 | medium | medium npm.dependency.added |
-| `@mastra/voice-xai-realtime` | 0.1.2 | 0.1.1 | 2026-06-17 | medium | medium npm.dependency.added |
-| `create-mastra` | 1.13.1 | 1.13.0 | 2026-06-17 | medium | medium npm.dependency.added |
-| `mastra` | 1.13.1 | 1.13.0 | 2026-06-17 | medium | medium npm.dependency.added |
 
-Timing: median 208 ms, p95 718 ms per diff (offline, release build).
+Timing: median 229 ms, p95 771 ms per diff (offline, release build).
