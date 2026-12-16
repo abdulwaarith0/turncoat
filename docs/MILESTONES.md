@@ -229,10 +229,16 @@ New harness phase `benign`: each distinct clean baseline diffed against the clea
 before it, from the registry (new-dependency inspection on, separate cache, no sample opened).
 904 real updates of the same packages the attacks targeted.
 
-- **13 / 904 (1.4%) flagged at HIGH**, all rules together, as of fix 5. Several are worth a
+- **13 / 904 (1.4%) flagged at HIGH**, all rules together, as of fix 5 (12 after the fix below). Several are worth a
   look by design (provenance dropped twice, a changed install script, new `child_process` use).
-- Precision bug found: `tcsp-test-vd` reports `axios.on` / `axios.features` as requests,
-  because any property of an HTTP-client module counts. Worth narrowing to request methods.
+- Precision bug found and fixed: `tcsp-test-vd` reported `axios.on` / `axios.features` as
+  requests. Its bundle is minified (`var d = require("axios")`, and unrelated objects elsewhere
+  are also named `d`), and any property of an HTTP-client module counted. Now only request
+  methods (`get`, `post`, `request`, ...) and client factories (`create`, `extend`,
+  `defaults`) count. Re-run: malware set unchanged (0 severity changes, 1,351 at HIGH); clean
+  updates **12 / 904 (1.3%)** at HIGH, only `tcsp-test-vd` and `axios-builder` changed.
+- Still open: bindings ignore scope, so a minified `d.get(...)` on an unrelated `d` can still
+  look like `axios.get`. The proper fix is scope-aware resolution (oxc's semantic analysis).
 
 ## Next
 
