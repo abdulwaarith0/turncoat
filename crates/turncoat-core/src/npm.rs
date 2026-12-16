@@ -384,9 +384,52 @@ impl DepSource {
     }
 }
 
+/// For a dependency the registry resolves: the package npm fetches and the range it asks for.
+/// `"x": "^1"` gives `("x", "^1")`; the alias `"x": "npm:y@^2"` gives `("y", "^2")`. An empty
+/// range means any version. `None` for git, URL and local dependencies.
+pub fn registry_request<'a>(name: &'a str, spec: &'a str) -> Option<(&'a str, &'a str)> {
+    let spec = spec.trim();
+    let (name, range) = match DepSource::of(spec) {
+        DepSource::Registry => (name, spec),
+        DepSource::Alias(_) => {
+            let rest = spec.strip_prefix("npm:")?;
+            // The version separator is the first `@` after the scope's leading one.
+            let at = rest
+                .char_indices()
+                .skip(1)
+                .find(|&(_, c)| c == '@')
+                .map(|(i, _)| i);
+            match at {
+                Some(i) => (&rest[..i], &rest[i + 1..]),
+                None => (rest, ""),
+            }
+        }
+        _ => return None,
+    };
+    Some((name, if range.is_empty() { "*" } else { range }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn registry_requests() {
+        for (name, spec, want) in [
+            ("x", "^1.2.3", Some(("x", "^1.2.3"))),
+            ("x", "", Some(("x", "*"))),
+            ("x", " latest ", Some(("x", "latest"))),
+            ("x", "npm:y@^2", Some(("y", "^2"))),
+            ("x", "npm:@s/y@~1.0.0", Some(("@s/y", "~1.0.0"))),
+            ("x", "npm:@s/y", Some(("@s/y", "*"))),
+            ("x", "npm:y", Some(("y", "*"))),
+            ("x", "github:u/r", None),
+            ("x", "https://example.com/x.tgz", None),
+            ("x", "file:../x", None),
+        ] {
+            assert_eq!(registry_request(name, spec), want, "{spec}");
+        }
+    }
 
     #[test]
     fn dependency_sources() {
