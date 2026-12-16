@@ -57,6 +57,7 @@ Options:
   --min-severity info|low|medium|high|critical   (default: low)
   --fail-on <severity>              exit 1 at or above this (default: high)
   --offline                         use only the download cache
+  --no-new-deps                     don't download and inspect dependencies the new version adds
   --cache-dir <dir>                 default: $TURNCOAT_CACHE or the platform cache dir
 ```
 
@@ -68,7 +69,11 @@ What it checks today (npm):
   new `binding.gyp` triggers, and shell commands in hooks (`curl ... | sh`)
 - network calls, process execution and dynamically built code, followed through module aliases
   (`t = isHttps ? https : http`) and through the import graph from each entry point
-- new dependencies, a different publishing account, and a dropped provenance attestation
+- dependencies the new version adds: turncoat resolves the version npm would install, downloads
+  it (hash-checked like everything else) and reports what its install hooks run, one level deep;
+  a new dependency npm has taken down as malware is flagged on its own
+- dependencies that skip the registry (git, URLs), or swap in another package under an alias
+- a different publishing account, and a dropped provenance attestation
 
 ## License
 
