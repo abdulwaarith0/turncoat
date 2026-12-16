@@ -16,7 +16,7 @@ use sha1::Sha1;
 use sha2::{Digest, Sha256, Sha384, Sha512};
 
 use crate::Error;
-use crate::tree::{FileTree, Limits, normalize};
+use crate::tree::{FileTree, Fnv1a, Limits, Oversized, normalize};
 
 pub const DEFAULT_REGISTRY: &str = "https://registry.npmjs.org";
 const USER_AGENT: &str = concat!("turncoat/", env!("CARGO_PKG_VERSION"));
@@ -232,23 +232,23 @@ pub fn unpack_tgz(bytes: &[u8], limits: Limits) -> Result<FileTree, Error> {
             continue;
         };
         let size = entry.header().size().map_err(bad)?;
-        if size > limits.max_file_bytes {
+        if tree.file_count() >= limits.max_files && !tree.contains(&path) {
             return Err(Error::LimitExceeded(format!(
-                "{path} is larger than {} bytes",
-                limits.max_file_bytes
+                "more than {} files",
+                limits.max_files
             )));
+        }
+        if size > limits.max_file_bytes {
+            // Too big to hold: hash it as it streams past, keep only size and hash.
+            let (size, hash) = Fnv1a::hash_reader(&mut entry).map_err(bad)?;
+            tree.insert_oversized(path, Oversized { size, hash });
+            continue;
         }
         total += size;
         if total > limits.max_total_bytes {
             return Err(Error::LimitExceeded(format!(
                 "package is larger than {} bytes",
                 limits.max_total_bytes
-            )));
-        }
-        if tree.len() >= limits.max_files && !tree.contains(&path) {
-            return Err(Error::LimitExceeded(format!(
-                "more than {} files",
-                limits.max_files
             )));
         }
         let mut data = Vec::with_capacity(size as usize);
@@ -517,14 +517,48 @@ mod tests {
     }
 
     #[test]
-    fn unpack_enforces_limits() {
-        let bytes = tgz(&[("package/big.js", &[b'a'; 2048], tar::EntryType::Regular)]);
+    fn unpack_records_oversized_files_without_loading_them() {
+        let bytes = tgz(&[
+            ("package/big.js", &[b'a'; 2048], tar::EntryType::Regular),
+            ("package/small.js", b"x", tar::EntryType::Regular),
+        ]);
         let limits = Limits {
             max_file_bytes: 1024,
             ..Limits::default()
         };
+        let tree = unpack_tgz(&bytes, limits).unwrap();
+        assert_eq!(tree.paths().collect::<Vec<_>>(), vec!["small.js"]);
+        let big: Vec<_> = tree.oversized().collect();
+        assert_eq!(big.len(), 1);
+        assert_eq!(big[0].0, "big.js");
+        assert_eq!(big[0].1.size, 2048);
+        assert_eq!(big[0].1.hash, Fnv1a::hash(&[b'a'; 2048]));
+    }
+
+    #[test]
+    fn unpack_enforces_total_and_count_limits() {
+        let files: Vec<(String, Vec<u8>)> = (0..3)
+            .map(|i| (format!("package/f{i}.js"), vec![b'a'; 600]))
+            .collect();
+        let entries: Vec<(&str, &[u8], tar::EntryType)> = files
+            .iter()
+            .map(|(p, d)| (p.as_str(), d.as_slice(), tar::EntryType::Regular))
+            .collect();
+        let bytes = tgz(&entries);
+        let total = Limits {
+            max_total_bytes: 1000,
+            ..Limits::default()
+        };
         assert!(matches!(
-            unpack_tgz(&bytes, limits),
+            unpack_tgz(&bytes, total),
+            Err(Error::LimitExceeded(_))
+        ));
+        let count = Limits {
+            max_files: 2,
+            ..Limits::default()
+        };
+        assert!(matches!(
+            unpack_tgz(&bytes, count),
             Err(Error::LimitExceeded(_))
         ));
     }
