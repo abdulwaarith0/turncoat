@@ -87,3 +87,61 @@ fn import_chain_is_printed() {
         "{stdout}"
     );
 }
+
+#[test]
+fn markdown_output() {
+    let out = run("preinstall-dropper", &["--format", "markdown"]);
+    let md = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        md.starts_with("### turncoat: `kv-cache` 2.0.0 \u{2192} 2.0.1 \u{2014} **CRITICAL**"),
+        "{md}"
+    );
+    assert!(
+        md.contains("| Severity | Change | Tier | Finding | Where |"),
+        "{md}"
+    );
+    assert!(md.contains("| CRITICAL | + | T0 |"), "{md}");
+    assert!(md.contains("`setup.js:7`"), "{md}");
+    assert!(md.contains("<details><summary>Evidence</summary>"), "{md}");
+}
+
+#[test]
+fn bad_arguments_exit_two() {
+    let bin = env!("CARGO_BIN_EXE_turncoat");
+    for args in [
+        vec!["diff", "npm:lodash@4.17.21"],  // one version, not a range
+        vec!["diff", "npm:not a name@1..2"], // invalid name
+        vec!["diff", "npm:lodash@1.0.0..", "x"], // malformed spec
+    ] {
+        let out = Command::new(bin).args(&args).output().unwrap();
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+    }
+}
+
+#[test]
+fn offline_with_empty_cache_exits_two_without_network() {
+    let cache = std::env::temp_dir().join(format!("turncoat-empty-cache-{}", std::process::id()));
+    let out = Command::new(env!("CARGO_BIN_EXE_turncoat"))
+        .args([
+            "diff",
+            "npm:lodash@4.17.20..4.17.21",
+            "--offline",
+            "--cache-dir",
+        ])
+        .arg(&cache)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("not in the offline cache"));
+}
+
+#[test]
+#[ignore = "network"]
+fn registry_range_end_to_end() {
+    let out = Command::new(env!("CARGO_BIN_EXE_turncoat"))
+        .args(["diff", "npm:chalk@5.3.0..5.4.1", "--no-color"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&out.stdout).starts_with("chalk 5.3.0 -> 5.4.1"));
+}
