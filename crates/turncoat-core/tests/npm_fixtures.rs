@@ -57,6 +57,13 @@ fn preinstall_dropper_is_critical() {
     assert_eq!(net.line, Some(7));
     assert_eq!(net.reached_from, vec!["preinstall"]);
     assert!(net.snippet.as_deref().unwrap().contains("https.request"));
+    // Evidence points at the call (line 5), not the `require` destructuring (line 3).
+    let exec = r
+        .findings
+        .iter()
+        .find(|f| f.rule == "behavior.added.exec.process")
+        .unwrap();
+    assert_eq!(exec.line, Some(5));
 }
 
 #[test]
@@ -97,6 +104,7 @@ fn hook_changed_to_curl() {
         summary(&r, Severity::Low),
         vec![
             "CRITICAL Added T0 behavior.added.net.outbound",
+            "CRITICAL Added T0 behavior.added.exec.process",
             "HIGH Changed T0 npm.install-hook.changed",
             "HIGH Added T0 behavior.added.net.host",
         ]
