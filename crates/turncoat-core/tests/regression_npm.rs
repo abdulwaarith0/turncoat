@@ -19,6 +19,7 @@ fn options() -> Options {
     Options {
         cache: default_cache_dir(),
         offline: false,
+        new_dependencies: true,
     }
 }
 
@@ -89,6 +90,56 @@ fn esbuild_install_behavior_is_visible() {
     assert!(has("behavior.added.exec.process", "install.js"));
     assert!(has("behavior.added.net.host", "install.js"));
     assert_eq!(report.max_severity(), Some(Severity::Critical));
+}
+
+#[test]
+#[ignore = "network"]
+fn new_dependency_install_behavior_is_visible() {
+    // The new version adds esbuild (install script that downloads and runs a binary) and
+    // plain-crypto-js (the axios 1.14.1 dropper, since replaced by npm's security placeholder).
+    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/npm");
+    let report = diff_npm(
+        &Source::Dir(fixtures.join("empty")),
+        &Source::Dir(fixtures.join("adds-dependencies")),
+        &options(),
+    )
+    .unwrap();
+    let has = |rule: &str, file: &str, severity: Severity| {
+        report.findings.iter().any(|f| {
+            f.rule == rule
+                && f.file.as_deref() == Some(file)
+                && f.severity == severity
+                && f.tier == Some(Tier::Install)
+        })
+    };
+    let dump = format!("{:#?}", report.findings);
+    assert!(
+        has(
+            "dependency.npm.install-hook.added",
+            "node_modules/esbuild/package.json",
+            Severity::High
+        ),
+        "{dump}"
+    );
+    assert!(
+        has(
+            "dependency.behavior.added.exec.process",
+            "node_modules/esbuild/install.js",
+            Severity::High
+        ),
+        "{dump}"
+    );
+    assert!(
+        report
+            .findings
+            .iter()
+            .any(|f| f.rule == "npm.dependency.taken-down"
+                && f.severity == Severity::High
+                && f.message.contains("`plain-crypto-js`")),
+        "{dump}"
+    );
+    // A dependency's own install code is capped at HIGH.
+    assert_eq!(report.max_severity(), Some(Severity::High), "{dump}");
 }
 
 #[test]
