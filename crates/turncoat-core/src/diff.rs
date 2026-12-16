@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::Error;
+use crate::graph;
 use crate::js::{self, JsAnalysis};
 use crate::model::{
     Capability, Change, Fact, FileStats, Finding, PackageId, Report, Severity, Tier,
@@ -18,6 +19,9 @@ pub struct FileInfo {
     pub hash: u64,
     pub tier: Tier,
     pub reached_from: Vec<String>,
+    /// Import chain from an entry file to this one (just this file for entry files; empty if
+    /// unreachable).
+    pub chain: Vec<String>,
     /// `None` for files turncoat doesn't parse (non-JS, too large).
     pub analysis: Option<JsAnalysis>,
 }
@@ -43,20 +47,51 @@ pub fn analyze_npm(tree: &FileTree) -> Result<PackageAnalysis, Error> {
     let hooks = npm::hooks(&manifest, tree);
     let entries = npm::entry_tiers(&manifest, &hooks, tree);
 
+    let analyses: BTreeMap<&str, Option<JsAnalysis>> = tree
+        .iter()
+        .map(|(path, bytes)| {
+            let analysis = (js::is_js_path(path) && bytes.len() <= MAX_ANALYZED_BYTES)
+                .then(|| js::analyze(path, &String::from_utf8_lossy(bytes)));
+            (path, analysis)
+        })
+        .collect();
+    let reach = graph::propagate(
+        entries
+            .into_iter()
+            .map(|(path, e)| (path, (e.tier, e.reached_from)))
+            .collect(),
+        |path| {
+            analyses
+                .get(path)
+                .and_then(Option::as_ref)
+                .map(|a| {
+                    a.imports
+                        .iter()
+                        .filter_map(|spec| npm::resolve_relative(path, spec, tree))
+                        .collect()
+                })
+                .unwrap_or_default()
+        },
+    );
+
     let mut files = BTreeMap::new();
-    for (path, bytes) in tree.iter() {
-        let (tier, reached_from) = match entries.get(path) {
-            Some(e) => (e.tier, e.reached_from.iter().cloned().collect()),
-            None => (Tier::Call, Vec::new()),
+    for (path, analysis) in analyses {
+        let (tier, reached_from, chain) = match reach.get(path) {
+            Some(r) => (
+                r.tier,
+                r.reached_from.iter().cloned().collect(),
+                r.chain.clone(),
+            ),
+            None => (Tier::Call, Vec::new(), Vec::new()),
         };
-        let analysis = (js::is_js_path(path) && bytes.len() <= MAX_ANALYZED_BYTES)
-            .then(|| js::analyze(path, &String::from_utf8_lossy(bytes)));
+        let bytes = tree.get(path).unwrap_or_default();
         files.insert(
             path.to_string(),
             FileInfo {
                 hash: fnv1a(bytes),
                 tier,
                 reached_from,
+                chain,
                 analysis,
             },
         );
@@ -68,6 +103,7 @@ pub fn analyze_npm(tree: &FileTree) -> Result<PackageAnalysis, Error> {
                 hash: fnv1a(hook.command.as_bytes()),
                 tier: Tier::Install,
                 reached_from: vec![hook.name.clone()],
+                chain: Vec::new(),
                 analysis: Some(JsAnalysis {
                     facts: command_facts(&hook.command),
                     parsed: true,
@@ -240,6 +276,7 @@ fn diff_hooks(old: &PackageAnalysis, new: &PackageAnalysis, out: &mut Vec<Findin
             line: None,
             snippet: Some(hook.command.clone()),
             reached_from: vec![hook.name.clone()],
+            via: Vec::new(),
         });
     }
     for hook in &old.hooks {
@@ -254,6 +291,7 @@ fn diff_hooks(old: &PackageAnalysis, new: &PackageAnalysis, out: &mut Vec<Findin
                 line: None,
                 snippet: Some(hook.command.clone()),
                 reached_from: vec![],
+                via: Vec::new(),
             });
         }
     }
@@ -329,6 +367,7 @@ fn diff_files(old: &PackageAnalysis, new: &PackageAnalysis, out: &mut Vec<Findin
                     line: None,
                     snippet: None,
                     reached_from: info.reached_from.clone(),
+                    via: via_of(info),
                 });
             }
             continue;
@@ -366,6 +405,7 @@ fn diff_files(old: &PackageAnalysis, new: &PackageAnalysis, out: &mut Vec<Findin
                 line: (!is_pseudo(path)).then_some(fact.line),
                 snippet: Some(fact.snippet.clone()),
                 reached_from: info.reached_from.clone(),
+                via: via_of(info),
             });
         }
     }
@@ -391,11 +431,21 @@ fn diff_files(old: &PackageAnalysis, new: &PackageAnalysis, out: &mut Vec<Findin
                     line: None,
                     snippet: None,
                     reached_from: vec![],
+                    via: Vec::new(),
                 });
             }
         }
     }
     stats
+}
+
+/// The import chain to show as evidence: only when the file isn't itself the entry file.
+fn via_of(info: &FileInfo) -> Vec<String> {
+    if info.chain.len() > 1 {
+        info.chain.clone()
+    } else {
+        Vec::new()
+    }
 }
 
 /// Severity of a newly added behavior, by capability and how automatically it runs.
