@@ -59,8 +59,39 @@ Known limits carried forward:
   (`const t = { a: https }`) are not followed.
 - No typosquat check on new dependency names yet.
 
+## M2: malware recall (in progress)
+
+Harness: `eval/` (Docker only; samples never leave an offline, read-only, non-root container).
+Corpus: all 1,448 hijacked npm releases in DataDog's dataset; 1,373 have a clean earlier
+version to diff against (43 have none, 32 are gone from the registry).
+
+Before running, the sample probe exposed a hole: JS files over 8 MiB were silently not
+analyzed, and real payloads sit right there (10-12 MB). Fixed: cap raised to 32 MiB, anything
+larger is reported as "too large to analyze" at its tier, and files over 64 MiB no longer fail
+the package. A unit test for it caught a second bug (hooks pointing at an oversized file lost
+their install tier).
+
+### Baseline run, 2026-12-16 (turncoat at commit 5a70244)
+
+| | Detected |
+|---|---|
+| HIGH or above (default `--fail-on`) | **1,125 / 1,373 (81.9%)** |
+| MEDIUM or above | 1,332 / 1,373 (97.0%) |
+| Mean per discovery date (45 waves) | 72.0% at HIGH |
+
+Misses at HIGH, by cause (248):
+
+| Samples | Wave | Cause | Planned fix |
+|---|---|---|---|
+| 117 | 2026-06-17 (`@mastra/*`) | payload lives in a new registry dependency, `easy-day-js` (a `dayjs` look-alike) | analyze new dependencies' own code (lockfile mode, M3); look-alike name check |
+| 60 | 2026-05-11 (`@tanstack/*`) | new optional dependency from a **GitHub commit**; git deps run their build script on install | new git/URL dependency = HIGH |
+| 18 | 2025-09-14 (Shai-Hulud 1) | hook spelled `postInstall`; likely not run by npm (case-sensitive), unverified | flag hook-like script names |
+| 18 | 2025-09-08/09 (chalk/debug, duckdb) | obfuscated browser wallet drainer that *wraps* `fetch`/`XMLHttpRequest` instead of calling them: zero findings | detect newly obfuscated code; overriding network globals |
+| 17 | 2025-06-07 (gluestack) | obfuscated RAT: module names are computed, so no capability is visible | same obfuscation signal |
+| 18 | various | not yet examined | |
+
 ## Next
 
-- **M2**: evaluation harness on Datadog's malicious-software-packages dataset (compromised
-  versions vs their previous clean version) for recall numbers, run in WSL/container only.
+- **M2** continued: fix the causes above one at a time, re-run, and check the 30 benign bumps
+  stay quiet after each fix.
 - **M3**: lockfile mode, SARIF, GitHub Action.
