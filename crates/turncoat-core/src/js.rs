@@ -8,18 +8,19 @@
 //! Binding tracking is name-based and ignores shadowing. That can over-report in rare cases, but
 //! because turncoat compares two versions, a consistent over-report cancels out in the diff.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
-    Argument, AssignmentExpression, AssignmentTarget, BindingPattern, CallExpression,
-    ComputedMemberExpression, ExportAllDeclaration, ExportFromDeclaration, Expression,
-    ImportDeclaration, ImportDeclarationSpecifier, ImportExpression, ModuleExportName,
-    NewExpression, StaticMemberExpression, StringLiteral, TemplateLiteral, VariableDeclarator,
+    Argument, AssignmentExpression, AssignmentTarget, BindingIdentifier, BindingPattern,
+    CallExpression, ComputedMemberExpression, ExportAllDeclaration, ExportFromDeclaration,
+    Expression, ImportDeclaration, ImportDeclarationSpecifier, ImportExpression, ModuleExportName,
+    NewExpression, Statement, StaticMemberExpression, StringLiteral, TemplateLiteral,
+    VariableDeclarator,
 };
 use oxc_ast_visit::{Visit, walk};
 use oxc_parser::Parser;
-use oxc_span::{SourceType, Span};
+use oxc_span::{GetSpan, SourceType, Span};
 
 use crate::model::{Capability, Fact};
 
@@ -108,12 +109,119 @@ fn analyze_as(source: &str, source_type: SourceType) -> Option<JsAnalysis> {
         }
     }
     detector.visit_program(&ret.program);
-    let Detector { facts, imports, .. } = detector;
+    let Detector {
+        mut facts, imports, ..
+    } = detector;
+    facts.extend(obfuscation_facts(source, &ret.program, &lines));
     Some(JsAnalysis {
         facts,
         imports,
         parsed: true,
     })
+}
+
+// ---------------------------------------------------------------------------------------------
+// Obfuscation
+// ---------------------------------------------------------------------------------------------
+
+/// Distinct `_0x1a2b3c`-style names (javascript-obfuscator's default) at or above which a file
+/// counts as machine-obfuscated. Minifiers produce short names (`a`, `e`, `t`), never these.
+const OBFUSCATOR_NAMES_MIN: usize = 20;
+/// Spaces or tabs before a statement, on its own line, that push it out of view.
+const PADDING_MIN: usize = 200;
+
+pub const API_OBFUSCATOR_NAMES: &str = "obfuscator-generated names";
+pub const API_PADDING: &str = "code pushed out of view by whitespace";
+
+#[derive(Default)]
+struct ObfuscationScan {
+    hex_names: HashSet<String>,
+    first_hex: Option<Span>,
+    statement_starts: HashSet<u32>,
+}
+
+impl<'a> Visit<'a> for ObfuscationScan {
+    fn visit_binding_identifier(&mut self, it: &BindingIdentifier<'a>) {
+        let name = it.name.as_str();
+        if is_obfuscator_name(name) {
+            self.first_hex.get_or_insert(it.span);
+            self.hex_names.insert(name.to_string());
+        }
+    }
+
+    fn visit_statement(&mut self, it: &Statement<'a>) {
+        self.statement_starts.insert(it.span().start);
+        walk::walk_statement(self, it);
+    }
+}
+
+fn is_obfuscator_name(name: &str) -> bool {
+    name.strip_prefix("_0x").is_some_and(|hex| {
+        (4..=8).contains(&hex.len()) && hex.bytes().all(|b| b.is_ascii_hexdigit())
+    })
+}
+
+fn obfuscation_facts(
+    source: &str,
+    program: &oxc_ast::ast::Program<'_>,
+    lines: &LineIndex,
+) -> Vec<Fact> {
+    let mut scan = ObfuscationScan::default();
+    scan.visit_program(program);
+    let mut facts = Vec::new();
+    if scan.hex_names.len() >= OBFUSCATOR_NAMES_MIN
+        && let Some(span) = scan.first_hex
+    {
+        let (line, column) = lines.position(span.start);
+        facts.push(Fact {
+            capability: Capability::CodeObfuscated,
+            api: API_OBFUSCATOR_NAMES.into(),
+            line,
+            column,
+            snippet: format!(
+                "{} distinct `_0x...` names; {}",
+                scan.hex_names.len(),
+                lines.line_text(source, line)
+            ),
+            binding_site: false,
+        });
+    }
+    // A statement that starts after a long run of spaces, with code before it on the same line:
+    // the line looks finished and the rest sits far off to the right. Checking statement starts
+    // (from the parser) means whitespace inside strings, templates or comments never counts.
+    let bytes = source.as_bytes();
+    let mut run = 0usize;
+    let mut code_before = false;
+    for (i, &b) in bytes.iter().enumerate() {
+        if b == b' ' || b == b'\t' {
+            run += 1;
+            continue;
+        }
+        if b == b'\n' || b == b'\r' {
+            code_before = false;
+            run = 0;
+            continue;
+        }
+        if run >= PADDING_MIN && code_before {
+            let offset = i as u32;
+            if scan.statement_starts.contains(&offset) {
+                let (line, column) = lines.position(offset);
+                let end = source[i..].find('\n').map_or(source.len(), |e| i + e);
+                facts.push(Fact {
+                    capability: Capability::CodeObfuscated,
+                    api: API_PADDING.into(),
+                    line,
+                    column,
+                    snippet: format!("[{run} spaces] {}", truncate(source[i..end].trim(), 140)),
+                    binding_site: false,
+                });
+                break;
+            }
+        }
+        run = 0;
+        code_before = true;
+    }
+    facts
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -702,6 +810,57 @@ mod tests {
         v.sort();
         v.dedup();
         v
+    }
+
+    fn obfuscator_style(names: usize) -> String {
+        let mut src = String::from("(function(){");
+        for i in 0..names {
+            src.push_str(&format!("var _0x{:04x}a{i}=1;", 0x1a2b + i));
+        }
+        src.push_str("})();");
+        src
+    }
+
+    #[test]
+    fn obfuscator_names() {
+        assert_eq!(
+            apis(&obfuscator_style(25)),
+            vec!["code.obfuscated obfuscator-generated names"]
+        );
+        // A handful of such names, or names that only look similar, are not enough.
+        assert!(apis(&obfuscator_style(5)).is_empty());
+        assert!(apis("var _0xZZZZ=1,_0x=2,_0x12=3; function _0x1234567890(){}").is_empty());
+        // Ordinary minified code.
+        assert!(
+            apis("!function(e,t){var n=e.a,r=t.b;function o(i){return n+i}e.x=o}(a,b);").is_empty()
+        );
+    }
+
+    #[test]
+    fn code_pushed_out_of_view() {
+        let pad = " ".repeat(300);
+        let src = format!("module.exports = 1;{pad}global['r']=require;\n");
+        let facts = analyze("index.js", &src).facts;
+        assert_eq!(facts.len(), 1);
+        assert_eq!(facts[0].api, API_PADDING);
+        assert_eq!(facts[0].line, 1);
+        assert!(
+            facts[0]
+                .snippet
+                .starts_with("[300 spaces] global['r']=require;")
+        );
+        // Indentation on its own line, whitespace inside strings, templates and comments:
+        // nothing is hidden.
+        for src in [
+            format!("if (a) {{\n{pad}b();\n}}"),
+            format!("var s = '{pad}x';"),
+            format!("var t = `{pad}x`;"),
+            format!("var c = 1; /*{pad}x */"),
+            format!("var c = 1; //{pad}x"),
+            format!("var c = 1;{}b();", " ".repeat(150)),
+        ] {
+            assert!(apis(&src).is_empty(), "{src:?}");
+        }
     }
 
     #[test]
