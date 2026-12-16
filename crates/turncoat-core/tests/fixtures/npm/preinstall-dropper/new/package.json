@@ -1,0 +1,8 @@
+{
+  "name": "kv-cache",
+  "version": "2.0.1",
+  "main": "index.js",
+  "scripts": {
+    "preinstall": "node setup.js"
+  }
+}
