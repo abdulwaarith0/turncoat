@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Run the evaluation with the isolation flags. Usage: eval/run.sh build|fetch|probe|analyze|report
+#
+# Samples live only in the Docker volume `turncoat-eval` (inside Docker's Linux VM, never on the
+# host filesystem). Phases that open samples run with no network, a read-only root and data
+# volume, no capabilities, as a non-root user, with a noexec tmpfs for extraction.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+IMAGE=turncoat-eval
+VOLUME=turncoat-eval
+mkdir -p eval/results
+RESULTS="$(pwd)/eval/results"
+# Git Bash on Windows rewrites Unix-looking arguments (/data, /tmp:...) into Windows paths.
+# Turn that off, and hand Docker a Windows-style path for the one real host directory.
+export MSYS_NO_PATHCONV=1
+if command -v cygpath >/dev/null 2>&1; then
+  RESULTS="$(cygpath -m "$RESULTS")"
+fi
+
+hardened=(
+  --rm --read-only --cap-drop ALL --security-opt no-new-privileges
+  --tmpfs /tmp:rw,noexec,nosuid,nodev,size=4g
+)
+
+case "${1:-}" in
+  build)
+    docker build -f eval/Dockerfile -t "$IMAGE" .
+    ;;
+  fetch)
+    # Network on: downloads the encrypted samples and the clean baselines. Opens no sample.
+    docker run "${hardened[@]}" -v "$VOLUME:/data" "$IMAGE" fetch
+    ;;
+  probe)
+    docker run "${hardened[@]}" --network none -v "$VOLUME:/data:ro" "$IMAGE" probe "${2:-12}"
+    ;;
+  analyze)
+    docker run "${hardened[@]}" --network none -v "$VOLUME:/data:ro" -v "$RESULTS:/out" "$IMAGE" analyze
+    ;;
+  report)
+    docker run "${hardened[@]}" --network none -v "$RESULTS:/out" "$IMAGE" report
+    ;;
+  *)
+    echo "usage: $0 build|fetch|probe|analyze|report" >&2
+    exit 2
+    ;;
+esac
