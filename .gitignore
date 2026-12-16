@@ -1,0 +1,7 @@
+/target
+**/*.rs.bk
+
+# Malware samples must never land in the repo (see docs/DESIGN.md section 10).
+/eval/samples/
+/eval/cache/
+*.zip
