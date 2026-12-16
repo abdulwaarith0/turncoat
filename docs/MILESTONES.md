@@ -85,7 +85,7 @@ Misses at HIGH, by cause (248):
 |---|---|---|---|
 | 117 | 2026-06-17 (`@mastra/*`) | payload lives in a new registry dependency, `easy-day-js` (a `dayjs` look-alike) | analyze new dependencies' own code (lockfile mode, M3); look-alike name check |
 | 60 | 2026-05-11 (`@tanstack/*`) | new optional dependency from a **GitHub commit**; git deps run their build script on install | **fixed**, see Fix 1 |
-| 18 | 2025-09-14 (Shai-Hulud 1) | hook spelled `postInstall`; likely not run by npm (case-sensitive), unverified | flag hook-like script names |
+| 18 | 2025-09-14 (Shai-Hulud 1) | hook spelled `postInstall`. **Tested: npm 10.9 and yarn 1.22 don't run it** (exact names only; pnpm 11 runs no dependency scripts unapproved), so the payload never runs on install. Not a real miss | explained, see Fix 3 |
 | 18 | 2025-09-08/09 (chalk/debug, duckdb) | obfuscated browser wallet drainer that *wraps* `fetch`/`XMLHttpRequest` instead of calling them: zero findings | **fixed**, see Fix 2 (1 left: see below) |
 | 17 | 2025-06-07 (gluestack) | obfuscated RAT: module names are computed, so no capability is visible | **fixed**, see Fix 2 |
 | 18 | various | not yet examined | |
@@ -133,9 +133,29 @@ measuring the missed samples:
 - Left: `@coveops/abi` (MEDIUM). The obfuscated payload is found, but in a browser build that
   bundlers load through `module`/`browser`, which turncoat doesn't treat as entry points yet.
 
+### Fix 3: lookalike hooks and more entry points
+
+- `npm.hook-lookalike.added` (MEDIUM): a script named like an install hook with different
+  letter case. Verified with a harmless local package that writes a marker file per spelling:
+  only lowercase `postinstall` ran under npm 10.9.8 and yarn 1.22.22. MEDIUM, not HIGH,
+  because the script does not run; it shows intent.
+- `module`, `browser` (string or file map), `unpkg` and `jsdelivr` now count as import-time
+  entry points, as bundlers and CDNs load them.
+
+| | Before | After |
+|---|---|---|
+| HIGH or above | 1,228 (89.4%) | 1,228 (89.4%) |
+| MEDIUM or above | 1,369 (99.7%) | **1,371 (99.9%)** |
+
+As predicted, HIGH did not move: the `postInstall` payloads do not run on install, and
+`@coveops/abi`'s payload is a CDN loader that a page links by URL (no manifest field names it).
+Lookalike fired on all 24 `postInstall` samples of that wave. Lost 0; 30 benign bumps quiet.
+
+Excluding the 18 samples whose payload cannot run on install, HIGH detection is
+1,228 / 1,355 (90.6%).
+
 ## Next
 
-- Treat the bundler entry fields (`module`, `browser`) as import-time entry points.
 - **M2** continued: fix the causes above one at a time, re-run, and check the 30 benign bumps
   stay quiet after each fix.
 - **M3**: lockfile mode, SARIF, GitHub Action.
