@@ -1,0 +1,104 @@
+//! End-to-end checks on hand-made, inert npm packages in `tests/fixtures/npm/<case>/{old,new}`.
+
+use std::path::PathBuf;
+
+use turncoat_core::model::{Change, Finding, Report, Severity, Tier};
+
+fn diff(case: &str) -> Report {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/npm")
+        .join(case);
+    turncoat_core::diff_npm_dirs(&root.join("old"), &root.join("new")).expect("diff")
+}
+
+/// Findings at or above `min`, as `SEVERITY change tier rule` strings, for compact assertions.
+fn summary(report: &Report, min: Severity) -> Vec<String> {
+    report
+        .findings
+        .iter()
+        .filter(|f| f.severity >= min)
+        .map(|f: &Finding| {
+            let tier = f.tier.map(|t| t.label()).unwrap_or("-");
+            format!("{} {:?} {tier} {}", f.severity, f.change, f.rule)
+        })
+        .collect()
+}
+
+#[test]
+fn clean_bump_has_no_findings() {
+    let r = diff("clean-bump");
+    assert!(r.findings.is_empty(), "{:#?}", r.findings);
+    assert_eq!(
+        (r.old.version.as_str(), r.new.version.as_str()),
+        ("1.0.0", "1.0.1")
+    );
+}
+
+#[test]
+fn preinstall_dropper_is_critical() {
+    let r = diff("preinstall-dropper");
+    assert_eq!(r.max_severity(), Some(Severity::Critical));
+    assert_eq!(
+        summary(&r, Severity::Low),
+        vec![
+            "CRITICAL Added T0 behavior.added.exec.process",
+            "CRITICAL Added T0 behavior.added.net.outbound",
+            "CRITICAL Added T0 behavior.added.code.dynamic",
+            "HIGH Added T0 npm.install-hook.added",
+            "HIGH Added T0 behavior.added.net.host",
+        ]
+    );
+    let net = r
+        .findings
+        .iter()
+        .find(|f| f.rule == "behavior.added.net.outbound")
+        .unwrap();
+    assert_eq!(net.file.as_deref(), Some("setup.js"));
+    assert_eq!(net.line, Some(7));
+    assert_eq!(net.reached_from, vec!["preinstall"]);
+    assert!(net.snippet.as_deref().unwrap().contains("https.request"));
+}
+
+#[test]
+fn binding_gyp_is_an_implicit_install_hook() {
+    let r = diff("binding-gyp-added");
+    assert_eq!(
+        summary(&r, Severity::Low),
+        vec!["HIGH Added T0 npm.install-hook.added"]
+    );
+    assert_eq!(r.findings[0].file.as_deref(), Some("binding.gyp"));
+}
+
+#[test]
+fn eval_on_import_is_high() {
+    let r = diff("import-time-eval");
+    assert_eq!(
+        summary(&r, Severity::Low),
+        vec!["HIGH Added T1 behavior.added.code.dynamic"]
+    );
+    assert_eq!(r.findings[0].line, Some(3));
+}
+
+#[test]
+fn refactor_that_moves_code_is_info_only() {
+    let r = diff("refactor-moved");
+    assert!(summary(&r, Severity::Low).is_empty(), "{:#?}", r.findings);
+    assert!(
+        r.findings
+            .iter()
+            .all(|f| f.change == Change::Moved && f.tier == Some(Tier::Call))
+    );
+}
+
+#[test]
+fn hook_changed_to_curl() {
+    let r = diff("hook-to-curl");
+    assert_eq!(
+        summary(&r, Severity::Low),
+        vec![
+            "CRITICAL Added T0 behavior.added.net.outbound",
+            "HIGH Changed T0 npm.install-hook.changed",
+            "HIGH Added T0 behavior.added.net.host",
+        ]
+    );
+}
