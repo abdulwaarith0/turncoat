@@ -12,7 +12,8 @@ use std::collections::{BTreeSet, HashMap};
 
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
-    Argument, BindingPattern, CallExpression, ComputedMemberExpression, Expression,
+    Argument, AssignmentExpression, AssignmentTarget, BindingPattern, CallExpression,
+    ComputedMemberExpression, ExportAllDeclaration, ExportFromDeclaration, Expression,
     ImportDeclaration, ImportDeclarationSpecifier, ImportExpression, ModuleExportName,
     NewExpression, StaticMemberExpression, StringLiteral, TemplateLiteral, VariableDeclarator,
 };
@@ -78,8 +79,17 @@ fn analyze_as(source: &str, source_type: SourceType) -> Option<JsAnalysis> {
     if ret.fatal_error {
         return None;
     }
+    // Aliases can be declared before the names they copy (`let t; ... t = https`), so bind until
+    // nothing changes. Each pass only grows the maps, so this terminates; the cap is a backstop.
     let mut binder = Binder::default();
-    binder.visit_program(&ret.program);
+    for _ in 0..4 {
+        binder.changed = false;
+        binder.named_sites.clear();
+        binder.visit_program(&ret.program);
+        if !binder.changed {
+            break;
+        }
+    }
 
     let lines = LineIndex::new(source);
     let mut detector = Detector {
@@ -94,7 +104,7 @@ fn analyze_as(source: &str, source_type: SourceType) -> Option<JsAnalysis> {
     // calls `exec` directly).
     for site in &binder.named_sites {
         if let Some((cap, api)) = classify(&site.module, &site.export) {
-            detector.push(cap, api, site.span);
+            detector.push_binding(cap, api, site.span);
         }
     }
     detector.visit_program(&ret.program);
@@ -195,19 +205,66 @@ struct NamedSite {
     span: Span,
 }
 
+/// Local name -> every module it may hold.
+type ModuleBindings = HashMap<String, BTreeSet<String>>;
+
 #[derive(Default)]
 struct Binder {
-    /// local name -> module (`const cp = require('child_process')`, `import * as cp`).
-    modules: HashMap<String, String>,
+    /// `const cp = require('child_process')`, `import * as cp`, and aliases such as
+    /// `const t = isHttps ? https : http` (which binds `t` to both modules).
+    modules: ModuleBindings,
     /// local name -> (module, export) (`const { exec } = require(...)`, `import { exec }`).
     named: HashMap<String, (String, String)>,
     named_sites: Vec<NamedSite>,
+    changed: bool,
 }
 
 impl Binder {
+    fn bind_modules(&mut self, local: &str, modules: BTreeSet<String>) {
+        if modules.is_empty() {
+            return;
+        }
+        let set = self.modules.entry(local.to_string()).or_default();
+        let before = set.len();
+        set.extend(modules);
+        if set.len() != before {
+            self.changed = true;
+        }
+    }
+
+    /// Modules an expression may evaluate to: `require('m')`, a bound name, or a
+    /// conditional/logical choice between those.
+    fn module_set(&self, expr: &Expression<'_>) -> BTreeSet<String> {
+        let expr = expr.without_parentheses();
+        if let Some(module) = require_literal(expr) {
+            return BTreeSet::from([module]);
+        }
+        match expr {
+            Expression::Identifier(id) => self
+                .modules
+                .get(id.name.as_str())
+                .cloned()
+                .unwrap_or_default(),
+            Expression::ConditionalExpression(c) => {
+                let mut set = self.module_set(&c.consequent);
+                set.extend(self.module_set(&c.alternate));
+                set
+            }
+            Expression::LogicalExpression(l) => {
+                let mut set = self.module_set(&l.left);
+                set.extend(self.module_set(&l.right));
+                set
+            }
+            _ => BTreeSet::new(),
+        }
+    }
+
     fn bind_named(&mut self, local: &str, module: &str, export: &str, span: Span) {
-        self.named
-            .insert(local.to_string(), (module.to_string(), export.to_string()));
+        let value = (module.to_string(), export.to_string());
+        if self.named.get(local) != Some(&value) {
+            self.named.insert(local.to_string(), value);
+            self.changed = true;
+        }
         self.named_sites.push(NamedSite {
             module: module.to_string(),
             export: export.to_string(),
@@ -223,7 +280,7 @@ impl<'a> Visit<'a> for Binder {
             if let Some(module) = require_literal(init) {
                 match &it.id {
                     BindingPattern::BindingIdentifier(id) => {
-                        self.modules.insert(id.name.as_str().to_string(), module);
+                        self.bind_modules(id.name.as_str(), BTreeSet::from([module]));
                     }
                     BindingPattern::ObjectPattern(obj) => {
                         for prop in &obj.properties {
@@ -251,9 +308,22 @@ impl<'a> Visit<'a> for Binder {
                 {
                     self.bind_named(id.name.as_str(), &module, export, it.span);
                 }
+            } else if let BindingPattern::BindingIdentifier(id) = &it.id {
+                // `const t = isHttps ? https : http`, `const a = b`
+                let set = self.module_set(init);
+                self.bind_modules(id.name.as_str(), set);
             }
         }
         walk::walk_variable_declarator(self, it);
+    }
+
+    fn visit_assignment_expression(&mut self, it: &AssignmentExpression<'a>) {
+        // `transport = isHttps ? https : http` (assignment after a bare `let transport;`)
+        if let AssignmentTarget::AssignmentTargetIdentifier(id) = &it.left {
+            let set = self.module_set(&it.right);
+            self.bind_modules(id.name.as_str(), set);
+        }
+        walk::walk_assignment_expression(self, it);
     }
 
     fn visit_import_declaration(&mut self, it: &ImportDeclaration<'a>) {
@@ -264,12 +334,16 @@ impl<'a> Visit<'a> for Binder {
             for spec in specifiers {
                 match spec {
                     ImportDeclarationSpecifier::ImportDefaultSpecifier(s) => {
-                        self.modules
-                            .insert(s.local.name.as_str().to_string(), module.to_string());
+                        self.bind_modules(
+                            s.local.name.as_str(),
+                            BTreeSet::from([module.to_string()]),
+                        );
                     }
                     ImportDeclarationSpecifier::ImportNamespaceSpecifier(s) => {
-                        self.modules
-                            .insert(s.local.name.as_str().to_string(), module.to_string());
+                        self.bind_modules(
+                            s.local.name.as_str(),
+                            BTreeSet::from([module.to_string()]),
+                        );
                     }
                     ImportDeclarationSpecifier::ImportSpecifier(s) => {
                         let export = match &s.imported {
@@ -340,7 +414,7 @@ fn literal_expression(expr: &Expression<'_>) -> Option<String> {
 struct Detector<'s> {
     source: &'s str,
     lines: &'s LineIndex,
-    modules: &'s HashMap<String, String>,
+    modules: &'s ModuleBindings,
     named: &'s HashMap<String, (String, String)>,
     facts: Vec<Fact>,
     imports: BTreeSet<String>,
@@ -348,6 +422,15 @@ struct Detector<'s> {
 
 impl Detector<'_> {
     fn push(&mut self, capability: Capability, api: String, span: Span) {
+        self.push_fact(capability, api, span, false);
+    }
+
+    /// A fact recorded where a risky function is imported rather than used.
+    fn push_binding(&mut self, capability: Capability, api: String, span: Span) {
+        self.push_fact(capability, api, span, true);
+    }
+
+    fn push_fact(&mut self, capability: Capability, api: String, span: Span, binding_site: bool) {
         let (line, column) = self.lines.position(span.start);
         let snippet = self.lines.line_text(self.source, line);
         self.facts.push(Fact {
@@ -356,11 +439,12 @@ impl Detector<'_> {
             line,
             column,
             snippet,
+            binding_site,
         });
     }
 
     fn member_access(&mut self, object: &Expression<'_>, property: Option<&str>, span: Span) {
-        let module = match object.without_parentheses() {
+        let modules: BTreeSet<String> = match object.without_parentheses() {
             Expression::Identifier(id) => {
                 let name = id.name.as_str();
                 if GLOBAL_OBJECTS.contains(&name) {
@@ -380,20 +464,22 @@ impl Detector<'_> {
                 }
             }
             other => match require_literal(other) {
-                Some(m) => m,
+                Some(m) => BTreeSet::from([m]),
                 None => return,
             },
         };
-        match property {
-            Some(prop) => {
-                if let Some((cap, api)) = classify(&module, prop) {
-                    self.push(cap, api, span);
+        for module in &modules {
+            match property {
+                Some(prop) => {
+                    if let Some((cap, api)) = classify(module, prop) {
+                        self.push(cap, api, span);
+                    }
                 }
-            }
-            None => {
-                if let Some(cap) = sensitive_module_capability(&module) {
-                    let module = module.strip_prefix("node:").unwrap_or(&module).to_string();
-                    self.push(cap, format!("{module}[<computed>]"), span);
+                None => {
+                    if let Some(cap) = sensitive_module_capability(module) {
+                        let module = module.strip_prefix("node:").unwrap_or(module);
+                        self.push(cap, format!("{module}[<computed>]"), span);
+                    }
                 }
             }
         }
@@ -444,10 +530,12 @@ impl<'a> Visit<'a> for Detector<'_> {
                         if let Some((cap, api)) = classify(&module, &export) {
                             self.push(cap, api, it.span);
                         }
-                    } else if let Some(module) = self.modules.get(name).cloned()
-                        && let Some((cap, api)) = classify(&module, "default")
-                    {
-                        self.push(cap, api, it.span);
+                    } else if let Some(modules) = self.modules.get(name).cloned() {
+                        for module in &modules {
+                            if let Some((cap, api)) = classify(module, "default") {
+                                self.push(cap, api, it.span);
+                            }
+                        }
                     }
                 }
             }
@@ -494,6 +582,18 @@ impl<'a> Visit<'a> for Detector<'_> {
             self.imports.insert(module.to_string());
         }
         // Don't walk into the source literal: a module specifier is not a host mention.
+    }
+
+    fn visit_export_from_declaration(&mut self, it: &ExportFromDeclaration<'a>) {
+        if let Some(module) = it.source.value.as_str() {
+            self.imports.insert(module.to_string());
+        }
+    }
+
+    fn visit_export_all_declaration(&mut self, it: &ExportAllDeclaration<'a>) {
+        if let Some(module) = it.source.value.as_str() {
+            self.imports.insert(module.to_string());
+        }
     }
 
     fn visit_string_literal(&mut self, it: &StringLiteral<'a>) {
@@ -682,6 +782,40 @@ mod tests {
         let a = analyze("index.js", src);
         assert!(a.parsed);
         assert_eq!(apis(src), vec!["exec.process child_process.spawn"]);
+    }
+
+    #[test]
+    fn conditional_alias_binds_both_modules() {
+        // The axios pattern: the transport is chosen at runtime.
+        let src = "import http from 'http';\nimport https from 'https';\nlet transport;\n\
+                   transport = isHttps ? https : http;\ntransport.request(opts);";
+        assert_eq!(
+            apis(src),
+            vec!["net.outbound http.request", "net.outbound https.request"]
+        );
+    }
+
+    #[test]
+    fn alias_declared_before_source_and_chained() {
+        let src = "function go() { return t2.spawn('x'); }\nconst t2 = t1;\n\
+                   const t1 = cp || null;\nconst cp = require('child_process');";
+        assert_eq!(apis(src), vec!["exec.process child_process.spawn"]);
+    }
+
+    #[test]
+    fn unrelated_conditional_binds_nothing() {
+        let src = "const a = x ? y : z;\na.request();";
+        assert!(apis(src).is_empty());
+    }
+
+    #[test]
+    fn reexports_are_imports() {
+        let a = analyze(
+            "index.mjs",
+            "export * from './a.js';\nexport { b } from './b.js';",
+        );
+        let got: Vec<_> = a.imports.iter().cloned().collect();
+        assert_eq!(got, vec!["./a.js", "./b.js"]);
     }
 
     #[test]
