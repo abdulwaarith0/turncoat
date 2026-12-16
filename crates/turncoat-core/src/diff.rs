@@ -806,6 +806,7 @@ fn verb(cap: Capability) -> &'static str {
         Capability::ExecProcess => "starts processes",
         Capability::CodeDynamic => "runs dynamically built code",
         Capability::CodeObfuscated => "hides what it does",
+        Capability::NetSend => "sends data to a hardcoded host",
     }
 }
 
