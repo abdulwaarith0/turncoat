@@ -1,0 +1,8 @@
+{
+  "name": "deep-util",
+  "version": "1.2.1",
+  "main": "index.js",
+  "scripts": {
+    "postinstall": "node scripts/setup.js"
+  }
+}
