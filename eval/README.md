@@ -25,8 +25,8 @@ built so that a mistake still can't hurt the host:
   diffed, and deleted before the next one.
 - Archive extraction keeps regular files only: entries that escape the target folder, and
   symlinks or hardlinks, are dropped (7-Zip with `-snl-`, a hand-written tar filter).
-- The phases with network access (`fetch`, `fetch-deps`) download the encrypted samples, the
-  clean baselines and the samples' new dependencies, but open no sample. `fetch-deps` reads
+- The phases with network access (`fetch`, `fetch-deps`, `benign`) download the encrypted
+  samples, clean registry versions and the samples' new dependencies, but open no sample. `fetch-deps` reads
   only names and version ranges that `newdeps` wrote out.
 - In `analyze`, turncoat's registry is a mirror on the container's loopback, inside the same
   offline container: the version lists saved by `fetch-deps`, plus, for dependencies npm has
@@ -45,6 +45,7 @@ eval/run.sh probe       # offline: list entries of a few sample zips (no extract
 eval/run.sh newdeps     # offline: dependencies each sample adds -> eval/results/newdeps.json
 eval/run.sh fetch-deps  # network: cache them; add the dataset's copies of removed malware
 eval/run.sh analyze     # offline: decrypt + diff each sample    -> eval/results/results.jsonl
+eval/run.sh benign      # network: ~900 clean updates, false alarms -> eval/results/benign.jsonl
 eval/run.sh report      # summarize                               -> eval/results/RESULTS.md
 ```
 
@@ -53,6 +54,8 @@ To remove every sample afterwards: `docker volume rm turncoat-eval`.
 ## How to read the numbers
 
 - **Detected** means at least one finding at or above HIGH, the default `--fail-on`.
+- **False alarms** (`benign`): each clean baseline diffed against the clean version before it.
+  Every HIGH counts as an alarm, even the ones a reviewer would want to see.
 - Discovery date is a rough proxy for campaign: one worm can publish hundreds of versions, so
   per-wave rates are reported next to the overall rate.
 - A sample is skipped when no clean earlier version exists on the registry (e.g. the package
