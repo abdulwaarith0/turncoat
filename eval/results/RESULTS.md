@@ -11,7 +11,7 @@ detected when turncoat reports a finding at or above the threshold; HIGH is the 
 - samples: 1448
 - analyzed: 1373
 - skipped (no clean baseline or extraction problem): 75
-- **detected at HIGH or above: 1346/1373 (98.0%)**
+- **detected at HIGH or above: 1351/1373 (98.4%)**
 - detected at MEDIUM or above: 1371/1373 (99.9%)
 
 Skipped, by reason:
@@ -23,10 +23,10 @@ Skipped, by reason:
 
 | Discovered | Analyzed | HIGH+ | MEDIUM+ |
 |---|---|---|---|
-| 2024-12-03 | 1 | 0 (0.0%) | 1 (100.0%) |
+| 2024-12-03 | 1 | 1 (100.0%) | 1 (100.0%) |
 | 2024-12-20 | 10 | 10 (100.0%) | 10 (100.0%) |
 | 2025-03-20 | 1 | 0 (0.0%) | 0 (0.0%) |
-| 2025-04-21 | 5 | 1 (20.0%) | 5 (100.0%) |
+| 2025-04-21 | 5 | 5 (100.0%) | 5 (100.0%) |
 | 2025-06-06 | 1 | 1 (100.0%) | 1 (100.0%) |
 | 2025-06-07 | 17 | 17 (100.0%) | 17 (100.0%) |
 | 2025-06-24 | 1 | 0 (0.0%) | 0 (0.0%) |
@@ -69,7 +69,7 @@ Skipped, by reason:
 | 2026-10-05 | 1 | 1 (100.0%) | 1 (100.0%) |
 | 2026-10-08 | 1 | 1 (100.0%) | 1 (100.0%) |
 
-Mean per-wave detection at HIGH+: 89.7% over 45 waves.
+Mean per-wave detection at HIGH+: 93.7% over 45 waves.
 
 ## What fired on detected samples (HIGH+, once per sample)
 
@@ -87,7 +87,9 @@ Mean per-wave detection at HIGH+: 89.7% over 45 waves.
 | `dependency.behavior.added.code.obfuscated` | 119 |
 | `npm.dependency.added-unregistered` | 111 |
 | `behavior.added.code.obfuscated` | 89 |
+| `dependency.behavior.added.net.send` | 27 |
 | `npm.install-hook.changed` | 12 |
+| `behavior.added.net.send` | 7 |
 
 ## New dependencies
 
@@ -95,16 +97,29 @@ Mean per-wave detection at HIGH+: 89.7% over 45 waves.
 - detected at HIGH through a new dependency's install-time behavior: 147
 - of those, detected *only* that way: 118
 
+## False alarms on clean updates
+
+Each clean baseline diffed against the clean version before it (both from the
+registry, neither listed as malicious). Some of these HIGHs are real changes worth a
+look (a new install script is one); this counts them all as alarms.
+
+- clean updates: 904
+- **flagged at HIGH or above: 13 (1.4%)**
+
+| Rule (HIGH+, once per update) | Updates |
+|---|---|
+| `behavior.added.net.outbound` | 5 |
+| `behavior.added.exec.process` | 3 |
+| `npm.provenance.dropped` | 2 |
+| `behavior.added.code.dynamic` | 2 |
+| `npm.install-hook.changed` | 1 |
+| `behavior.added.net.send` | 1 |
+
 ## Missed at HIGH
 
 | Package | Version | Baseline | Discovered | Max | Findings (MEDIUM+) |
 |---|---|---|---|---|---|
-| `@solana/web3.js` | 1.95.7 | 1.95.5 | 2024-12-03 | medium | medium behavior.added.net.host; medium behavior.added.net.host; medium behavior.added.net.host; medium behavior.added.net.host |
 | `@rxap/ngx-bootstrap` | 19.0.3 | 19.0.3-dev.0 | 2025-03-20 | info | none |
-| `xrpl` | 4.2.1 | 4.2.0 | 2025-04-21 | medium | medium behavior.added.net.host |
-| `xrpl` | 4.2.2 | 4.2.0 | 2025-04-21 | medium | medium behavior.added.net.host |
-| `xrpl` | 4.2.3 | 4.2.0 | 2025-04-21 | medium | medium behavior.added.net.host; medium behavior.added.net.host |
-| `xrpl` | 4.2.4 | 4.2.0 | 2025-04-21 | medium | medium behavior.added.net.host; medium behavior.added.net.host |
 | `@rxap/ngx-bootstrap` | 19.0.4 | 19.0.4-dev.1 | 2025-06-24 | info | none |
 | `@coveops/abi` | 2.0.1 | 2.0.0 | 2025-09-09 | medium | medium behavior.added.code.obfuscated; medium behavior.added.code.obfuscated |
 | `@thangved/callback-window` | 1.1.4 | 1.1.3-0 | 2025-09-14 | medium | medium npm.hook-lookalike.added; medium behavior.added.net.outbound; medium behavior.added.code.dynamic; medium behavior.added.code.dynamic |
@@ -127,4 +142,4 @@ Mean per-wave detection at HIGH+: 89.7% over 45 waves.
 | `tvi-cli` | 0.1.5 | 0.1.4 | 2025-09-14 | medium | medium npm.hook-lookalike.added; medium behavior.added.code.dynamic; medium behavior.added.code.dynamic; medium behavior.added.net.outbound |
 | `mgc` | 1.2.1 | 0.0.1-security | 2026-04-02 | medium | medium npm.dependency.added; medium npm.dependency.added; medium npm.dependency.added; medium npm.dependency.added |
 
-Timing: median 229 ms, p95 771 ms per diff (offline, release build).
+Timing: median 216 ms, p95 773 ms per diff (offline, release build).
