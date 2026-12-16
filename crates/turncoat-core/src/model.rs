@@ -49,6 +49,9 @@ pub enum Capability {
     /// Builds and runs code at runtime (eval, new Function, vm, non-literal require).
     #[serde(rename = "code.dynamic")]
     CodeDynamic,
+    /// Hides what it does: machine-obfuscated, or pushed off-screen with whitespace.
+    #[serde(rename = "code.obfuscated")]
+    CodeObfuscated,
 }
 
 impl Capability {
@@ -58,6 +61,7 @@ impl Capability {
             Capability::NetHost => "net.host",
             Capability::ExecProcess => "exec.process",
             Capability::CodeDynamic => "code.dynamic",
+            Capability::CodeObfuscated => "code.obfuscated",
         }
     }
 }
