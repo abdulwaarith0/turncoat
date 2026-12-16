@@ -116,6 +116,10 @@ pub struct Fact {
     pub line: u32,
     pub column: u32,
     pub snippet: String,
+    /// True when recorded where a risky function is imported (`const { exec } = require(..)`)
+    /// rather than where it is used. Evidence prefers use sites.
+    #[serde(skip)]
+    pub binding_site: bool,
 }
 
 impl Fact {
