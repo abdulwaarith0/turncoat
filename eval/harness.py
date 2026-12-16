@@ -1,36 +1,53 @@
 """turncoat evaluation harness. Runs inside the eval container only (see eval/run.sh).
 
 Phases (each is a separate container run):
-  fetch    network ON, no samples opened: sparse-clone the dataset's npm compromised samples,
-           pick each sample's previous clean version from the registry, warm turncoat's cache.
-  probe    network OFF: list file names inside a few encrypted zips (nothing is extracted).
-  analyze  network OFF, read-only data: extract each sample to a noexec tmpfs, diff it against
-           its clean predecessor with `turncoat --offline`, record findings, delete it.
-  report   no data needed: summarize /out/results.jsonl into /out/RESULTS.md.
+  fetch       network ON, no samples opened: sparse-clone the dataset's npm compromised samples,
+              pick each sample's previous clean version from the registry, warm turncoat's cache.
+  probe       network OFF: list file names inside a few encrypted zips (nothing is extracted).
+  newdeps     network OFF, read-only data: list the dependencies each sample adds over its
+              baseline (names and ranges only) into /out/newdeps.json.
+  fetch-deps  network ON, no samples opened: warm turncoat's cache with those dependencies, and
+              sparse-add the dataset's (encrypted) copies of any that are known malware.
+  analyze     network OFF, read-only data: extract each sample to a noexec tmpfs, diff it against
+              its clean predecessor with turncoat, record findings, delete it. turncoat's only
+              registry is a mirror on the container's loopback (see `Mirror`).
+  report      no data needed: summarize /out/results.jsonl into /out/RESULTS.md.
 
 Nothing here executes package code. Samples never leave the container's tmpfs in plain form.
 """
 
+import base64
+import hashlib
+import io
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
+import threading
 import time
 import urllib.parse
 import urllib.request
 import zipfile
 from collections import Counter, defaultdict
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 DATA = "/data"
 OUT = "/out"
 DATASET = os.path.join(DATA, "dataset")
 DATASET_URL = "https://github.com/DataDog/malicious-software-packages-dataset"
 SAMPLES = "samples/npm/compromised_lib"
+MALICIOUS = "samples/npm/malicious_intent"
 PLAN = os.path.join(DATA, "plan.json")
 PACKUMENTS = os.path.join(DATA, "packuments")
+OVERLAY = os.path.join(DATA, "overlay.json")
+NEWDEPS = os.path.join(OUT, "newdeps.json")
+# turncoat's own cache of version lists (abbreviated packuments), filled by fetch-deps.
+TC_PACKUMENTS = os.path.join(DATA, "cache", "npm", "packuments")
+DEP_FIELDS = ("dependencies", "optionalDependencies", "peerDependencies")
 PASSWORD = b"infected"
 REGISTRY = "https://registry.npmjs.org"
 SEVERITIES = ["info", "low", "medium", "high", "critical"]
@@ -61,6 +78,15 @@ def semver_key(v):
             parts.append((0, int(p), "") if p.isdigit() else (1, 0, p))
         pre_key = (0, tuple(parts))
     return (int(major), int(minor), int(patch), pre_key)
+
+
+def dataset_dirname(name):
+    """npm name to dataset folder name: `@scope/pkg` -> `@scope@pkg`."""
+    return name.replace("/", "@", 1) if name.startswith("@") else name
+
+
+def url_name(name):
+    return name.replace("/", "%2f", 1)
 
 
 def package_name(dirname):
@@ -173,6 +199,213 @@ def cmd_fetch():
 
 
 # ------------------------------------------------------------------------------------------
+# newdeps / fetch-deps
+# ------------------------------------------------------------------------------------------
+
+
+def deps_of(manifest):
+    out = {}
+    for field in DEP_FIELDS:
+        m = manifest.get(field)
+        if isinstance(m, dict):
+            out.update({k: v for k, v in m.items() if isinstance(k, str) and isinstance(v, str)})
+    return out
+
+
+def cmd_newdeps():
+    """Offline: which dependencies does each sample add over its baseline? Names and ranges only."""
+    with open(PLAN) as f:
+        plan = json.load(f)
+    result = {}
+    for i, s in enumerate(plan, 1):
+        if not s["baseline"]:
+            continue
+        with open(os.path.join(PACKUMENTS, urllib.parse.quote(s["name"], safe="") + ".json")) as f:
+            base = deps_of(json.load(f)["versions"][s["baseline"]])
+        work = tempfile.mkdtemp(dir="/tmp")
+        try:
+            extract(os.path.join(DATASET, s["zip"]), work)
+            root = package_root(work)
+            if root:
+                with open(os.path.join(root, "package.json"), encoding="utf-8", errors="replace") as f:
+                    manifest = json.load(f)
+                new = {k: v for k, v in deps_of(manifest).items() if k not in base}
+                if new:
+                    result[f"{s['name']}@{s['version']}"] = new
+        except Exception as e:  # a broken sample is reported by analyze, not here
+            log(f"  {s['name']}@{s['version']}: {str(e)[:120]}")
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+        if i % 100 == 0:
+            log(f"  {i}/{len(plan)}")
+    with open(NEWDEPS, "w") as f:
+        json.dump(result, f, indent=1, sort_keys=True)
+    names = {n for deps in result.values() for n in deps}
+    log(f"{len(result)} samples add dependencies; {len(names)} distinct names")
+
+
+def cmd_fetch_deps():
+    """Network: warm turncoat's cache with every new dependency (version list + the tarball npm
+    would pick), and sparse-add the dataset's copies of any that are known malware."""
+    with open(NEWDEPS) as f:
+        newdeps = json.load(f)
+    pairs = sorted({(n, spec) for deps in newdeps.values() for n, spec in deps.items()})
+    empty = tempfile.mkdtemp(dir="/tmp")
+    with open(os.path.join(empty, "package.json"), "w") as f:
+        json.dump({"name": "empty", "version": "0.0.0"}, f)
+    outcomes = Counter()
+    for i, (name, spec) in enumerate(pairs, 1):
+        d = tempfile.mkdtemp(dir="/tmp")
+        with open(os.path.join(d, "package.json"), "w") as f:
+            json.dump({"name": "warm", "version": "1.0.0", "dependencies": {name: spec}}, f)
+        p = subprocess.run(["turncoat", "diff", empty, d, "--format", "json", "--min-severity", "info"],
+                           capture_output=True, text=True)
+        shutil.rmtree(d, ignore_errors=True)
+        if p.returncode == 2:
+            outcomes["turncoat error"] += 1
+            continue
+        rules = {f["rule"] for f in json.loads(p.stdout)["findings"]}
+        if "npm.dependency.not-inspected" in rules:
+            outcomes["not inspected"] += 1
+        elif "npm.dependency.taken-down" in rules:
+            outcomes["taken down by npm"] += 1
+        elif "npm.dependency.added-unregistered" in rules:
+            outcomes["git or URL (not fetched)"] += 1
+        else:
+            outcomes["inspected"] += 1
+        if i % 50 == 0:
+            log(f"  {i}/{len(pairs)}")
+    log(f"{len(pairs)} (name, range) pairs: " + ", ".join(f"{n} {k}" for k, n in outcomes.most_common()))
+
+    # The dataset's copies of malicious dependencies (npm has removed the originals).
+    listed = subprocess.run(["git", "ls-tree", "--name-only", "HEAD", MALICIOUS + "/"], cwd=DATASET,
+                            capture_output=True, text=True, check=True).stdout.split()
+    known = {os.path.basename(p) for p in listed}
+    wanted = sorted({n for n, _ in pairs if dataset_dirname(n) in known})
+    if wanted:
+        git("sparse-checkout", "add", *[f"/{MALICIOUS}/{dataset_dirname(n)}/" for n in wanted], cwd=DATASET)
+    overlay = []
+    for n in wanted:
+        for root, _, files in os.walk(os.path.join(DATASET, MALICIOUS, dataset_dirname(n))):
+            overlay += [{"name": n, "zip": os.path.relpath(os.path.join(root, fn), DATASET)}
+                        for fn in sorted(files) if fn.endswith(".zip")]
+    with open(OVERLAY, "w") as f:
+        json.dump(overlay, f, indent=1)
+    log(f"dataset copies of malicious dependencies: {len(overlay)} zips for {len(wanted)} names: "
+        + ", ".join(wanted))
+
+
+# ------------------------------------------------------------------------------------------
+# mirror
+# ------------------------------------------------------------------------------------------
+
+
+def pack(root):
+    """npm-style tarball (`package/...`, regular files only) of an extracted package, in memory."""
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as t:
+        for dirpath, _, files in os.walk(root):
+            for fn in sorted(files):
+                path = os.path.join(dirpath, fn)
+                if os.path.islink(path) or not os.path.isfile(path):
+                    continue
+                t.add(path, arcname="package/" + os.path.relpath(path, root), recursive=False)
+    return buf.getvalue()
+
+
+class Mirror:
+    """A registry on 127.0.0.1 for turncoat inside the offline analyze container.
+
+    Version lists come from turncoat's own cache (fetch-deps saved them from the real registry).
+    For dependencies npm has since removed as malware, the dataset's copies are added back as
+    versions, served from memory, and npm's `0.0.1-security` placeholders are dropped: the
+    registry as it was while the attack was live. Anything else is a 404.
+    """
+
+    def __init__(self):
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), self._handler())
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+        self.versions = defaultdict(dict)  # name -> version -> metadata
+        self.tarballs = {}  # path -> bytes
+        self._load_overlay()
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def _load_overlay(self):
+        if not os.path.exists(OVERLAY):
+            return
+        with open(OVERLAY) as f:
+            entries = json.load(f)
+        for e in entries:
+            work = tempfile.mkdtemp(dir="/tmp")
+            try:
+                extract(os.path.join(DATASET, e["zip"]), work)
+                root = package_root(work)
+                with open(os.path.join(root, "package.json"), encoding="utf-8", errors="replace") as f:
+                    manifest = json.load(f)
+                version = manifest.get("version")
+                if manifest.get("name") != e["name"] or not isinstance(version, str):
+                    log(f"  overlay: {e['zip']} is not {e['name']}, skipped")
+                    continue
+                tgz = pack(root)
+                path = f"/-/overlay/{hashlib.sha256(tgz).hexdigest()}.tgz"
+                self.tarballs[path] = tgz
+                meta = {k: manifest[k] for k in ("name", "version", *DEP_FIELDS) if k in manifest}
+                meta["dist"] = {
+                    "tarball": self.url + path,
+                    "integrity": "sha512-" + base64.b64encode(hashlib.sha512(tgz).digest()).decode(),
+                }
+                self.versions[e["name"]][version] = meta
+            except Exception as ex:
+                log(f"  overlay: {e['zip']}: {str(ex)[:120]}")
+            finally:
+                shutil.rmtree(work, ignore_errors=True)
+        log(f"mirror: {sum(len(v) for v in self.versions.values())} dataset versions of "
+            f"{len(self.versions)} removed dependencies: "
+            + ", ".join(f"{n} {sorted(v)}" for n, v in sorted(self.versions.items())))
+
+    def packument(self, name):
+        if name.count("/") > 1 or ".." in name or "\\" in name:
+            return None
+        path = os.path.join(TC_PACKUMENTS, url_name(name) + ".json")
+        doc = None
+        if os.path.exists(path):
+            with open(path) as f:
+                doc = json.load(f)
+        extra = self.versions.get(name)
+        if extra:
+            doc = doc or {"name": name}
+            versions = {v: m for v, m in (doc.get("versions") or {}).items()
+                        if not v.startswith("0.0.1-security")}
+            versions.update(extra)
+            doc["versions"] = versions
+            semver = [v for v in versions if semver_key(v)]
+            doc["dist-tags"] = {"latest": max(semver, key=semver_key)} if semver else {}
+        return doc
+
+    def _handler(self):
+        mirror = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                body = mirror.tarballs.get(self.path)
+                if body is None and not self.path.startswith("/-/"):
+                    doc = mirror.packument(urllib.parse.unquote(self.path[1:]))
+                    body = json.dumps(doc).encode() if doc else None
+                if body is None:
+                    self.send_error(404)
+                    return
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        return Handler
+
+
+# ------------------------------------------------------------------------------------------
 # probe / extraction
 # ------------------------------------------------------------------------------------------
 
@@ -247,19 +480,20 @@ def package_root(dest):
 def cmd_analyze():
     with open(PLAN) as f:
         plan = json.load(f)
+    mirror = Mirror()
     out_path = os.path.join(OUT, "results.jsonl")
     with open(out_path, "w") as out:
         for i, s in enumerate(plan, 1):
             rec = {k: s[k] for k in ("name", "version", "discovered", "baseline", "skip_reason")}
             if s["baseline"]:
-                rec.update(analyze_one(s))
+                rec.update(analyze_one(s, mirror.url))
             out.write(json.dumps(rec) + "\n")
             if i % 50 == 0:
                 log(f"  {i}/{len(plan)}")
     log(f"wrote {out_path}")
 
 
-def analyze_one(s):
+def analyze_one(s, registry):
     work = tempfile.mkdtemp(dir="/tmp")
     try:
         try:
@@ -270,10 +504,12 @@ def analyze_one(s):
         if not root:
             return {"status": "no_package_json"}
         t = time.time()
+        # Not --offline: new dependencies are looked up in the mirror. The baseline comes from
+        # turncoat's cache, and the container has no network beyond loopback either way.
         p = subprocess.run(
             ["turncoat", "diff", f"npm:{s['name']}@{s['baseline']}", root,
-             "--offline", "--format", "json", "--min-severity", "info"],
-            capture_output=True, text=True)
+             "--format", "json", "--min-severity", "info"],
+            capture_output=True, text=True, env={**os.environ, "TURNCOAT_NPM_REGISTRY": registry})
         ms = int((time.time() - t) * 1000)
         if p.returncode == 2:
             return {"status": "turncoat_error", "error": p.stderr.strip()[:300], "ms": ms}
@@ -353,6 +589,21 @@ def cmd_report():
               "| Rule | Samples |", "|---|---|"]
     lines += [f"| `{rule}` | {n} |" for rule, n in rules.most_common()]
 
+    # New dependencies: what the sample adds, and whether looking inside them mattered.
+    dep_rule = lambda f: f["rule"].startswith("dependency.") or f["rule"] == "npm.dependency.taken-down"
+    via_dep = [r for r in hit_high if any(dep_rule(f) and SEVERITIES.index(f["severity"]) >= 3
+                                          for f in r["findings"])]
+    only_dep = [r for r in via_dep if all(dep_rule(f) for f in r["findings"]
+                                          if SEVERITIES.index(f["severity"]) >= 3)]
+    newdeps_path = os.path.join(OUT, "newdeps.json")
+    if os.path.exists(newdeps_path):
+        with open(newdeps_path) as f:
+            adding = len(json.load(f))
+        lines += ["", "## New dependencies", "",
+                  f"- samples that add at least one dependency: {adding}",
+                  f"- detected at HIGH through a new dependency's install-time behavior: {len(via_dep)}",
+                  f"- of those, detected *only* that way: {len(only_dep)}"]
+
     misses = [r for r in ok if sev(r) < 3]
     lines += ["", "## Missed at HIGH", ""]
     if misses:
@@ -378,5 +629,6 @@ def pct(a, b):
 
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
-    {"fetch": cmd_fetch, "probe": lambda: cmd_probe(*sys.argv[2:]), "analyze": cmd_analyze,
-     "report": cmd_report}.get(cmd, lambda: sys.exit(f"usage: harness.py fetch|probe|analyze|report"))()
+    {"fetch": cmd_fetch, "probe": lambda: cmd_probe(*sys.argv[2:]), "newdeps": cmd_newdeps,
+     "fetch-deps": cmd_fetch_deps, "analyze": cmd_analyze, "report": cmd_report}.get(
+        cmd, lambda: sys.exit("usage: harness.py fetch|probe|newdeps|fetch-deps|analyze|report"))()
