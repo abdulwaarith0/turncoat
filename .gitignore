@@ -7,3 +7,4 @@
 *.zip
 /eval/results/results.jsonl
 /eval/results/newdeps.json
+/eval/results/benign.jsonl
