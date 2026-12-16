@@ -699,6 +699,7 @@ fn verb(cap: Capability) -> &'static str {
         Capability::NetHost => "references host",
         Capability::ExecProcess => "starts processes",
         Capability::CodeDynamic => "runs dynamically built code",
+        Capability::CodeObfuscated => "hides what it does",
     }
 }
 
@@ -718,7 +719,6 @@ fn message_for(fact: &Fact, tier: Tier, change: Change) -> String {
     }
 }
 
-/// 64-bit FNV-1a. Only used to detect unchanged files within one run.
 #[cfg(test)]
 mod tests {
     use super::*;
