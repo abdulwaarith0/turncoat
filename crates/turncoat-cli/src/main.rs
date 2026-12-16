@@ -41,6 +41,9 @@ struct DiffArgs {
     /// Use only the download cache; never touch the network.
     #[arg(long)]
     offline: bool,
+    /// Don't download and inspect the dependencies the new version adds.
+    #[arg(long)]
+    no_new_deps: bool,
     /// Download cache directory (default: $TURNCOAT_CACHE or the platform cache dir).
     #[arg(long)]
     cache_dir: Option<PathBuf>,
@@ -107,6 +110,7 @@ fn run_diff(args: DiffArgs) -> ExitCode {
     let options = Options {
         cache: args.cache_dir.clone().or_else(default_cache_dir),
         offline: args.offline,
+        new_dependencies: !args.no_new_deps,
     };
     let report = match args.ecosystem {
         Ecosystem::Npm => turncoat_core::diff_npm(&old, &new, &options),
