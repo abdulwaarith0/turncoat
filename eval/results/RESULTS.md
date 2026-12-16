@@ -11,8 +11,8 @@ detected when turncoat reports a finding at or above the threshold; HIGH is the 
 - samples: 1448
 - analyzed: 1373
 - skipped (no clean baseline or extraction problem): 75
-- **detected at HIGH or above: 1192/1373 (86.8%)**
-- detected at MEDIUM or above: 1332/1373 (97.0%)
+- **detected at HIGH or above: 1228/1373 (89.4%)**
+- detected at MEDIUM or above: 1369/1373 (99.7%)
 
 Skipped, by reason:
 
@@ -27,16 +27,16 @@ Skipped, by reason:
 | 2024-12-20 | 10 | 10 (100.0%) | 10 (100.0%) |
 | 2025-03-20 | 1 | 0 (0.0%) | 0 (0.0%) |
 | 2025-04-21 | 5 | 1 (20.0%) | 3 (60.0%) |
-| 2025-06-06 | 1 | 0 (0.0%) | 0 (0.0%) |
-| 2025-06-07 | 17 | 0 (0.0%) | 0 (0.0%) |
+| 2025-06-06 | 1 | 1 (100.0%) | 1 (100.0%) |
+| 2025-06-07 | 17 | 17 (100.0%) | 17 (100.0%) |
 | 2025-06-24 | 1 | 0 (0.0%) | 0 (0.0%) |
 | 2025-07-17 | 2 | 2 (100.0%) | 2 (100.0%) |
 | 2025-07-18 | 7 | 7 (100.0%) | 7 (100.0%) |
 | 2025-07-19 | 2 | 2 (100.0%) | 2 (100.0%) |
 | 2025-07-20 | 10 | 10 (100.0%) | 10 (100.0%) |
 | 2025-08-26 | 7 | 7 (100.0%) | 7 (100.0%) |
-| 2025-09-08 | 14 | 0 (0.0%) | 0 (0.0%) |
-| 2025-09-09 | 4 | 0 (0.0%) | 0 (0.0%) |
+| 2025-09-08 | 14 | 14 (100.0%) | 14 (100.0%) |
+| 2025-09-09 | 4 | 3 (75.0%) | 4 (100.0%) |
 | 2025-09-14 | 51 | 33 (64.7%) | 51 (100.0%) |
 | 2025-09-15 | 163 | 163 (100.0%) | 163 (100.0%) |
 | 2025-09-16 | 156 | 156 (100.0%) | 156 (100.0%) |
@@ -58,7 +58,7 @@ Skipped, by reason:
 | 2026-04-29 | 4 | 4 (100.0%) | 4 (100.0%) |
 | 2026-05-11 | 159 | 159 (100.0%) | 159 (100.0%) |
 | 2026-05-12 | 4 | 4 (100.0%) | 4 (100.0%) |
-| 2026-05-14 | 1 | 0 (0.0%) | 0 (0.0%) |
+| 2026-05-14 | 1 | 1 (100.0%) | 1 (100.0%) |
 | 2026-05-19 | 51 | 51 (100.0%) | 51 (100.0%) |
 | 2026-06-01 | 16 | 16 (100.0%) | 16 (100.0%) |
 | 2026-06-03 | 3 | 3 (100.0%) | 3 (100.0%) |
@@ -69,7 +69,7 @@ Skipped, by reason:
 | 2026-10-05 | 1 | 1 (100.0%) | 1 (100.0%) |
 | 2026-10-08 | 1 | 1 (100.0%) | 1 (100.0%) |
 
-Mean per-wave detection at HIGH+: 74.7% over 45 waves.
+Mean per-wave detection at HIGH+: 85.3% over 45 waves.
 
 ## What fired on detected samples (HIGH+, once per sample)
 
@@ -81,6 +81,7 @@ Mean per-wave detection at HIGH+: 74.7% over 45 waves.
 | `behavior.added.net.outbound` | 538 |
 | `behavior.added.code.dynamic` | 392 |
 | `npm.dependency.added-unregistered` | 111 |
+| `behavior.added.code.obfuscated` | 89 |
 | `npm.install-hook.changed` | 12 |
 
 ## Missed at HIGH
@@ -93,43 +94,8 @@ Mean per-wave detection at HIGH+: 74.7% over 45 waves.
 | `xrpl` | 4.2.2 | 4.2.0 | 2025-04-21 | info | none |
 | `xrpl` | 4.2.3 | 4.2.0 | 2025-04-21 | medium | medium behavior.added.net.host |
 | `xrpl` | 4.2.4 | 4.2.0 | 2025-04-21 | medium | medium behavior.added.net.host |
-| `@react-native-aria/focus` | 0.2.10 | 0.2.9 | 2025-06-06 | info | none |
-| `@gluestack-ui/utils` | 0.1.16 | 0.1.15 | 2025-06-07 | info | none |
-| `@gluestack-ui/utils` | 0.1.17 | 0.1.15 | 2025-06-07 | info | none |
-| `@react-native-aria/button` | 0.2.11 | 0.2.10 | 2025-06-07 | info | none |
-| `@react-native-aria/checkbox` | 0.2.11 | 0.2.10 | 2025-06-07 | info | none |
-| `@react-native-aria/combobox` | 0.2.8 | 0.2.7 | 2025-06-07 | info | none |
-| `@react-native-aria/disclosure` | 0.2.9 | 0.2.8 | 2025-06-07 | info | none |
-| `@react-native-aria/interactions` | 0.2.17 | 0.2.16 | 2025-06-07 | info | none |
-| `@react-native-aria/listbox` | 0.2.10 | 0.2.9 | 2025-06-07 | info | none |
-| `@react-native-aria/menu` | 0.2.16 | 0.2.15 | 2025-06-07 | info | none |
-| `@react-native-aria/overlays` | 0.3.16 | 0.3.15 | 2025-06-07 | info | none |
-| `@react-native-aria/radio` | 0.2.14 | 0.2.13 | 2025-06-07 | info | none |
-| `@react-native-aria/separator` | 0.2.7 | 0.2.6 | 2025-06-07 | info | none |
-| `@react-native-aria/slider` | 0.2.13 | 0.2.12 | 2025-06-07 | info | none |
-| `@react-native-aria/switch` | 0.2.5 | 0.2.4 | 2025-06-07 | info | none |
-| `@react-native-aria/tabs` | 0.2.14 | 0.2.13 | 2025-06-07 | info | none |
-| `@react-native-aria/toggle` | 0.2.12 | 0.2.11 | 2025-06-07 | info | none |
-| `@react-native-aria/utils` | 0.2.13 | 0.2.12 | 2025-06-07 | info | none |
 | `@rxap/ngx-bootstrap` | 19.0.4 | 19.0.4-dev.1 | 2025-06-24 | info | none |
-| `ansi-regex` | 6.2.1 | 6.2.0 | 2025-09-08 | none | none |
-| `ansi-styles` | 6.2.2 | 6.2.1 | 2025-09-08 | none | none |
-| `backslash` | 0.2.1 | 0.2.0 | 2025-09-08 | none | none |
-| `chalk-template` | 1.1.1 | 1.1.0 | 2025-09-08 | none | none |
-| `color-convert` | 3.1.1 | 3.1.0 | 2025-09-08 | none | none |
-| `color-name` | 2.0.1 | 2.0.0 | 2025-09-08 | none | none |
-| `debug` | 4.4.2 | 4.4.1 | 2025-09-08 | none | none |
-| `error-ex` | 1.3.3 | 1.3.2 | 2025-09-08 | none | none |
-| `has-ansi` | 6.0.1 | 6.0.0 | 2025-09-08 | none | none |
-| `is-arrayish` | 0.3.3 | 0.3.2 | 2025-09-08 | none | none |
-| `simple-swizzle` | 0.2.3 | 0.2.2 | 2025-09-08 | none | none |
-| `slice-ansi` | 7.1.1 | 7.1.0 | 2025-09-08 | none | none |
-| `supports-hyperlinks` | 4.1.1 | 4.1.0 | 2025-09-08 | none | none |
-| `wrap-ansi` | 9.0.1 | 9.0.0 | 2025-09-08 | none | none |
-| `@coveops/abi` | 2.0.1 | 2.0.0 | 2025-09-09 | none | none |
-| `@duckdb/duckdb-wasm` | 1.29.2 | 1.29.1-dev9.0 | 2025-09-09 | none | none |
-| `@duckdb/node-api` | 1.3.3 | 1.3.2-alpha.26 | 2025-09-09 | none | none |
-| `duckdb` | 1.3.3 | 1.3.3-dev4.0 | 2025-09-09 | none | none |
+| `@coveops/abi` | 2.0.1 | 2.0.0 | 2025-09-09 | medium | medium behavior.added.code.obfuscated; medium behavior.added.code.obfuscated |
 | `@thangved/callback-window` | 1.1.4 | 1.1.3-0 | 2025-09-14 | medium | medium behavior.added.net.outbound; medium behavior.added.code.dynamic; medium behavior.added.code.dynamic; medium behavior.added.net.outbound |
 | `@tnf-dev/api` | 1.0.8 | 1.0.7 | 2025-09-14 | medium | medium behavior.added.net.outbound; medium behavior.added.code.dynamic; medium behavior.added.code.dynamic; medium behavior.added.net.outbound |
 | `@tnf-dev/core` | 1.0.8 | 1.0.7 | 2025-09-14 | medium | medium behavior.added.code.dynamic; medium behavior.added.code.dynamic; medium behavior.added.net.outbound |
@@ -150,7 +116,6 @@ Mean per-wave detection at HIGH+: 74.7% over 45 waves.
 | `tvi-cli` | 0.1.5 | 0.1.4 | 2025-09-14 | medium | medium behavior.added.code.dynamic; medium behavior.added.code.dynamic; medium behavior.added.net.outbound |
 | `axios` | 1.14.1 | 1.14.0 | 2026-03-31 | medium | medium npm.dependency.added |
 | `mgc` | 1.2.1 | 0.0.1-security | 2026-04-02 | medium | medium npm.dependency.added; medium npm.dependency.added; medium npm.dependency.added; medium npm.dependency.added |
-| `node-ipc` | 12.0.1 | 12.0.0 | 2026-05-14 | info | none |
 | `@mastra/acp` | 0.2.2 | 0.2.2-alpha.0 | 2026-06-17 | medium | medium npm.dependency.added |
 | `@mastra/agent-browser` | 0.3.2 | 0.3.1 | 2026-06-17 | medium | medium npm.dependency.added |
 | `@mastra/agentcore` | 0.2.2 | 0.2.1 | 2026-06-17 | medium | medium npm.dependency.added |
@@ -269,4 +234,4 @@ Mean per-wave detection at HIGH+: 74.7% over 45 waves.
 | `create-mastra` | 1.13.1 | 1.13.0 | 2026-06-17 | medium | medium npm.dependency.added |
 | `mastra` | 1.13.1 | 1.13.0 | 2026-06-17 | medium | medium npm.dependency.added |
 
-Timing: median 187 ms, p95 631 ms per diff (offline, release build).
+Timing: median 214 ms, p95 728 ms per diff (offline, release build).
