@@ -138,9 +138,24 @@ pub fn resolve_file(spec: &str, tree: &FileTree) -> Option<String> {
         .find(|c| !c.is_empty() && tree.contains(c))
 }
 
+/// Resolve an in-package import (`./x`, `../y`) made by `importer`. Bare specifiers
+/// (dependencies, builtins) return `None`.
+pub fn resolve_relative(importer: &str, spec: &str, tree: &FileTree) -> Option<String> {
+    if !(spec.starts_with("./") || spec.starts_with("../") || spec == "." || spec == "..") {
+        return None;
+    }
+    let dir = importer.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
+    let joined = if dir.is_empty() {
+        spec.to_string()
+    } else {
+        format!("{dir}/{spec}")
+    };
+    resolve_file(&joined, tree)
+}
+
 /// Files that run automatically, with the tier and the entry points that reach them.
 ///
-/// M0 maps only the entry files themselves; the import graph walk comes in M1.
+/// These are only the entry files; [`crate::graph::propagate`] spreads tiers along imports.
 pub fn entry_tiers(
     manifest: &Manifest,
     hooks: &[Hook],
