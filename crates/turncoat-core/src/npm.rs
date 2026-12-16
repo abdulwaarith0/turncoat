@@ -252,9 +252,139 @@ pub struct Entry {
     pub reached_from: BTreeSet<String>,
 }
 
+/// Where npm gets a dependency from, judged from its version spec (as npm-package-arg does).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DepSource {
+    /// A semver range, version or dist-tag: resolved through the registry.
+    Registry,
+    /// `npm:<name>@<range>`: the registry, but a *different* package under this name.
+    Alias(String),
+    /// A git repository (`github:u/r`, `git+https://...`, the `u/r` shorthand, ...). npm runs
+    /// the repository's `prepare` script when installing it.
+    Git,
+    /// A tarball URL.
+    Url,
+    /// A path on the installing machine (`file:`, `link:`, `./x`).
+    Local,
+}
+
+impl DepSource {
+    pub fn of(spec: &str) -> Self {
+        let s = spec.trim();
+        let lower = s.to_ascii_lowercase();
+        if let Some(rest) = s.strip_prefix("npm:") {
+            // `npm:name@range` or `npm:@scope/name@range`; keep only the name.
+            let name = match rest.strip_prefix('@') {
+                Some(scoped) => format!("@{}", scoped.split('@').next().unwrap_or(scoped)),
+                None => rest.split('@').next().unwrap_or(rest).to_string(),
+            };
+            return Self::Alias(name);
+        }
+        const GIT_PREFIXES: [&str; 7] = [
+            "git+",
+            "git://",
+            "github:",
+            "gitlab:",
+            "bitbucket:",
+            "gist:",
+            "git@",
+        ];
+        if GIT_PREFIXES.iter().any(|p| lower.starts_with(p)) {
+            return Self::Git;
+        }
+        if lower.starts_with("http://") || lower.starts_with("https://") {
+            // npm treats links to known git hosts as git repositories, other links as tarballs.
+            let host = lower.split('/').nth(2).unwrap_or("");
+            let git_host = [
+                "github.com",
+                "gitlab.com",
+                "bitbucket.org",
+                "gist.github.com",
+            ]
+            .contains(&host);
+            let tarball = [".tgz", ".tar.gz", ".tar"]
+                .iter()
+                .any(|e| lower.ends_with(e));
+            return if git_host && !tarball {
+                Self::Git
+            } else {
+                Self::Url
+            };
+        }
+        if lower.starts_with("file:")
+            || lower.starts_with("link:")
+            || s.starts_with("./")
+            || s.starts_with("../")
+            || s.starts_with('/')
+            || s.starts_with("~/")
+            || (s.len() > 2 && s.as_bytes()[1] == b':' && s.as_bytes()[2] == b'\\')
+        {
+            return Self::Local;
+        }
+        // A `/` can't appear in a semver range or tag: `user/repo[#ref]` is GitHub shorthand.
+        if s.contains('/') && !s.contains(' ') {
+            return Self::Git;
+        }
+        Self::Registry
+    }
+
+    /// Code from these sources never went through the registry.
+    pub fn bypasses_registry(&self) -> bool {
+        matches!(self, Self::Git | Self::Url)
+    }
+
+    pub fn describe(&self) -> &'static str {
+        match self {
+            Self::Registry => "the npm registry",
+            Self::Alias(_) => "the npm registry, under another package's name",
+            Self::Git => "a git repository",
+            Self::Url => "a tarball URL",
+            Self::Local => "a local path",
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dependency_sources() {
+        use DepSource::*;
+        for (spec, want) in [
+            ("^1.2.3", Registry),
+            ("1.x || >=2.5.0", Registry),
+            ("latest", Registry),
+            ("*", Registry),
+            ("", Registry),
+            (
+                "github:tanstack/router#79ac49eedf774dd4b0cfa308722bc463cfe5885c",
+                Git,
+            ),
+            ("git+https://github.com/a/b.git", Git),
+            ("git+ssh://git@github.com:a/b.git#v1", Git),
+            ("git://example.invalid/b.git", Git),
+            ("gitlab:a/b", Git),
+            ("bitbucket:a/b", Git),
+            ("gist:11081aaa281", Git),
+            ("a/b", Git),
+            ("a/b#semver:^1", Git),
+            ("https://github.com/a/b", Git),
+            ("https://github.com/a/b/archive/main.tar.gz", Url),
+            ("https://example.invalid/pkg-1.0.0.tgz", Url),
+            ("http://example.invalid/x", Url),
+            ("file:../local", Local),
+            ("link:../local", Local),
+            ("./vendor/x", Local),
+            ("/abs/path", Local),
+            ("C:\\pkgs\\x", Local),
+        ] {
+            assert_eq!(DepSource::of(spec), want, "{spec}");
+        }
+        assert_eq!(DepSource::of("npm:evil@1.0.0"), Alias("evil".into()));
+        assert_eq!(DepSource::of("npm:@s/evil@^2"), Alias("@s/evil".into()));
+        assert_eq!(DepSource::of("npm:evil"), Alias("evil".into()));
+    }
 
     fn tree(files: &[(&str, &str)]) -> FileTree {
         let mut t = FileTree::new();
