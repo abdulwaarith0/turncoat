@@ -1,0 +1,278 @@
+# turncoat: design (v1)
+
+> Working name. Status: draft for owner review, 2026-12-16.
+
+## 1. One-line pitch
+
+**A behavior changelog for every dependency update.** Give turncoat two versions of a
+package (or a lockfile diff) and it tells you what the new version *does* that the old one
+didn't, *when* that code runs, and shows the exact lines as evidence. One static Rust binary,
+offline-capable, no cloud account.
+
+## 2. Why this exists
+
+Every big supply-chain attack of 2026 shipped as an *update* to a trusted package, and put its
+payload in code that **runs without anyone calling it**:
+
+| Incident (2026)            | Ecosystem | Where the payload ran                          |
+|----------------------------|-----------|------------------------------------------------|
+| Mini Shai-Hulud (May)      | npm, PyPI | install hooks; releases carried valid provenance |
+| node-gyp worm (Jun)        | npm       | `binding.gyp` (implicit native build)          |
+| CHAINDROP (Aug)            | npm       | `preinstall` lifecycle script                  |
+| arrayref (Aug)             | crates.io | new dependency whose `build.rs` runs at compile |
+| Nx Console (May)           | VS Code   | extension activation, posing as "MCP setup"    |
+
+Lessons that drive the design:
+
+1. **Diff, don't scan.** A single-version scanner has to decide "is this code bad?" with no
+   context, so it is noisy. A diff asks "what is *new*?", and new capabilities are rare:
+   deps.dev's Capslock data shows <2% of Go version bumps add a capability. Alerts stay
+   meaningful.
+2. **Know where code runs automatically.** Each ecosystem has its own auto-run points.
+   Generic pattern matchers don't model them; we do.
+3. **Provenance isn't enough.** Signed releases can still be malicious. Behavior is the
+   ground truth.
+
+## 3. Prior art and how we differ
+
+| Tool                     | What it does                                        | Gap we fill |
+|--------------------------|-----------------------------------------------------|-------------|
+| malcontent (Chainguard, Go) | YARA-X diff of binaries/dirs/archives/OCI, 14.5k rules | No ecosystem model (hooks, build scripts), no registry/lockfile input, pattern-level not reachability-level |
+| Socket.dev               | Closed SaaS; free npm version-diff pages           | Closed engine, cloud-only; we're open, local, extensible |
+| GuardDog (Datadog, Python)| Semgrep/YARA scan of one npm/PyPI version          | No diff, so more noise |
+| diff-CodeQL (research)   | Diffs CodeQL findings, npm only                     | Needs CodeQL, prototype |
+| Aikido Safe Chain        | Blocks <48h-old versions + threat feed             | No analysis of the code itself |
+| ReversingLabs Spectra Assure | Enterprise release diffing incl. binaries      | Closed, enterprise-priced |
+| BinDiff / Diaphora / ghidriff | Function-level binary diffing                 | Need IDA/Ghidra/JVM; RE tools, not CI tools |
+
+We are complementary to malcontent: v1 can optionally load its YARA rules through `yara-x`.
+
+## 4. Scope
+
+### v1 (this doc)
+- Ecosystems: **npm**, then **PyPI**, then **crates.io**.
+- Inputs: two local dirs/archives; `npm:pkg@1.2.3..1.2.4` style registry specs; a lockfile
+  diff (`git diff` output or old/new lockfile pair).
+- Static analysis only. **turncoat never executes package code.**
+- Outputs: terminal, JSON, Markdown (PR comment), SARIF.
+- A GitHub Action that comments on dependency-bump PRs.
+
+### Later
+- v2: VS Code extensions (`.vsix`), MCP servers / agent skills, Electron apps (`.asar`).
+- v3: native binaries with function-level diff (iced-x86), MCP server mode, hosted dashboard.
+
+### Non-goals
+- Not a CVE/vulnerability scanner (OSV, `cargo audit`, `npm audit` already do that).
+- Not a sandbox / dynamic analyzer.
+- Not an install-time firewall (could become one later on top of the same engine).
+
+## 5. The auto-run model (core differentiator)
+
+For each ecosystem we enumerate **entry surfaces**, ranked by how automatically they execute.
+
+| Tier | Meaning | npm | PyPI | crates.io |
+|------|---------|-----|------|-----------|
+| T0 **install/build time** | runs on install or build, no import needed | `preinstall`/`install`/`postinstall` scripts; `binding.gyp` (implicit `node-gyp rebuild` when no install script); `prepare` for git deps | `setup.py` (sdist builds); in-tree build backends (`backend-path`); `.pth` files in wheels (run on *every* interpreter start) | `build.rs` (or `package.build` path); proc-macro crates (`proc-macro = true`) of any dependency |
+| T1 **import time** | runs when the package is loaded | `main`/`exports` module top level | `__init__.py` top level | (n/a: Rust has no import-time code; `ctor`-style statics flagged) |
+| T2 **on call** | runs only when the user calls it | everything else reachable from exports | everything else | everything else |
+| Meta | not code, but changes trust | new/removed deps, `optionalDependencies`, bundled binaries (`.node`, `.so`, `.exe`), publisher change (`_npmUser`), provenance dropped | new deps, new maintainers, wheel-only binaries | new deps, `links` key, `include_bytes!` of opaque blobs |
+
+A finding's severity = *capability risk* x *tier* x *novelty*. A new network call reachable from
+a T0 hook is critical; the same call in a T2 helper is informational.
+
+**Reachability in v1** is the module import graph from each entry surface (file-level), not a
+full call graph. Good enough to separate "postinstall pulls in `lib/x.js` which opens a socket"
+from "some file somewhere mentions a URL". Call-graph precision is a later improvement.
+
+**Dependency changes are first-class.** arrayref 0.3.10's own code was nearly unchanged. The
+attack was a *new dependency* (`proc-macro1`, a typosquat of `proc-macro2`) with a malicious
+`build.rs`. So a new dependency triggers: (a) a typosquat check against popular names,
+(b) recursive analysis of that dependency as a "diff against nothing", (c) a T0 check on it.
+
+## 6. Capabilities (facts)
+
+Analyzers emit typed **facts**, each with file, byte span, the snippet and the entry surfaces
+that reach it.
+
+| Capability      | Examples (JS)                                                  |
+|-----------------|-----------------------------------------------------------------|
+| `net.outbound`  | `http(s).request`, `fetch`, `net.connect`, `dns.*`, WebSocket; literal hosts/IPs/URLs extracted |
+| `exec.process`  | `child_process.*`, `Bun.spawn`, `Deno.Command`                  |
+| `code.dynamic`  | `eval`, `new Function`, `vm.run*`, `require(<non-literal>)`     |
+| `code.obfuscated`| long base64/hex blobs, high-entropy strings, packed/minified-only-in-new-version, `\x`-heavy strings |
+| `fs.sensitive`  | reads of `~/.npmrc`, `~/.ssh`, `~/.aws`, browser profiles, wallet keystores, `.env` |
+| `env.harvest`   | bulk `process.env` reads/serialization, token-name patterns (`NPM_TOKEN`, `GITHUB_TOKEN`) |
+| `persist`       | writes to shell rc files, cron, launch agents, registry Run keys, CI workflow files |
+| `publish.self`  | npm/pypi/cargo publish commands or registry API calls (worm propagation) |
+| `binary.blob`   | new native binary or opaque file in the package                 |
+
+Python and Rust analyzers map their own APIs onto the same capability set (`subprocess`,
+`urllib`/`requests`/`socket`, `exec`/`compile`; `std::process::Command`, `std::net`,
+`reqwest` in `build.rs`, etc.).
+
+## 7. Architecture
+
+```
+ spec / lockfile diff
+        |
+   [resolve]  --->  list of (pkg, old_ver, new_ver)  or  (pkg, none, new_ver)
+        |
+   [fetch]    registry clients + content-addressed cache + integrity check
+        |
+   [unpack]   safe extraction into an in-memory file tree (limits, no traversal, no symlink escape)
+        |
+   [ecosystem model]   find entry surfaces (T0/T1/T2/meta) per version
+        |
+   [analyze]  per-language analyzers -> facts  (+ optional YARA-X rule pass)
+        |
+   [diff]     match files (path, then content hash / similarity for renames),
+              diff fact sets (normalized: ignores line moves/reformatting)
+        |
+   [score]    rules turn new/changed facts into findings with severity
+        |
+   [report]   terminal | json | markdown | sarif
+```
+
+### Workspace layout (start small, split when it hurts)
+
+```
+turncoat/
+  crates/
+    turncoat-core/     model (Artifact, Entry, Fact, Finding, Report), diff, scoring, rules
+    turncoat-cli/      the `turncoat` binary
+  docs/
+  rules/               built-in TOML rules
+  eval/                eval harness + manifests (never raw samples)
+```
+
+Fetch/unpack/ecosystems/analyzers live as modules inside `turncoat-core` until a boundary
+earns its own crate.
+
+### Key dependencies
+
+| Need | Crate | Note |
+|------|-------|------|
+| JS/TS parsing | `oxc_parser`, `oxc_ast`, `oxc_semantic` | fastest JS parser in Rust; gives scopes for import graph |
+| Python parsing | `tree-sitter` + `tree-sitter-python` | ruff's parser isn't published on crates.io |
+| Rust parsing (`build.rs`) | `syn` or `tree-sitter-rust` | `syn` is exact; tree-sitter tolerates broken code |
+| Pattern rules | `yara-x` | also lets us load malcontent's rules |
+| Archives | `tar`, `flate2`, `zip` | wrapped in our own safe-extract layer |
+| HTTP | `reqwest` (rustls) | blocking is fine for v1 |
+| Lockfiles | `serde_json`, `toml`, own parsers | package-lock v2/v3, Cargo.lock first; pnpm/yarn/uv later |
+| CLI/output | `clap`, `serde`, `serde-sarif` (or hand-rolled), `owo-colors` | |
+
+### Registry access (all public, no auth)
+- npm: `https://registry.npmjs.org/<name>` gives versions, `dist.tarball`, `dist.integrity`
+  (sha512, verified), `_npmUser`, `dist.attestations` (provenance).
+- PyPI: `https://pypi.org/pypi/<name>/<version>/json` gives sdist and wheel URLs plus sha256.
+- crates.io: `https://static.crates.io/crates/<n>/<n>-<v>.crate`; checksum from the sparse
+  index `https://index.crates.io/`.
+
+## 8. Rules
+
+Two layers:
+
+1. **Analyzers** (Rust code) produce facts. Hard logic lives here.
+2. **Rules** (TOML, user-extendable) turn *changes in facts* into findings:
+
+```toml
+[[rule]]
+id = "npm.install-hook.added"
+when = { meta = "install_script", change = "added" }
+severity = "high"
+message = "New {hook} script: runs automatically on `npm install`"
+
+[[rule]]
+id = "net.new-host.autorun"
+when = { capability = "net.outbound", change = "added", tier = "T0" }
+severity = "critical"
+message = "Install-time code now contacts {host}"
+
+[[rule]]
+id = "dep.new.typosquat"
+when = { meta = "dependency", change = "added", typosquat_of = "*" }
+severity = "high"
+message = "New dependency {name} looks like {typosquat_of}"
+```
+
+YARA-X rules are an optional third input for byte/string patterns (known payload families,
+stealer strings).
+
+## 9. CLI
+
+```
+turncoat diff npm:keyv@5.3.1 npm:keyv@5.3.2
+turncoat diff ./old ./new --ecosystem npm
+turncoat diff npm:keyv@5.3.1..5.3.2           # shorthand
+turncoat lock --base main                      # diff lockfile vs a git ref, every bumped package
+git diff main -- package-lock.json | turncoat lock -
+turncoat explain <finding-id>                  # full evidence for one finding
+  --format terminal|json|markdown|sarif   --min-severity low|medium|high|critical
+  --offline (cache only)   --rules ./my-rules/   --yara ./malcontent-rules/
+```
+
+Exit code: 0 clean, 1 findings at or above `--fail-on` (default `high`), 2 error.
+
+Terminal output example (illustrative mock-up, not real incident data):
+
+```
+keyv 5.3.1 -> 5.3.2   CRITICAL
+
+  + [T0] new preinstall script            package.json:14
+        "preinstall": "node setup_bun.js"
+  + [T0] net.outbound -> 64.x.x.x:443      setup_bun.js:88   (reached from: preinstall)
+  + [T0] env.harvest  NPM_TOKEN, GITHUB_TOKEN   setup_bun.js:41
+  + [T0] publish.self npm publish          setup_bun.js:203
+  ~ publisher changed: alice -> (new) bob
+  - provenance attestation dropped
+
+  4 new behaviors, 0 removed. 1 file added, 2 changed.
+```
+
+## 10. Evaluation (what makes it credible)
+
+**Malicious set (recall).** Datadog's malicious-software-packages-dataset (Apache-2.0,
+~29.8k human-triaged samples) separates *compromised versions of real packages* from
+*malicious-from-day-one*. Each compromised sample pairs with its previous clean version
+(fetched from the registry), which is exactly a diff test case. Covers npm, PyPI, IDE
+extensions, AI skills. OpenSSF malicious-packages (OSV reports) adds crates.io and others
+(reports only, no samples).
+
+**Benign set (false positives).** Real consecutive version bumps of the top ~1000 npm, ~500
+PyPI, ~500 crates.io packages (last 5 bumps each). Report false positives per 1,000 bumps at
+each severity.
+
+**Incident replays (showcases).** CHAINDROP/keyv, node-gyp, Mini Shai-Hulud samples where
+available. arrayref's malicious versions were deleted from crates.io, so we build an **inert
+replica** (same structure, harmless payload) to demonstrate the detection.
+
+**Performance.** Target <1 s for a typical package diff, warm cache.
+
+**Malware handling rules.**
+- Never commit samples. The repo holds manifests (names, versions, hashes) + a fetch script.
+- Samples stay in encrypted zips; the harness reads them in memory and never writes
+  extracted payloads to disk where possible.
+- Run the eval inside WSL/a container, not bare Windows (Defender will also quarantine them).
+- turncoat itself never executes analyzed code.
+
+## 11. Milestones
+
+| M | Deliverable | Done when |
+|---|-------------|-----------|
+| M0 | Workspace, core model, local dir diff for npm, JS analyzer (`net`, `exec`, `code.dynamic`), install-hook detection, terminal output | diffing two hand-made fixture packages prints the right findings |
+| M1 | npm registry fetch + cache + integrity, import-graph reachability (T0/T1/T2), meta diff (publisher, provenance, deps), JSON/Markdown | `turncoat diff npm:x@a..b` works on real packages |
+| M2 | Eval harness: Datadog npm compromised set + benign top-npm bumps | recall/FP numbers published in `eval/RESULTS.md` |
+| M3 | Lockfile mode (package-lock) + SARIF + GitHub Action | PR comment on a test repo |
+| M4 | PyPI (setup.py, `.pth`, build backends, wheels vs sdist) | eval numbers for PyPI |
+| M5 | crates.io (build.rs, proc-macro, new-dep typosquat), Cargo.lock | arrayref replica caught |
+| 0.1 | Release: crates.io + prebuilt binaries + Action + write-up replaying 2026 incidents | public launch |
+
+## 12. Open questions for the owner
+
+1. **Name**: `turncoat` (free on crates.io and npm today). Keep, or pick another?
+2. **License**: recommend **Apache-2.0** (patent grant, matches yara-x/malcontent/datadog
+   dataset, fine for open-core later). MIT/Apache dual is the Rust norm alternative.
+3. **Repo visibility**: public from day one (build in public, good for portfolio) or private
+   until M2 eval numbers exist (launch with proof)? Recommendation: private until M2.
+4. **Ecosystem order**: npm first (most attacks, most samples), then PyPI, then crates.
+   Alternative: crates first to stand out in the Rust community, but there's far less eval data.
