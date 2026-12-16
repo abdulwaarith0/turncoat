@@ -5,3 +5,4 @@
 /eval/samples/
 /eval/cache/
 *.zip
+/eval/results/results.jsonl
