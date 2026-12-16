@@ -1,0 +1,24 @@
+[workspace]
+resolver = "3"
+members = ["crates/turncoat-core", "crates/turncoat-cli"]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+license = "Apache-2.0"
+rust-version = "1.88"
+publish = false
+
+[workspace.dependencies]
+turncoat-core = { path = "crates/turncoat-core" }
+anyhow = "1.0.105"
+clap = { version = "4.6.10", features = ["derive"] }
+owo-colors = "4.4.2"
+oxc_allocator = "0.163.0"
+oxc_ast = "0.163.0"
+oxc_ast_visit = "0.163.0"
+oxc_parser = "0.163.0"
+oxc_span = "0.163.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1.0.157"
+thiserror = "2"
