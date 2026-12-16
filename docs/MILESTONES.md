@@ -86,8 +86,8 @@ Misses at HIGH, by cause (248):
 | 117 | 2026-06-17 (`@mastra/*`) | payload lives in a new registry dependency, `easy-day-js` (a `dayjs` look-alike) | analyze new dependencies' own code (lockfile mode, M3); look-alike name check |
 | 60 | 2026-05-11 (`@tanstack/*`) | new optional dependency from a **GitHub commit**; git deps run their build script on install | **fixed**, see Fix 1 |
 | 18 | 2025-09-14 (Shai-Hulud 1) | hook spelled `postInstall`; likely not run by npm (case-sensitive), unverified | flag hook-like script names |
-| 18 | 2025-09-08/09 (chalk/debug, duckdb) | obfuscated browser wallet drainer that *wraps* `fetch`/`XMLHttpRequest` instead of calling them: zero findings | detect newly obfuscated code; overriding network globals |
-| 17 | 2025-06-07 (gluestack) | obfuscated RAT: module names are computed, so no capability is visible | same obfuscation signal |
+| 18 | 2025-09-08/09 (chalk/debug, duckdb) | obfuscated browser wallet drainer that *wraps* `fetch`/`XMLHttpRequest` instead of calling them: zero findings | **fixed**, see Fix 2 (1 left: see below) |
+| 17 | 2025-06-07 (gluestack) | obfuscated RAT: module names are computed, so no capability is visible | **fixed**, see Fix 2 |
 | 18 | various | not yet examined | |
 
 ### Fix 1: dependencies that skip the registry
@@ -106,8 +106,36 @@ git/URL is HIGH, and a dependency re-pointed to a different package through an a
 - False-alarm check: the 30 benign bumps stay quiet; of 993 distinct *clean* baseline versions
   only 2 ship any git dependency at all, so a release *adding* one is rare.
 
+### Fix 2: code that newly hides what it does
+
+New capability `code.obfuscated`, scored by tier like the others, from two signals chosen by
+measuring the missed samples:
+
+- **obfuscator-generated names**: 20+ distinct `_0x1a2b`-style identifiers (javascript-obfuscator's
+  default). The chalk/debug drainer has 314, node-ipc 1,035; minifiers never emit them.
+- **code pushed out of view**: a statement that starts after 200+ spaces with code before it on
+  the same line (gluestack: 630-794 spaces). Statement starts come from the parser, so
+  whitespace in strings, templates or comments never counts. A unit test caught the first
+  version flagging deep indentation.
+
+| | Before | After |
+|---|---|---|
+| HIGH or above | 1,192 (86.8%) | **1,228 (89.4%)** |
+| MEDIUM or above | 1,332 (97.0%) | 1,369 (99.7%) |
+
+- Gained 36 (gluestack 17+1, chalk/debug 14, duckdb 3, node-ipc 1). Lost 0.
+- Also fires on 631 samples already caught another way (all of Shai-Hulud 2.0, among
+  others): a second, independent signal.
+- False-alarm check: the 30 benign bumps stay quiet. Diffing all 993 clean baselines *from an
+  empty package* (every file new): the padding signal matches none; the name signal matches 2
+  (`@nx/key`, `@nx/enterprise-cloud`, Nx's deliberately obfuscated license packages, which are
+  obfuscated in every release and so stay quiet on updates).
+- Left: `@coveops/abi` (MEDIUM). The obfuscated payload is found, but in a browser build that
+  bundlers load through `module`/`browser`, which turncoat doesn't treat as entry points yet.
+
 ## Next
 
+- Treat the bundler entry fields (`module`, `browser`) as import-time entry points.
 - **M2** continued: fix the causes above one at a time, re-run, and check the 30 benign bumps
   stay quiet after each fix.
 - **M3**: lockfile mode, SARIF, GitHub Action.
