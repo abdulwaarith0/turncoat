@@ -11,7 +11,28 @@ use crate::tree::{FileTree, normalize};
 /// Lifecycle scripts npm runs without the user calling the package.
 ///
 /// `prepare` runs when installing from git or a local folder, so it is install-time too.
-pub const INSTALL_HOOKS: &[&str] = &["preinstall", "install", "postinstall", "prepare"];
+pub const INSTALL_HOOKS: &[&str] = &["preinstall", "install", "postinstall"];
+
+/// Lifecycle scripts npm runs only when installing from git or a local folder, never when
+/// installing a published tarball from the registry.
+pub const GIT_ONLY_HOOKS: &[&str] = &["prepare"];
+
+/// Exact install commands of the standard native-build helpers. Switching to one of these is
+/// worth a look but is routine; anything else in the command keeps full severity.
+const KNOWN_BUILD_HELPERS: &[&str] = &[
+    "node-gyp rebuild",
+    "node-gyp-build",
+    "node-gyp-build-optional-packages",
+    "prebuild-install",
+    "prebuild-install || node-gyp rebuild",
+    "node-pre-gyp install --fallback-to-build",
+];
+
+/// True if `command` is exactly one of the standard native-build helper invocations.
+pub fn is_known_build_helper(command: &str) -> bool {
+    let normalized = command.split_whitespace().collect::<Vec<_>>().join(" ");
+    KNOWN_BUILD_HELPERS.contains(&normalized.as_str())
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Hook {
@@ -19,6 +40,19 @@ pub struct Hook {
     pub command: String,
     /// True when npm runs it without a `scripts` entry (`binding.gyp` triggers `node-gyp rebuild`).
     pub implicit: bool,
+    /// True for hooks that never run for registry installs (see [`GIT_ONLY_HOOKS`]).
+    pub git_only: bool,
+}
+
+impl Hook {
+    /// How automatically the hook's code runs for someone installing the published package.
+    pub fn tier(&self) -> Tier {
+        if self.git_only {
+            Tier::Call
+        } else {
+            Tier::Install
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -31,7 +65,14 @@ pub struct Manifest {
     pub exports: Vec<String>,
     /// File targets from `bin`.
     pub bin: Vec<String>,
+    /// Every dependency npm installs automatically: name -> (field, range).
+    /// npm 7+ installs `peerDependencies` too, so they count.
+    pub dependencies: BTreeMap<String, (String, String)>,
 }
+
+/// Dependency fields npm installs without being asked, least specific last so that a name
+/// listed in several fields reports the field that matters most.
+const DEPENDENCY_FIELDS: &[&str] = &["peerDependencies", "optionalDependencies", "dependencies"];
 
 impl Manifest {
     pub fn parse(bytes: &[u8]) -> Result<Self, Error> {
@@ -55,6 +96,15 @@ impl Manifest {
         if let Some(b) = v.get("bin") {
             collect_strings(b, &mut bin);
         }
+        let mut dependencies = BTreeMap::new();
+        for field in DEPENDENCY_FIELDS {
+            if let Some(map) = v.get(*field).and_then(Value::as_object) {
+                for (name, range) in map {
+                    let range = range.as_str().unwrap_or("").to_string();
+                    dependencies.insert(name.clone(), (field.to_string(), range));
+                }
+            }
+        }
         Ok(Self {
             name: str_field("name").unwrap_or_else(|| "<unnamed>".into()),
             version: str_field("version").unwrap_or_else(|| "<unversioned>".into()),
@@ -62,6 +112,7 @@ impl Manifest {
             main: str_field("main"),
             exports,
             bin,
+            dependencies,
         })
     }
 }
@@ -79,11 +130,13 @@ fn collect_strings(v: &Value, out: &mut Vec<String>) {
 pub fn hooks(manifest: &Manifest, tree: &FileTree) -> Vec<Hook> {
     let mut out: Vec<Hook> = INSTALL_HOOKS
         .iter()
+        .chain(GIT_ONLY_HOOKS)
         .filter_map(|&name| {
             manifest.scripts.get(name).map(|cmd| Hook {
                 name: name.to_string(),
                 command: cmd.clone(),
                 implicit: false,
+                git_only: GIT_ONLY_HOOKS.contains(&name),
             })
         })
         .collect();
@@ -95,6 +148,7 @@ pub fn hooks(manifest: &Manifest, tree: &FileTree) -> Vec<Hook> {
             name: "install".into(),
             command: "node-gyp rebuild".into(),
             implicit: true,
+            git_only: false,
         });
     }
     out
@@ -172,7 +226,7 @@ pub fn entry_tiers(
     };
     for hook in hooks {
         for path in command_targets(&hook.command, tree) {
-            mark(path, Tier::Install, hook.name.clone());
+            mark(path, hook.tier(), hook.name.clone());
         }
     }
     let main = manifest.main.clone().unwrap_or_else(|| "index.js".into());
@@ -218,6 +272,28 @@ mod tests {
         assert_eq!(h.len(), 2);
         assert_eq!(h[0].name, "postinstall");
         assert!(h[1].implicit && h[1].command == "node-gyp rebuild");
+    }
+
+    #[test]
+    fn prepare_is_git_only() {
+        let m = Manifest::parse(br#"{"scripts":{"prepare":"node build.js"}}"#).unwrap();
+        let t = tree(&[("build.js", "")]);
+        let h = hooks(&m, &t);
+        assert!(h[0].git_only);
+        assert_eq!(h[0].tier(), Tier::Call);
+        assert_eq!(entry_tiers(&m, &h, &t)["build.js"].tier, Tier::Call);
+    }
+
+    #[test]
+    fn build_helpers_match_exactly() {
+        assert!(is_known_build_helper("node-gyp-build"));
+        assert!(is_known_build_helper(
+            "prebuild-install  ||  node-gyp rebuild"
+        ));
+        assert!(!is_known_build_helper(
+            "node-gyp-build && curl https://x.example.invalid"
+        ));
+        assert!(!is_known_build_helper("node install.js"));
     }
 
     #[test]
