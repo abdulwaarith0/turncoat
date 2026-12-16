@@ -22,6 +22,10 @@ pub const DEFAULT_REGISTRY: &str = "https://registry.npmjs.org";
 const USER_AGENT: &str = concat!("turncoat/", env!("CARGO_PKG_VERSION"));
 const MAX_META_BYTES: u64 = 16 << 20;
 const MAX_TARBALL_BYTES: u64 = 256 << 20;
+/// Version lists of long-lived packages run to tens of MiB even abbreviated.
+const MAX_PACKUMENT_BYTES: u64 = 128 << 20;
+/// npm's abbreviated metadata format: only what installing needs, far smaller than the full one.
+const ABBREVIATED: &str = "application/vnd.npm.install-v1+json; q=1.0, application/json; q=0.8";
 
 /// A package name and an exact version, e.g. `@scope/name@1.2.3`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,7 +78,7 @@ pub fn parse_range(s: &str) -> Result<(Spec, Spec), Error> {
 }
 
 /// npm names: lowercase in new packages, but legacy names may have capitals. One optional scope.
-fn valid_name(name: &str) -> bool {
+pub(crate) fn valid_name(name: &str) -> bool {
     let body_ok = |s: &str| {
         !s.is_empty()
             && !s.starts_with('.')
@@ -114,6 +118,8 @@ pub struct VersionMeta {
     pub dependencies: BTreeMap<String, String>,
     pub optional_dependencies: BTreeMap<String, String>,
     pub peer_dependencies: BTreeMap<String, String>,
+    /// The author marked this version deprecated; npm avoids it when another version fits.
+    pub deprecated: bool,
 }
 
 impl VersionMeta {
@@ -144,7 +150,91 @@ impl VersionMeta {
             dependencies: deps("dependencies"),
             optional_dependencies: deps("optionalDependencies"),
             peer_dependencies: deps("peerDependencies"),
+            deprecated: v
+                .get("deprecated")
+                .and_then(Value::as_str)
+                .is_some_and(|d| !d.is_empty()),
         })
+    }
+}
+
+/// Every published version of a package (the registry's "packument").
+#[derive(Debug, Clone, Default)]
+pub struct Packument {
+    pub name: String,
+    pub dist_tags: BTreeMap<String, String>,
+    pub versions: BTreeMap<String, VersionMeta>,
+}
+
+impl Packument {
+    pub fn from_json(v: &Value) -> Result<Self, Error> {
+        let name = v
+            .get("name")
+            .and_then(Value::as_str)
+            .ok_or_else(|| Error::BadManifest("registry version list: no name".into()))?
+            .to_string();
+        let dist_tags = v
+            .get("dist-tags")
+            .and_then(Value::as_object)
+            .map(|m| {
+                m.iter()
+                    .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string())))
+                    .collect()
+            })
+            .unwrap_or_default();
+        // A malformed version entry can't be installed either; leave it out.
+        let versions = v
+            .get("versions")
+            .and_then(Value::as_object)
+            .map(|m| {
+                m.values()
+                    .filter_map(|v| VersionMeta::from_json(v).ok())
+                    .map(|meta| (meta.version.clone(), meta))
+                    .collect()
+            })
+            .unwrap_or_default();
+        Ok(Self {
+            name,
+            dist_tags,
+            versions,
+        })
+    }
+
+    /// npm has taken the package down: every version is its `0.0.1-security` placeholder,
+    /// which the npm security team publishes in place of packages found to be malicious.
+    pub fn taken_down(&self) -> bool {
+        !self.versions.is_empty()
+            && self
+                .versions
+                .keys()
+                .all(|v| v.starts_with("0.0.1-security"))
+    }
+
+    /// The version `npm install` picks for `range`, following npm-pick-manifest: a dist-tag
+    /// names its version; otherwise the `latest` tag wins if it satisfies the range and isn't
+    /// deprecated, else the highest satisfying version, non-deprecated ones first.
+    pub fn resolve(&self, range: &str) -> Option<&VersionMeta> {
+        let range = range.trim();
+        let range = if range.is_empty() { "*" } else { range };
+        if let Some(v) = self.dist_tags.get(range) {
+            return self.versions.get(v);
+        }
+        let parsed = nodejs_semver::Range::parse(range).ok()?;
+        if let Some(latest) = self
+            .dist_tags
+            .get("latest")
+            .and_then(|v| self.versions.get(v))
+            && !latest.deprecated
+            && nodejs_semver::Version::parse(&latest.version).is_ok_and(|v| parsed.satisfies(&v))
+        {
+            return Some(latest);
+        }
+        self.versions
+            .values()
+            .filter_map(|m| Some((nodejs_semver::Version::parse(&m.version).ok()?, m)))
+            .filter(|(v, _)| parsed.satisfies(v))
+            .max_by(|(va, a), (vb, b)| b.deprecated.cmp(&a.deprecated).then_with(|| va.cmp(vb)))
+            .map(|(_, m)| m)
     }
 }
 
@@ -327,7 +417,7 @@ impl Registry {
                     return Err(Error::NotCached(format!("metadata for {spec}")));
                 }
                 let url = format!("{}/{}/{}", self.base, spec.url_name(), spec.version);
-                let b = self.get(&url, MAX_META_BYTES).map_err(|e| match e {
+                let b = self.get(&url, MAX_META_BYTES, None).map_err(|e| match e {
                     Error::Network(m) if m.contains("404") => {
                         Error::BadSpec(format!("{spec} is not on the registry"))
                     }
@@ -349,6 +439,50 @@ impl Registry {
             )));
         }
         Ok(meta)
+    }
+
+    /// The version list of a package. Online it is always fetched fresh (it changes with every
+    /// publish) and cached; offline the cached copy is used.
+    pub fn packument(&self, name: &str) -> Result<Packument, Error> {
+        if !valid_name(name) {
+            return Err(Error::BadSpec(format!("invalid package name `{name}`")));
+        }
+        let url_name = name.replacen('/', "%2f", 1);
+        let cache_file = self.cache.as_ref().map(|c| {
+            c.join("npm")
+                .join("packuments")
+                .join(format!("{url_name}.json"))
+        });
+        let bytes = if self.offline {
+            cache_file
+                .as_deref()
+                .and_then(|p| fs::read(p).ok())
+                .ok_or_else(|| Error::NotCached(format!("version list for {name}")))?
+        } else {
+            let url = format!("{}/{url_name}", self.base);
+            let b = self
+                .get(&url, MAX_PACKUMENT_BYTES, Some(ABBREVIATED))
+                .map_err(|e| match e {
+                    Error::Network(m) if m.contains("404") => {
+                        Error::BadSpec(format!("{name} is not on the registry"))
+                    }
+                    other => other,
+                })?;
+            if let Some(path) = &cache_file {
+                write_atomic(path, &b);
+            }
+            b
+        };
+        let json: Value = serde_json::from_slice(&bytes)
+            .map_err(|e| Error::BadManifest(format!("registry version list for {name}: {e}")))?;
+        let packument = Packument::from_json(&json)?;
+        if packument.name != name {
+            return Err(Error::BadManifest(format!(
+                "asked for {name}, registry answered {}",
+                packument.name
+            )));
+        }
+        Ok(packument)
     }
 
     /// The verified tarball bytes for a version.
@@ -378,7 +512,7 @@ impl Registry {
                 meta.name, meta.version
             )));
         }
-        let bytes = self.get(&meta.tarball, MAX_TARBALL_BYTES)?;
+        let bytes = self.get(&meta.tarball, MAX_TARBALL_BYTES, None)?;
         verify_integrity(&bytes, meta.integrity.as_deref(), meta.shasum.as_deref())?;
         if let Some(path) = &cache_file {
             write_atomic(path, &bytes);
@@ -393,10 +527,12 @@ impl Registry {
         Ok((meta, tree))
     }
 
-    fn get(&self, url: &str, limit: u64) -> Result<Vec<u8>, Error> {
-        let mut resp = self
-            .agent
-            .get(url)
+    fn get(&self, url: &str, limit: u64, accept: Option<&str>) -> Result<Vec<u8>, Error> {
+        let mut req = self.agent.get(url);
+        if let Some(accept) = accept {
+            req = req.header("Accept", accept);
+        }
+        let mut resp = req
             .call()
             .map_err(|e| Error::Network(format!("GET {url}: {e}")))?;
         resp.body_mut()
@@ -582,6 +718,73 @@ mod tests {
         assert!(m.provenance);
         assert_eq!(m.dependencies["b"], "^1");
         assert_eq!(m.optional_dependencies["c"], "2");
+    }
+
+    #[test]
+    fn resolve_follows_npm_pick_manifest() {
+        let version = |v: &str, deprecated: bool| {
+            let mut doc = serde_json::json!({
+                "name": "p", "version": v,
+                "dist": {"tarball": format!("https://r/p-{v}.tgz"), "integrity": "sha512-x"}
+            });
+            if deprecated {
+                doc["deprecated"] = "use something else".into();
+            }
+            (v.to_string(), doc)
+        };
+        let doc = |latest: &str, versions: Vec<(String, Value)>| {
+            let mut v = serde_json::json!({"name": "p", "dist-tags": {"latest": latest, "next": "3.0.0-rc.1"}});
+            v["versions"] = Value::Object(versions.into_iter().collect());
+            Packument::from_json(&v).unwrap()
+        };
+        let p = doc(
+            "1.11.21",
+            vec![
+                version("1.11.20", false),
+                version("1.11.21", false),
+                version("1.11.22", false),
+                version("2.0.0", false),
+                version("3.0.0-rc.1", false),
+                // Unparseable entries are left out, not fatal.
+                ("9.9.9".into(), serde_json::json!({"version": "9.9.9"})),
+            ],
+        );
+        let pick = |range: &str| p.resolve(range).map(|m| m.version.as_str());
+        // `latest` wins when it satisfies the range, even with a higher match available.
+        assert_eq!(pick("^1.11.0"), Some("1.11.21"));
+        assert_eq!(pick("*"), Some("1.11.21"));
+        assert_eq!(pick(""), Some("1.11.21"));
+        // Otherwise the highest satisfying version.
+        assert_eq!(pick(">=1.11.22"), Some("2.0.0"));
+        assert_eq!(pick("~1.11.22"), Some("1.11.22"));
+        assert_eq!(pick("1.11.20"), Some("1.11.20"));
+        // Tags name a version; prereleases only when asked for.
+        assert_eq!(pick("next"), Some("3.0.0-rc.1"));
+        assert_eq!(pick("^3.0.0"), None);
+        assert_eq!(pick("^3.0.0-rc.0"), Some("3.0.0-rc.1"));
+        assert_eq!(pick("^4"), None);
+        assert_eq!(pick("not a range"), None);
+        assert_eq!(p.versions.len(), 5);
+
+        // Deprecated versions lose to non-deprecated ones, `latest` included.
+        let d = doc(
+            "1.2.0",
+            vec![
+                version("1.1.0", false),
+                version("1.2.0", true),
+                version("1.3.0", true),
+            ],
+        );
+        assert_eq!(d.resolve("^1").map(|m| m.version.as_str()), Some("1.1.0"));
+        assert_eq!(d.resolve("^1.2").map(|m| m.version.as_str()), Some("1.3.0"));
+        assert!(!p.taken_down() && !d.taken_down());
+        let placeholder = doc("0.0.1-security.0", vec![version("0.0.1-security.0", false)]);
+        assert!(placeholder.taken_down());
+        // A package whose versions were all removed resolves to nothing.
+        let empty =
+            Packument::from_json(&serde_json::json!({"name": "p", "versions": {}})).unwrap();
+        assert!(empty.resolve("*").is_none());
+        assert!(!empty.taken_down());
     }
 
     /// Hits the real registry. Run with `cargo test -- --ignored`.
