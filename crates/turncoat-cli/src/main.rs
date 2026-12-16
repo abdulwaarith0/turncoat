@@ -161,7 +161,15 @@ fn render(report: &Report, min: Severity, color: bool) -> String {
             }
         }
         if !f.reached_from.is_empty() {
-            loc.push_str(&format!("  (reached from: {})", f.reached_from.join(", ")));
+            let via = if f.via.is_empty() {
+                String::new()
+            } else {
+                format!("; chain: {}", f.via.join(" -> "))
+            };
+            loc.push_str(&format!(
+                "  (reached from: {}{via})",
+                f.reached_from.join(", ")
+            ));
         }
         if !loc.is_empty() {
             out.push_str(&format!("            {}\n", dim(&loc, color)));
