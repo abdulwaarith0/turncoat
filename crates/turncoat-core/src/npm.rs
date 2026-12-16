@@ -65,10 +65,16 @@ pub struct Manifest {
     pub exports: Vec<String>,
     /// File targets from `bin`.
     pub bin: Vec<String>,
+    /// Other files loaded when the package is used: (field, target). Bundlers read `module`
+    /// and `browser`; CDNs serve `unpkg` and `jsdelivr` straight to web pages.
+    pub other_entries: Vec<(String, String)>,
     /// Every dependency npm installs automatically: name -> (field, range).
     /// npm 7+ installs `peerDependencies` too, so they count.
     pub dependencies: BTreeMap<String, (String, String)>,
 }
+
+/// Fields besides `main`/`exports` that name a file loaded when the package is used.
+const ENTRY_FIELDS: &[&str] = &["module", "browser", "unpkg", "jsdelivr"];
 
 /// Dependency fields npm installs without being asked, least specific last so that a name
 /// listed in several fields reports the field that matters most.
@@ -96,6 +102,19 @@ impl Manifest {
         if let Some(b) = v.get("bin") {
             collect_strings(b, &mut bin);
         }
+        let mut other_entries = Vec::new();
+        for field in ENTRY_FIELDS {
+            let mut targets = Vec::new();
+            match v.get(*field) {
+                Some(Value::String(s)) => targets.push(s.clone()),
+                // `browser` may map files to replacements: `{"./a.js": "./a-browser.js"}`.
+                Some(Value::Object(map)) => {
+                    targets.extend(map.values().filter_map(Value::as_str).map(str::to_string))
+                }
+                _ => {}
+            }
+            other_entries.extend(targets.into_iter().map(|t| (field.to_string(), t)));
+        }
         let mut dependencies = BTreeMap::new();
         for field in DEPENDENCY_FIELDS {
             if let Some(map) = v.get(*field).and_then(Value::as_object) {
@@ -112,6 +131,7 @@ impl Manifest {
             main: str_field("main"),
             exports,
             bin,
+            other_entries,
             dependencies,
         })
     }
@@ -127,6 +147,21 @@ fn collect_strings(v: &Value, out: &mut Vec<String>) {
 }
 
 /// Install-time hooks, explicit and implicit.
+/// Scripts named like an install hook but with different letter case (`postInstall`). npm and
+/// yarn match script names exactly, so these do *not* run on install (checked with npm 10.9 and
+/// yarn 1.22); they are still a sign someone meant them to. Returns (name, hook, command).
+pub fn hook_lookalikes(manifest: &Manifest) -> Vec<(String, String, String)> {
+    manifest
+        .scripts
+        .iter()
+        .filter_map(|(name, command)| {
+            let lower = name.to_ascii_lowercase();
+            let hook = INSTALL_HOOKS.iter().find(|h| **h == lower)?;
+            (name != hook).then(|| (name.clone(), hook.to_string(), command.clone()))
+        })
+        .collect()
+}
+
 pub fn hooks(manifest: &Manifest, tree: &FileTree) -> Vec<Hook> {
     let mut out: Vec<Hook> = INSTALL_HOOKS
         .iter()
@@ -236,6 +271,11 @@ pub fn entry_tiers(
     for target in &manifest.exports {
         if let Some(path) = resolve_file(target, tree) {
             mark(path, Tier::Import, "exports".into());
+        }
+    }
+    for (field, target) in &manifest.other_entries {
+        if let Some(path) = resolve_file(target, tree) {
+            mark(path, Tier::Import, field.clone());
         }
     }
     for target in &manifest.bin {
@@ -441,6 +481,64 @@ mod tests {
         assert_eq!(
             command_targets("node ./scripts/setup.js --flag && node lib", &t),
             vec!["scripts/setup.js", "lib/index.js"]
+        );
+    }
+
+    #[test]
+    fn hook_lookalikes_are_found_but_are_not_hooks() {
+        let m = Manifest::parse(
+            br#"{"scripts":{"postInstall":"node bundle.js","PREINSTALL":"x","postinstall":"y","build":"z"}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            hook_lookalikes(&m),
+            vec![
+                ("PREINSTALL".into(), "preinstall".into(), "x".into()),
+                (
+                    "postInstall".into(),
+                    "postinstall".into(),
+                    "node bundle.js".into()
+                ),
+            ]
+        );
+        let names: Vec<_> = hooks(&m, &FileTree::new())
+            .into_iter()
+            .map(|h| h.name)
+            .collect();
+        assert_eq!(names, vec!["postinstall"]);
+    }
+
+    #[test]
+    fn bundler_and_cdn_entry_fields() {
+        let m = Manifest::parse(
+            br#"{"main":"index.cjs","module":"dist/index.mjs","unpkg":"dist/cdn.js",
+                "browser":{"./index.cjs":"./dist/browser.js","fs":false}}"#,
+        )
+        .unwrap();
+        let t = tree(&[
+            ("index.cjs", ""),
+            ("dist/index.mjs", ""),
+            ("dist/cdn.js", ""),
+            ("dist/browser.js", ""),
+            ("dist/unused.js", ""),
+        ]);
+        let e = entry_tiers(&m, &hooks(&m, &t), &t);
+        let got: Vec<(String, Tier, Vec<String>)> = e
+            .iter()
+            .map(|(p, e)| (p.clone(), e.tier, e.reached_from.iter().cloned().collect()))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                (
+                    "dist/browser.js".into(),
+                    Tier::Import,
+                    vec!["browser".into()]
+                ),
+                ("dist/cdn.js".into(), Tier::Import, vec!["unpkg".into()]),
+                ("dist/index.mjs".into(), Tier::Import, vec!["module".into()]),
+                ("index.cjs".into(), Tier::Import, vec!["main".into()]),
+            ]
         );
     }
 
