@@ -98,6 +98,40 @@ const NET_TOOLS: &[&str] = &[
     "irm",
 ];
 
+/// Interpreters that run whatever is piped into them.
+const SHELLS: &[&str] = &[
+    "sh",
+    "bash",
+    "zsh",
+    "dash",
+    "ksh",
+    "node",
+    "python",
+    "python3",
+    "perl",
+    "ruby",
+    "powershell",
+    "pwsh",
+    "iex",
+    "invoke-expression",
+];
+
+/// First word of each command that receives a pipe (`a | b` gives `b`; `a || b` is not a pipe).
+fn pipe_targets(command: &str) -> Vec<&str> {
+    let bytes = command.as_bytes();
+    let mut out = Vec::new();
+    for (i, &b) in bytes.iter().enumerate() {
+        let doubled = (i > 0 && bytes[i - 1] == b'|') || bytes.get(i + 1) == Some(&b'|');
+        if b == b'|'
+            && !doubled
+            && let Some(word) = command[i + 1..].split_whitespace().next()
+        {
+            out.push(word);
+        }
+    }
+    out
+}
+
 fn command_facts(command: &str) -> Vec<Fact> {
     let mut facts = Vec::new();
     let snippet = command.to_string();
@@ -108,6 +142,7 @@ fn command_facts(command: &str) -> Vec<Fact> {
             line: 1,
             column: 1,
             snippet: snippet.clone(),
+            binding_site: false,
         })
     };
     for token in
@@ -121,6 +156,19 @@ fn command_facts(command: &str) -> Vec<Fact> {
             .trim_end_matches(".exe");
         if NET_TOOLS.contains(&t) {
             push(Capability::NetOutbound, t.to_string());
+        }
+    }
+    // `curl ... | sh`: whatever was downloaded gets executed.
+    for segment in pipe_targets(command) {
+        let tool = segment.to_ascii_lowercase();
+        let tool = tool
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or(&tool)
+            .trim_end_matches(".exe")
+            .to_string();
+        if SHELLS.contains(&tool.as_str()) {
+            push(Capability::ExecProcess, format!("| {tool}"));
         }
     }
     for host in js::extract_hosts(command) {
@@ -293,7 +341,8 @@ fn diff_files(old: &PackageAnalysis, new: &PackageAnalysis, out: &mut Vec<Findin
             .unwrap_or_default();
         let mut seen: BTreeSet<Key> = BTreeSet::new();
         let mut facts: Vec<&Fact> = analysis.facts.iter().collect();
-        facts.sort_by_key(|f| (f.line, f.column));
+        // Evidence prefers where code is used over where it is imported.
+        facts.sort_by_key(|f| (f.binding_site, f.line, f.column));
         for fact in facts {
             let key: Key = (fact.capability, fact.api.clone());
             if prev_keys.contains(&key) || !seen.insert(key.clone()) {
@@ -409,8 +458,19 @@ mod tests {
             .collect();
         assert_eq!(
             got,
-            vec!["net.outbound curl", "net.host get.example.invalid"]
+            vec![
+                "net.outbound curl",
+                "exec.process | sh",
+                "net.host get.example.invalid"
+            ]
         );
+    }
+
+    #[test]
+    fn pipes_but_not_or() {
+        assert_eq!(pipe_targets("a | sh -s && b || node x"), vec!["sh"]);
+        assert_eq!(pipe_targets("iwr https://x | iex"), vec!["iex"]);
+        assert!(pipe_targets("test -f x || exit 0").is_empty());
     }
 
     #[test]
