@@ -7,6 +7,7 @@
 use std::path::{Path, PathBuf};
 
 pub mod diff;
+pub mod fetch;
 pub mod graph;
 pub mod js;
 pub mod model;
@@ -28,6 +29,16 @@ pub enum Error {
     LimitExceeded(String),
     #[error("invalid manifest: {0}")]
     BadManifest(String),
+    #[error("invalid package spec: {0}")]
+    BadSpec(String),
+    #[error("network: {0}")]
+    Network(String),
+    #[error("integrity check failed: {0}")]
+    Integrity(String),
+    #[error("not in the offline cache: {0}")]
+    NotCached(String),
+    #[error("bad archive: {0}")]
+    BadArchive(String),
 }
 
 impl Error {
@@ -41,8 +52,49 @@ impl Error {
 
 /// Diff two unpacked npm packages on disk.
 pub fn diff_npm_dirs(old: &Path, new: &Path) -> Result<Report, Error> {
-    let limits = tree::Limits::default();
-    let old = diff::analyze_npm(&tree::FileTree::load_dir(old, limits)?)?;
-    let new = diff::analyze_npm(&tree::FileTree::load_dir(new, limits)?)?;
+    diff_npm(
+        &Source::Dir(old.to_path_buf()),
+        &Source::Dir(new.to_path_buf()),
+        &Options::default(),
+    )
+}
+
+/// Where a package version comes from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Source {
+    /// An unpacked package directory.
+    Dir(PathBuf),
+    /// A published version, fetched from the npm registry.
+    Npm(fetch::Spec),
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Options {
+    /// Download cache. `None` disables caching.
+    pub cache: Option<PathBuf>,
+    /// Use only the cache; never touch the network.
+    pub offline: bool,
+}
+
+/// Diff two npm package versions from any mix of sources.
+pub fn diff_npm(old: &Source, new: &Source, options: &Options) -> Result<Report, Error> {
+    let registry = fetch::Registry::new(options.cache.clone(), options.offline);
+    let old = load_npm(old, &registry)?;
+    let new = load_npm(new, &registry)?;
     Ok(diff::diff_npm(&old, &new))
+}
+
+fn load_npm(source: &Source, registry: &fetch::Registry) -> Result<diff::PackageAnalysis, Error> {
+    let limits = tree::Limits::default();
+    match source {
+        Source::Dir(path) => diff::analyze_npm(&tree::FileTree::load_dir(path, limits)?),
+        Source::Npm(spec) => {
+            let (meta, tree) = registry.fetch(spec, limits)?;
+            let info = diff::RegistryInfo {
+                publisher: meta.publisher,
+                provenance: meta.provenance,
+            };
+            diff::analyze_npm_with(&tree, Some(info))
+        }
+    }
 }
