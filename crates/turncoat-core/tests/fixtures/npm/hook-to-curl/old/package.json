@@ -1,0 +1,8 @@
+{
+  "name": "img-opt",
+  "version": "5.0.0",
+  "main": "index.js",
+  "scripts": {
+    "postinstall": "node build.js"
+  }
+}
