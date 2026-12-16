@@ -9,10 +9,11 @@ use crate::model::{
     Capability, Change, Fact, FileStats, Finding, PackageId, Report, Severity, Tier,
 };
 use crate::npm::{self, Hook, Manifest};
-use crate::tree::FileTree;
+use crate::tree::{FileTree, Fnv1a};
 
-/// Files above this size are not parsed (they are still hashed and counted).
-const MAX_ANALYZED_BYTES: usize = 8 << 20;
+/// JS files above this size are not parsed. They are reported as "behavior unknown" when new
+/// or changed, so padding a payload past the limit does not hide it.
+const MAX_ANALYZED_BYTES: u64 = 32 << 20;
 
 #[derive(Debug, Clone)]
 pub struct FileInfo {
@@ -22,8 +23,10 @@ pub struct FileInfo {
     /// Import chain from an entry file to this one (just this file for entry files; empty if
     /// unreachable).
     pub chain: Vec<String>,
-    /// `None` for files turncoat doesn't parse (non-JS, too large).
+    /// `None` for files turncoat doesn't analyze (non-JS). JS that is too large to parse gets
+    /// an analysis with `parsed: false`.
     pub analysis: Option<JsAnalysis>,
+    pub size: u64,
 }
 
 #[derive(Debug, Clone)]
@@ -65,14 +68,27 @@ pub fn analyze_npm_with(
     let hooks = npm::hooks(&manifest, tree);
     let entries = npm::entry_tiers(&manifest, &hooks, tree);
 
-    let analyses: BTreeMap<&str, Option<JsAnalysis>> = tree
+    let unparsed = || JsAnalysis {
+        parsed: false,
+        ..JsAnalysis::default()
+    };
+    let mut analyses: BTreeMap<&str, Option<JsAnalysis>> = tree
         .iter()
         .map(|(path, bytes)| {
-            let analysis = (js::is_js_path(path) && bytes.len() <= MAX_ANALYZED_BYTES)
-                .then(|| js::analyze(path, &String::from_utf8_lossy(bytes)));
+            let analysis = js::is_js_path(path).then(|| {
+                if bytes.len() as u64 > MAX_ANALYZED_BYTES {
+                    unparsed()
+                } else {
+                    js::analyze(path, &String::from_utf8_lossy(bytes))
+                }
+            });
             (path, analysis)
         })
         .collect();
+    let oversized: BTreeMap<&str, _> = tree.oversized().collect();
+    for &path in oversized.keys() {
+        analyses.insert(path, js::is_js_path(path).then(unparsed));
+    }
     let reach = graph::propagate(
         entries
             .into_iter()
@@ -102,15 +118,22 @@ pub fn analyze_npm_with(
             ),
             None => (Tier::Call, Vec::new(), Vec::new()),
         };
-        let bytes = tree.get(path).unwrap_or_default();
+        let (size, hash) = match oversized.get(path) {
+            Some(o) => (o.size, o.hash),
+            None => {
+                let bytes = tree.get(path).unwrap_or_default();
+                (bytes.len() as u64, Fnv1a::hash(bytes))
+            }
+        };
         files.insert(
             path.to_string(),
             FileInfo {
-                hash: fnv1a(bytes),
+                hash,
                 tier,
                 reached_from,
                 chain,
                 analysis,
+                size,
             },
         );
     }
@@ -118,7 +141,7 @@ pub fn analyze_npm_with(
         files.insert(
             hook_key(&hook.name),
             FileInfo {
-                hash: fnv1a(hook.command.as_bytes()),
+                hash: Fnv1a::hash(hook.command.as_bytes()),
                 tier: hook.tier(),
                 reached_from: vec![hook.name.clone()],
                 chain: Vec::new(),
@@ -127,6 +150,7 @@ pub fn analyze_npm_with(
                     parsed: true,
                     ..JsAnalysis::default()
                 }),
+                size: hook.command.len() as u64,
             },
         );
     }
@@ -497,7 +521,14 @@ fn diff_files(old: &PackageAnalysis, new: &PackageAnalysis, out: &mut Vec<Findin
                         Tier::Call => Severity::Low,
                     },
                     change: Change::Added,
-                    message: "File could not be parsed; its behavior is unknown".into(),
+                    message: if info.size > MAX_ANALYZED_BYTES {
+                        format!(
+                            "File is too large to analyze ({} MiB); its behavior is unknown",
+                            info.size >> 20
+                        )
+                    } else {
+                        "File could not be parsed; its behavior is unknown".into()
+                    },
                     tier: Some(info.tier),
                     file: Some(display_file.clone()),
                     line: None,
@@ -622,15 +653,6 @@ fn message_for(fact: &Fact, tier: Tier, change: Change) -> String {
 }
 
 /// 64-bit FNV-1a. Only used to detect unchanged files within one run.
-fn fnv1a(bytes: &[u8]) -> u64 {
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for &b in bytes {
-        h ^= u64::from(b);
-        h = h.wrapping_mul(0x0100_0000_01b3);
-    }
-    h
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -670,6 +692,62 @@ mod tests {
             .iter()
             .map(|f| format!("{} {}", f.severity, f.rule))
             .collect()
+    }
+
+    #[test]
+    fn oversized_files_are_reported_not_hidden() {
+        use crate::tree::Oversized;
+        let manifest = r#"{"name":"a","version":"1.0.0","main":"index.js",
+            "scripts":{"preinstall":"node payload.js"}}"#;
+        let mut old_tree = FileTree::new();
+        old_tree.insert("package.json", manifest.replace("\"preinstall\"", "\"x\""));
+        old_tree.insert("index.js", "module.exports = 1;");
+        old_tree.insert_oversized(
+            "vendor/blob.bin",
+            Oversized {
+                size: 70 << 20,
+                hash: 1,
+            },
+        );
+        let mut new_tree = FileTree::new();
+        new_tree.insert("package.json", manifest);
+        new_tree.insert("index.js", "module.exports = 1;");
+        // Install-time payload padded past every limit: must not disappear.
+        new_tree.insert_oversized(
+            "payload.js",
+            Oversized {
+                size: 90 << 20,
+                hash: 2,
+            },
+        );
+        // A changed non-JS binary is counted but (like any binary in v1) not analyzed.
+        new_tree.insert_oversized(
+            "vendor/blob.bin",
+            Oversized {
+                size: 71 << 20,
+                hash: 3,
+            },
+        );
+        let report = diff_npm(
+            &analyze_npm(&old_tree).unwrap(),
+            &analyze_npm(&new_tree).unwrap(),
+        );
+        let unparsed: Vec<_> = report
+            .findings
+            .iter()
+            .filter(|f| f.rule == "js.unparsed")
+            .collect();
+        assert_eq!(unparsed.len(), 1, "{:?}", report.findings);
+        assert_eq!(unparsed[0].file.as_deref(), Some("payload.js"));
+        assert_eq!(unparsed[0].severity, Severity::High);
+        assert_eq!(unparsed[0].tier, Some(Tier::Install));
+        assert!(
+            unparsed[0]
+                .message
+                .contains("too large to analyze (90 MiB)")
+        );
+        assert_eq!(report.files.added, 1); // payload.js
+        assert_eq!(report.files.changed, 2); // package.json, vendor/blob.bin
     }
 
     #[test]
