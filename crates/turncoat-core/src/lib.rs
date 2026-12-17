@@ -4,6 +4,7 @@
 //! didn't, and how automatically that code runs (install time, import time, or on call).
 //! It never executes the code it analyzes.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -15,6 +16,7 @@ pub mod js;
 pub mod lockfile;
 pub mod model;
 pub mod npm;
+pub mod pylock;
 pub mod pypi;
 pub mod pypi_index;
 pub mod python;
@@ -626,6 +628,292 @@ fn inspect_lock_change(
                         f
                     }),
             );
+        }
+    }
+    diff::sort_findings(&mut package.findings);
+    package
+}
+
+/// Diff two Python lockfiles (`uv.lock`, `poetry.lock`, or a `requirements.txt` pinned with
+/// hashes, recognized by their contents; the two may differ, as when a project moves from poetry
+/// to uv). Every updated package gets a full behavior diff between its two releases on PyPI,
+/// every newly installed one is checked for what it runs without being imported (as new
+/// dependencies are in [`diff`]), and the digests the lockfile pins are checked against the
+/// files PyPI serves. `lockfile` names the file in findings. Up to `jobs` packages are inspected
+/// at a time.
+pub fn diff_python_lockfiles(
+    old: &[u8],
+    new: &[u8],
+    lockfile: &str,
+    options: &Options,
+    jobs: usize,
+) -> Result<LockReport, Error> {
+    let side = |which: &str, bytes: &[u8]| {
+        pylock::parse(bytes)
+            .map(|(_, entries)| entries)
+            .map_err(|e| match e {
+                Error::BadManifest(m) => Error::BadManifest(format!("{which} lockfile: {m}")),
+                other => other,
+            })
+    };
+    let old = side("old", old)?;
+    let new = side("new", new)?;
+    let key = |e: &pylock::PyLockEntry| (e.name.clone(), e.version.clone());
+    let old_by: HashMap<(String, String), &pylock::PyLockEntry> =
+        old.iter().map(|e| (key(e), e)).collect();
+    let new_by: HashMap<(String, String), &pylock::PyLockEntry> =
+        new.iter().map(|e| (key(e), e)).collect();
+    let as_entries = |v: &[pylock::PyLockEntry]| {
+        v.iter()
+            .map(pylock::PyLockEntry::as_lock_entry)
+            .collect::<Vec<_>>()
+    };
+    let mut changes = lockfile::changes(&as_entries(&old), &as_entries(&new));
+    // The same version expecting other files: `changes` compares versions, not digests.
+    for n in &new {
+        if let Some(o) = old_by.get(&key(n))
+            && pylock::hash_conflict(&o.hashes, &n.hashes)
+        {
+            changes.push(lockfile::LockChange {
+                name: n.name.clone(),
+                old: Some(o.as_lock_entry()),
+                new: Some(n.as_lock_entry()),
+                paths: vec![n.written.clone()],
+            });
+        }
+    }
+    let index = pypi_index::Index::new(options.cache.clone(), options.offline);
+    let ctx = PyLockCtx {
+        old: &old_by,
+        new: &new_by,
+        index: &index,
+        options,
+        lockfile,
+        today: today(),
+    };
+
+    let next = AtomicUsize::new(0);
+    let done: Mutex<Vec<Option<LockPackage>>> = Mutex::new(vec![None; changes.len()]);
+    std::thread::scope(|scope| {
+        for _ in 0..jobs.clamp(1, changes.len().max(1)) {
+            scope.spawn(|| {
+                loop {
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(change) = changes.get(i) else { break };
+                    let package = inspect_py_lock_change(change, &ctx);
+                    done.lock().unwrap_or_else(|e| e.into_inner())[i] = Some(package);
+                }
+            });
+        }
+    });
+    let mut packages: Vec<LockPackage> = done
+        .into_inner()
+        .unwrap_or_else(|e| e.into_inner())
+        .into_iter()
+        .flatten()
+        .collect();
+    packages.sort_by(|a, b| {
+        b.max_severity()
+            .cmp(&a.max_severity())
+            .then_with(|| a.name.cmp(&b.name))
+            .then_with(|| a.new.cmp(&b.new))
+    });
+    Ok(LockReport {
+        ecosystem: "pypi",
+        lockfile: lockfile.to_string(),
+        packages,
+    })
+}
+
+struct PyLockCtx<'a> {
+    old: &'a HashMap<(String, String), &'a pylock::PyLockEntry>,
+    new: &'a HashMap<(String, String), &'a pylock::PyLockEntry>,
+    index: &'a pypi_index::Index,
+    options: &'a Options,
+    lockfile: &'a str,
+    today: i64,
+}
+
+fn inspect_py_lock_change(change: &lockfile::LockChange, ctx: &PyLockCtx<'_>) -> LockPackage {
+    let (old, new) = (change.old.as_ref(), change.new.as_ref());
+    let mut package = LockPackage {
+        name: change.name.clone(),
+        old: old.map(|e| e.version.clone()),
+        new: new.map(|e| e.version.clone()),
+        change: match (old, new) {
+            (None, _) => Change::Added,
+            (_, None) => Change::Removed,
+            _ => Change::Changed,
+        },
+        paths: change.paths.clone(),
+        dev: new.or(old).is_some_and(|e| e.dev),
+        files: None,
+        findings: Vec::new(),
+    };
+    let Some(entry) = new.and_then(|n| ctx.new.get(&(n.name.clone(), n.version.clone()))) else {
+        return package;
+    };
+    let previous = old
+        .and_then(|o| ctx.old.get(&(o.name.clone(), o.version.clone())))
+        .copied();
+    let finding = |rule: &str, severity: Severity, message: String| Finding {
+        rule: rule.into(),
+        severity,
+        change: Change::Changed,
+        message,
+        tier: Some(Tier::Install),
+        file: Some(ctx.lockfile.to_string()),
+        line: None,
+        snippet: None,
+        reached_from: Vec::new(),
+        via: Vec::new(),
+    };
+    let label = format!("`{}=={}`", entry.written, entry.version);
+    let same_version = previous.is_some_and(|p| p.version == entry.version);
+    if same_version {
+        package.findings.push(finding(
+            "lockfile.integrity.changed",
+            Severity::High,
+            format!(
+                "{label} keeps its version, but the lockfile now expects files with different \
+                 sha256 digests"
+            ),
+        ));
+    }
+    if let Some(source) = &entry.source {
+        package.findings.push(finding(
+            "lockfile.package.not-inspected",
+            Severity::Low,
+            format!("{label} is installed from `{source}`, not PyPI; not inspected"),
+        ));
+        return package;
+    }
+    let spec = fetch::Spec {
+        name: entry.name.clone(),
+        version: entry.version.clone(),
+    };
+    let release = match ctx.index.release(&spec) {
+        Ok(r) => r,
+        Err(e) => {
+            package.findings.push(match e {
+                Error::BadSpec(m) if m.ends_with("is not on PyPI") => finding(
+                    "lockfile.package.missing",
+                    Severity::High,
+                    format!(
+                        "{label} is pinned by the lockfile but PyPI no longer serves it (PyPI \
+                         deletes releases and projects it finds malicious; authors can delete \
+                         their own)"
+                    ),
+                ),
+                other => finding(
+                    "lockfile.package.not-inspected",
+                    Severity::Low,
+                    format!("{label} was not inspected: {}", reason(other)),
+                ),
+            });
+            diff::sort_findings(&mut package.findings);
+            return package;
+        }
+    };
+    let served: Vec<(Option<String>, String)> = release
+        .files
+        .iter()
+        .filter_map(|f| {
+            let h = f.digests.sha256.as_deref()?.to_ascii_lowercase();
+            Some((Some(f.filename.clone()), h))
+        })
+        .collect();
+    if pylock::hash_conflict(&entry.hashes, &served) {
+        // Name the file when the lockfile does.
+        let named = entry.hashes.iter().find_map(|(file, pinned)| {
+            let file = file.as_ref()?;
+            let (_, served) = served
+                .iter()
+                .find(|(f, d)| f.as_ref() == Some(file) && d != pinned)?;
+            Some(format!(
+                "PyPI's `{file}` has sha256 {served}, the lockfile pins {pinned}"
+            ))
+        });
+        let detail = named.unwrap_or_else(|| {
+            "none of the sha256 digests it pins is a file PyPI serves for it".into()
+        });
+        let analyzed = if same_version {
+            ""
+        } else {
+            "; what was analyzed is PyPI's copy"
+        };
+        package.findings.push(finding(
+            "lockfile.integrity.mismatch",
+            Severity::High,
+            format!(
+                "The lockfile expects different files for {label} than PyPI serves: \
+                 {detail}{analyzed}"
+            ),
+        ));
+    }
+    if same_version {
+        diff::sort_findings(&mut package.findings);
+        return package;
+    }
+
+    let from_pypi = previous.filter(|p| p.source.is_none());
+    let compared = from_pypi.map(|p| {
+        let pypi = |version: &str| {
+            Source::Pypi(pypi_index::PypiSpec {
+                spec: fetch::Spec {
+                    name: entry.name.clone(),
+                    version: version.to_string(),
+                },
+                kind: None,
+            })
+        };
+        let options = Options {
+            new_dependencies: false,
+            ..ctx.options.clone()
+        };
+        (p, diff(&pypi(&p.version), &pypi(&entry.version), &options))
+    });
+    match compared {
+        Some((_, Ok(report))) => {
+            package.files = Some(report.files);
+            package.findings.extend(report.findings);
+        }
+        other => {
+            if let Some((p, Err(e))) = other {
+                package.findings.push(finding(
+                    "lockfile.package.not-inspected",
+                    Severity::Low,
+                    format!(
+                        "`{}=={}` could not be compared ({}); {label} is checked like a new \
+                         package (what it runs without being imported)",
+                        p.written,
+                        p.version,
+                        reason(e)
+                    ),
+                ));
+            }
+            let first_day = ctx
+                .index
+                .project(&entry.name)
+                .ok()
+                .and_then(|p| p.first_upload_day());
+            let analyzed = release
+                .installed()
+                .ok_or_else(|| Error::BadSpec("PyPI has no wheel or sdist for it".into()))
+                .and_then(|file| ctx.index.download(file))
+                .and_then(|bytes| fetch::unpack_archive(&bytes, tree::Limits::default()))
+                .and_then(|tree| diff::analyze_pypi(&tree));
+            match analyzed {
+                Ok(dep) => package.findings.extend(diff::new_pypi_dependency_findings(
+                    &dep,
+                    first_day.map(|d| ctx.today - d),
+                )),
+                Err(e) => package.findings.push(finding(
+                    "lockfile.package.not-inspected",
+                    Severity::Low,
+                    format!("{label} was not inspected: {}", reason(e)),
+                )),
+            }
         }
     }
     diff::sort_findings(&mut package.findings);
