@@ -58,7 +58,10 @@ turncoat lock --base main                      # package-lock.json vs its copy o
 turncoat lock --base origin/main app/package-lock.json
 
 Options:
-  --format terminal|json|markdown   markdown is ready to paste into a PR comment
+  --format terminal|json|markdown|sarif
+                                    markdown is ready to paste into a PR comment; sarif is for
+                                    GitHub code scanning (lockfile findings point at the
+                                    package's line in the lockfile)
   --min-severity info|low|medium|high|critical   (default: low)
   --fail-on <severity>              exit 1 at or above this (default: high)
   --offline                         use only the download cache
