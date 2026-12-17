@@ -87,6 +87,7 @@ Mean per-wave detection at HIGH+: 95.3% over 43 waves.
 | `dependency.behavior.added.code.obfuscated` | 119 |
 | `dependency.behavior.added.code.dynamic` | 119 |
 | `npm.dependency.added-unregistered` | 111 |
+| `behavior.added.exec.dropped` | 105 |
 | `dependency.behavior.added.net.send` | 27 |
 | `npm.install-hook.changed` | 12 |
 | `behavior.added.net.send` | 7 |
@@ -122,4 +123,4 @@ look (a new install script is one); this counts them all as alarms.
 | `@rxap/ngx-bootstrap` | 19.0.3 | 19.0.2 | 2025-03-20 | info | none |
 | `@rxap/ngx-bootstrap` | 19.0.4 | 19.0.2 | 2025-06-24 | info | none |
 
-Timing: median 304 ms, p95 1017 ms per diff (offline, release build).
+Timing: median 608 ms, p95 1292 ms per diff (offline, release build).
