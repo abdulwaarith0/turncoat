@@ -215,3 +215,52 @@ impl Report {
         self.findings.iter().map(|f| f.severity).max()
     }
 }
+
+/// One package that changed between two lockfiles.
+#[derive(Debug, Clone, Serialize)]
+pub struct LockPackage {
+    pub name: String,
+    /// Version before; absent for a newly installed package.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub old: Option<String>,
+    /// Version after; absent for a package no longer installed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub new: Option<String>,
+    /// `added`, `removed`, or `changed` (a new version, or new contents for the same version).
+    pub change: Change,
+    /// Install locations, e.g. `node_modules/a/node_modules/b`.
+    pub paths: Vec<String>,
+    /// Installed only for development.
+    pub dev: bool,
+    /// File changes, when both versions were compared.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub files: Option<FileStats>,
+    /// Sorted most severe first.
+    pub findings: Vec<Finding>,
+}
+
+impl LockPackage {
+    pub fn max_severity(&self) -> Option<Severity> {
+        self.findings.iter().map(|f| f.severity).max()
+    }
+}
+
+/// Every package that changed between two lockfiles.
+#[derive(Debug, Clone, Serialize)]
+pub struct LockReport {
+    pub ecosystem: &'static str,
+    /// The lockfile, as named in findings.
+    pub lockfile: String,
+    /// Most severe first, then by name.
+    pub packages: Vec<LockPackage>,
+}
+
+impl LockReport {
+    pub fn max_severity(&self) -> Option<Severity> {
+        self.findings().map(|f| f.severity).max()
+    }
+
+    pub fn findings(&self) -> impl Iterator<Item = &Finding> {
+        self.packages.iter().flat_map(|p| p.findings.iter())
+    }
+}
