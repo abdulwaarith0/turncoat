@@ -55,6 +55,10 @@ pub enum Capability {
     /// Sends program data to a host written into the code (`fetch('https://h/x', {body})`).
     #[serde(rename = "net.send")]
     NetSend,
+    /// Starts a file it has just made executable (`chmod +x`, then run): how a dropper launches
+    /// what it downloaded or unpacked.
+    #[serde(rename = "exec.dropped")]
+    ExecDropped,
 }
 
 impl Capability {
@@ -66,6 +70,7 @@ impl Capability {
             Capability::CodeDynamic => "code.dynamic",
             Capability::CodeObfuscated => "code.obfuscated",
             Capability::NetSend => "net.send",
+            Capability::ExecDropped => "exec.dropped",
         }
     }
 }
