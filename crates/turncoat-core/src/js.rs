@@ -35,6 +35,9 @@ pub struct JsAnalysis {
     pub facts: Vec<Fact>,
     /// Literal module specifiers this file loads (`require('x')`, `import 'x'`).
     pub imports: BTreeSet<String>,
+    /// Modules loaded only when a function runs, not when the file loads (Python
+    /// `import` inside a function): importing this file doesn't run them.
+    pub deferred_imports: BTreeSet<String>,
     /// False if the parser could not produce an AST; facts are then empty.
     pub parsed: bool,
 }
@@ -126,6 +129,7 @@ fn analyze_as(source: &str, source_type: SourceType) -> Option<JsAnalysis> {
     Some(JsAnalysis {
         facts,
         imports,
+        deferred_imports: BTreeSet::new(),
         parsed: true,
     })
 }
@@ -194,11 +198,21 @@ fn obfuscation_facts(
                 lines.line_text(source, line)
             ),
             binding_site: false,
+            deferred: false,
         });
     }
-    // A statement that starts after a long run of spaces, with code before it on the same line:
-    // the line looks finished and the rest sits far off to the right. Checking statement starts
-    // (from the parser) means whitespace inside strings, templates or comments never counts.
+    facts.extend(padding_fact(source, &scan.statement_starts, lines));
+    facts
+}
+
+/// A statement that starts after a long run of spaces, with code before it on the same line:
+/// the line looks finished and the rest sits far off to the right. Checking statement starts
+/// (from the parser) means whitespace inside strings, templates or comments never counts.
+pub(crate) fn padding_fact(
+    source: &str,
+    statement_starts: &HashSet<u32>,
+    lines: &LineIndex,
+) -> Option<Fact> {
     let bytes = source.as_bytes();
     let mut run = 0usize;
     let mut code_before = false;
@@ -214,24 +228,24 @@ fn obfuscation_facts(
         }
         if run >= PADDING_MIN && code_before {
             let offset = i as u32;
-            if scan.statement_starts.contains(&offset) {
+            if statement_starts.contains(&offset) {
                 let (line, column) = lines.position(offset);
                 let end = source[i..].find('\n').map_or(source.len(), |e| i + e);
-                facts.push(Fact {
+                return Some(Fact {
                     capability: Capability::CodeObfuscated,
                     api: API_PADDING.into(),
                     line,
                     column,
                     snippet: format!("[{run} spaces] {}", truncate(source[i..end].trim(), 140)),
                     binding_site: false,
+                    deferred: false,
                 });
-                break;
             }
         }
         run = 0;
         code_before = true;
     }
-    facts
+    None
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -641,6 +655,7 @@ impl Detector<'_> {
             column,
             snippet,
             binding_site,
+            deferred: false,
         });
     }
 
@@ -928,7 +943,7 @@ fn carries_data(expr: &Expression<'_>) -> bool {
     }
 }
 
-const SCHEMES: &[&str] = &["http://", "https://", "ws://", "wss://", "ftp://"];
+pub(crate) const SCHEMES: &[&str] = &["http://", "https://", "ws://", "wss://", "ftp://"];
 
 /// Hosts of URLs that appear in `text`, lowercased and de-duplicated, in order of appearance.
 pub fn extract_hosts(text: &str) -> Vec<String> {
@@ -955,12 +970,12 @@ pub fn extract_hosts(text: &str) -> Vec<String> {
     out
 }
 
-struct LineIndex {
+pub(crate) struct LineIndex {
     starts: Vec<u32>,
 }
 
 impl LineIndex {
-    fn new(source: &str) -> Self {
+    pub(crate) fn new(source: &str) -> Self {
         let mut starts = vec![0u32];
         for (i, b) in source.bytes().enumerate() {
             if b == b'\n' {
@@ -971,7 +986,7 @@ impl LineIndex {
     }
 
     /// 1-based line and column (column counted in bytes).
-    fn position(&self, offset: u32) -> (u32, u32) {
+    pub(crate) fn position(&self, offset: u32) -> (u32, u32) {
         let idx = match self.starts.binary_search(&offset) {
             Ok(i) => i,
             Err(i) => i - 1,
@@ -979,7 +994,7 @@ impl LineIndex {
         (idx as u32 + 1, offset - self.starts[idx] + 1)
     }
 
-    fn line_text(&self, source: &str, line: u32) -> String {
+    pub(crate) fn line_text(&self, source: &str, line: u32) -> String {
         let idx = (line - 1) as usize;
         let start = self.starts[idx] as usize;
         let end = self
@@ -992,7 +1007,7 @@ impl LineIndex {
     }
 }
 
-fn truncate(text: &str, max: usize) -> String {
+pub(crate) fn truncate(text: &str, max: usize) -> String {
     if text.len() <= max {
         return text.to_string();
     }
