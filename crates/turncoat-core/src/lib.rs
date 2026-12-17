@@ -113,10 +113,21 @@ pub fn diff(old: &Source, new: &Source, options: &Options) -> Result<Report, Err
             if ro.has_wheel() && !rn.has_wheel() && !rn.files.is_empty() {
                 extra.push(diff::wheel_dropped());
             }
-            (
-                load_release_file(&index, &ro, fo)?,
-                load_release_file(&index, &rn, fnew)?,
-            )
+            let mut old = load_release_file(&index, &ro, fo)?;
+            let mut new = load_release_file(&index, &rn, fnew)?;
+            // Who attested each compared file. A lookup that fails on either side (offline
+            // without it in the cache, say) says nothing, so neither side is set.
+            if let (Some(fo), Some(fnew)) = (fo, fnew)
+                && let (Ok(po), Ok(pn)) = (index.provenance(&ro, fo), index.provenance(&rn, fnew))
+            {
+                let info = |p| diff::RegistryInfo {
+                    trusted_publisher: p,
+                    ..Default::default()
+                };
+                old.registry = Some(info(po));
+                new.registry = Some(info(pn));
+            }
+            (old, new)
         }
         // A local wheel or sdist against a release: compare a file of the same kind.
         (Source::Pypi(spec), local) if spec.kind.is_none() => {
@@ -426,6 +437,7 @@ fn load_registry(
     let info = diff::RegistryInfo {
         publisher: meta.publisher.clone(),
         provenance: meta.provenance,
+        ..Default::default()
     };
     let analysis = diff::analyze_npm_with(&tree, Some(info))?;
     Ok((meta, analysis))
