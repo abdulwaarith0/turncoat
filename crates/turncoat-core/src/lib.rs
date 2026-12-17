@@ -15,6 +15,9 @@ pub mod js;
 pub mod lockfile;
 pub mod model;
 pub mod npm;
+pub mod pypi;
+pub mod pypi_index;
+pub mod python;
 pub mod tree;
 
 pub use model::{Capability, Change, Finding, LockPackage, LockReport, Report, Severity, Tier};
@@ -67,9 +70,16 @@ pub fn diff_npm_dirs(old: &Path, new: &Path) -> Result<Report, Error> {
 pub enum Source {
     /// An unpacked package directory.
     Dir(PathBuf),
+    /// A package archive on disk: an npm tarball, a wheel, or an sdist (`.tar.gz` or `.zip`).
+    File(PathBuf),
     /// A published version, fetched from the npm registry.
     Npm(fetch::Spec),
+    /// A published release, fetched from PyPI.
+    Pypi(pypi_index::PypiSpec),
 }
+
+/// Archives larger than this are refused before reading.
+const MAX_ARCHIVE_BYTES: u64 = 256 << 20;
 
 #[derive(Debug, Clone, Default)]
 pub struct Options {
@@ -84,19 +94,64 @@ pub struct Options {
 /// At most this many new dependencies are inspected per diff; the rest are listed as skipped.
 pub const MAX_NEW_DEPENDENCIES: usize = 25;
 
-/// Diff two npm package versions from any mix of sources.
-pub fn diff_npm(old: &Source, new: &Source, options: &Options) -> Result<Report, Error> {
+/// Diff two versions of a package, from any mix of sources. The ecosystem comes from the
+/// sources: a registry spec names it; a directory or archive is recognized by its contents
+/// (`package.json` for npm; a wheel's METADATA, `PKG-INFO`, `setup.py` or `pyproject.toml` for
+/// PyPI).
+pub fn diff(old: &Source, new: &Source, options: &Options) -> Result<Report, Error> {
     let registry = fetch::Registry::new(options.cache.clone(), options.offline);
-    let old = load_npm(old, &registry)?;
-    let new = load_npm(new, &registry)?;
-    let mut report = diff::diff_npm(&old, &new);
-    if options.new_dependencies {
+    let index = pypi_index::Index::new(options.cache.clone(), options.offline);
+    let mut extra = Vec::new();
+    let (old, new) = match (old, new) {
+        // Compare the same kind of file for both releases when they have one.
+        (Source::Pypi(o), Source::Pypi(n)) if o.kind.is_none() && n.kind.is_none() => {
+            let (ro, rn) = (index.release(&o.spec)?, index.release(&n.spec)?);
+            let (fo, fnew) = pypi_index::choose(&ro, &rn);
+            if ro.has_wheel() && !rn.has_wheel() && !rn.files.is_empty() {
+                extra.push(diff::wheel_dropped());
+            }
+            (
+                load_release_file(&index, &ro, fo)?,
+                load_release_file(&index, &rn, fnew)?,
+            )
+        }
+        // A local wheel or sdist against a release: compare a file of the same kind.
+        (Source::Pypi(spec), local) if spec.kind.is_none() => {
+            let new = load(local, &registry, &index, None)?;
+            let kind = new.pypi.as_ref().map(|d| d.kind);
+            (load(old, &registry, &index, kind)?, new)
+        }
+        (local, Source::Pypi(spec)) if spec.kind.is_none() => {
+            let old = load(local, &registry, &index, None)?;
+            let kind = old.pypi.as_ref().map(|d| d.kind);
+            (old, load(new, &registry, &index, kind)?)
+        }
+        _ => (
+            load(old, &registry, &index, None)?,
+            load(new, &registry, &index, None)?,
+        ),
+    };
+    if old.ecosystem != new.ecosystem {
+        return Err(Error::BadSpec(format!(
+            "can't compare a {} package with a {} package",
+            old.ecosystem.id(),
+            new.ecosystem.id()
+        )));
+    }
+    let mut report = diff::diff(&old, &new);
+    report.findings.extend(extra);
+    if options.new_dependencies && new.ecosystem == diff::Ecosystem::Npm {
         report
             .findings
             .extend(inspect_new_dependencies(&old, &new, &registry));
-        diff::sort_findings(&mut report.findings);
     }
+    diff::sort_findings(&mut report.findings);
     Ok(report)
+}
+
+/// Diff two npm package versions from any mix of sources (see [`diff`]).
+pub fn diff_npm(old: &Source, new: &Source, options: &Options) -> Result<Report, Error> {
+    diff(old, new, options)
 }
 
 /// Findings for every registry dependency `new` adds over `old` (see
@@ -145,7 +200,7 @@ fn inspect_new_dependencies(
 }
 
 enum Inspected {
-    Package(diff::PackageAnalysis),
+    Package(Box<diff::PackageAnalysis>),
     /// npm replaced every version with its security placeholder.
     TakenDown,
 }
@@ -167,16 +222,88 @@ fn inspect_dependency(
         })
     })?;
     let tree = fetch::unpack_tgz(&registry.tarball(meta)?, tree::Limits::default())?;
-    diff::analyze_npm(&tree).map(Inspected::Package)
+    diff::analyze_npm(&tree).map(|p| Inspected::Package(Box::new(p)))
 }
 
-fn load_npm(source: &Source, registry: &fetch::Registry) -> Result<diff::PackageAnalysis, Error> {
+/// `kind`: for a PyPI release without an explicit kind, which kind of file to prefer.
+fn load(
+    source: &Source,
+    registry: &fetch::Registry,
+    index: &pypi_index::Index,
+    kind: Option<pypi::Kind>,
+) -> Result<diff::PackageAnalysis, Error> {
     match source {
         Source::Dir(path) => {
-            diff::analyze_npm(&tree::FileTree::load_dir(path, tree::Limits::default())?)
+            analyze_tree(&tree::FileTree::load_dir(path, tree::Limits::default())?)
+        }
+        Source::File(path) => {
+            let len = std::fs::metadata(path)
+                .map_err(|e| Error::io(path, e))?
+                .len();
+            if len > MAX_ARCHIVE_BYTES {
+                return Err(Error::LimitExceeded(format!(
+                    "{} is larger than {MAX_ARCHIVE_BYTES} bytes",
+                    path.display()
+                )));
+            }
+            let bytes = std::fs::read(path).map_err(|e| Error::io(path, e))?;
+            analyze_tree(&fetch::unpack_archive(&bytes, tree::Limits::default())?)
         }
         Source::Npm(spec) => load_registry(spec, registry).map(|(_, analysis)| analysis),
+        Source::Pypi(spec) => {
+            let release = index.release(&spec.spec)?;
+            let file = match spec.kind.or(kind) {
+                Some(k) => {
+                    let found = release.of_kind(k);
+                    if found.is_none() && spec.kind.is_some() {
+                        return Err(Error::BadSpec(format!(
+                            "{} has no {} on PyPI",
+                            spec.spec,
+                            k.label()
+                        )));
+                    }
+                    found.or_else(|| release.best())
+                }
+                None => release.best(),
+            };
+            load_release_file(index, &release, file)
+        }
     }
+}
+
+/// Analyze an unpacked package of either ecosystem, recognized by its files.
+pub fn analyze_tree(tree: &tree::FileTree) -> Result<diff::PackageAnalysis, Error> {
+    let wheel = tree.paths().any(|p| {
+        p.strip_suffix("/METADATA")
+            .is_some_and(|d| d.ends_with(".dist-info") && !d.contains('/'))
+    });
+    if wheel || tree.contains("PKG-INFO") {
+        diff::analyze_pypi(tree)
+    } else if tree.contains("package.json") {
+        diff::analyze_npm(tree)
+    } else if tree.contains("setup.py") || tree.contains("pyproject.toml") {
+        diff::analyze_pypi(tree)
+    } else {
+        Err(Error::BadManifest(
+            "no package.json, wheel METADATA, PKG-INFO, setup.py or pyproject.toml at the package root"
+                .into(),
+        ))
+    }
+}
+
+fn load_release_file(
+    index: &pypi_index::Index,
+    release: &pypi_index::Release,
+    file: Option<&pypi_index::ReleaseFile>,
+) -> Result<diff::PackageAnalysis, Error> {
+    let file = file.ok_or_else(|| {
+        Error::BadSpec(format!(
+            "{} {} has no wheel or sdist on PyPI",
+            release.name, release.version
+        ))
+    })?;
+    let bytes = index.download(file)?;
+    diff::analyze_pypi(&fetch::unpack_archive(&bytes, tree::Limits::default())?)
 }
 
 /// A published version, with its registry metadata.
