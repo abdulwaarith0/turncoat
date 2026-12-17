@@ -52,6 +52,11 @@ turncoat diff npm:axios@1.7.9 npm:axios@1.8.4
 turncoat diff ./old-dir ./new-dir
 turncoat diff npm:left-pad@1.3.0 ./my-patched-left-pad
 
+# Every package that changed between two npm lockfiles (package-lock.json v2/v3):
+turncoat lock old/package-lock.json new/package-lock.json
+turncoat lock --base main                      # package-lock.json vs its copy on `main`
+turncoat lock --base origin/main app/package-lock.json
+
 Options:
   --format terminal|json|markdown   markdown is ready to paste into a PR comment
   --min-severity info|low|medium|high|critical   (default: low)
@@ -59,6 +64,7 @@ Options:
   --offline                         use only the download cache
   --no-new-deps                     don't download and inspect dependencies the new version adds
   --cache-dir <dir>                 default: $TURNCOAT_CACHE or the platform cache dir
+  --jobs <n>                        lock: packages inspected at a time (default: 8)
 ```
 
 Exit status: `0` nothing at or above `--fail-on`, `1` findings at or above it, `2` error.
@@ -77,6 +83,10 @@ What it checks today (npm):
   a new dependency npm has taken down as malware is flagged on its own
 - dependencies that skip the registry (git, URLs), or swap in another package under an alias
 - a different publishing account, and a dropped provenance attestation
+- in lockfile mode: every updated package gets the full diff above, every newly installed one
+  is checked for what it runs on install, and the lockfile itself is checked: an `integrity`
+  that differs from what the registry serves, a version whose `integrity` changed without a
+  version change, and pinned versions the registry no longer serves (removed or taken down)
 
 ## License
 
