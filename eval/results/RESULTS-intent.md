@@ -85,8 +85,8 @@ The latest release of each of the 500 most downloaded PyPI projects
 |---|---|
 | `pypi.pth.added` | 2 |
 | `behavior.added.exec.process` | 1 |
-| `behavior.added.code.dynamic` | 1 |
 | `behavior.added.net.outbound` | 1 |
+| `behavior.added.code.dynamic` | 1 |
 
 | Rule, import view (HIGH+, once per package) | Packages |
 |---|---|
