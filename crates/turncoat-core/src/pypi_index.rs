@@ -1,0 +1,467 @@
+//! PyPI's JSON API: release files and their sha256 digests, with an on-disk cache.
+//!
+//! `https://pypi.org/pypi/<name>/<version>/json` lists one release's files; `/pypi/<name>/json`
+//! lists every release. Downloads come from the URLs those give and are checked against the
+//! sha256 PyPI recorded at upload.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::PathBuf;
+
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+
+use crate::Error;
+use crate::fetch::{Spec, http_agent, http_get, write_atomic};
+use crate::pypi::{Kind, normalize_name};
+
+pub const DEFAULT_INDEX: &str = "https://pypi.org";
+const MAX_META_BYTES: u64 = 64 << 20;
+const MAX_FILE_BYTES: u64 = 256 << 20;
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ReleaseFile {
+    pub filename: String,
+    pub url: String,
+    #[serde(default)]
+    pub packagetype: String,
+    #[serde(default)]
+    pub digests: Digests,
+    #[serde(default)]
+    pub size: u64,
+    #[serde(default)]
+    pub yanked: bool,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct Digests {
+    pub sha256: Option<String>,
+}
+
+impl ReleaseFile {
+    pub fn kind(&self) -> Option<Kind> {
+        let f = self.filename.to_ascii_lowercase();
+        if f.ends_with(".whl") {
+            Some(Kind::Wheel)
+        } else if self.packagetype == "sdist" && (f.ends_with(".tar.gz") || f.ends_with(".zip")) {
+            Some(Kind::Sdist)
+        } else {
+            None
+        }
+    }
+
+    /// A wheel that installs on any platform (`-none-any.whl`).
+    pub fn is_pure_wheel(&self) -> bool {
+        self.filename
+            .to_ascii_lowercase()
+            .ends_with("-none-any.whl")
+    }
+}
+
+/// One release: its files.
+#[derive(Debug, Clone)]
+pub struct Release {
+    pub name: String,
+    pub version: String,
+    pub files: Vec<ReleaseFile>,
+}
+
+impl Release {
+    /// What pip most likely installs, as turncoat compares it: a pure wheel, else the sdist,
+    /// else a platform wheel (manylinux x86_64 first, for a stable choice).
+    pub fn best(&self) -> Option<&ReleaseFile> {
+        self.pure_wheel()
+            .or_else(|| self.sdist())
+            .or_else(|| self.platform_wheel())
+    }
+
+    pub fn pure_wheel(&self) -> Option<&ReleaseFile> {
+        self.files.iter().find(|f| f.is_pure_wheel())
+    }
+
+    pub fn sdist(&self) -> Option<&ReleaseFile> {
+        let mut sdists: Vec<&ReleaseFile> = self
+            .files
+            .iter()
+            .filter(|f| f.kind() == Some(Kind::Sdist))
+            .collect();
+        sdists.sort_by_key(|f| !f.filename.ends_with(".tar.gz"));
+        sdists.into_iter().next()
+    }
+
+    pub fn platform_wheel(&self) -> Option<&ReleaseFile> {
+        let mut wheels: Vec<&ReleaseFile> = self
+            .files
+            .iter()
+            .filter(|f| f.kind() == Some(Kind::Wheel))
+            .collect();
+        wheels.sort_by_key(|f| {
+            let n = f.filename.as_str();
+            (
+                !(n.contains("manylinux") && n.contains("x86_64")),
+                std::cmp::Reverse(n.to_string()),
+            )
+        });
+        wheels.into_iter().next()
+    }
+
+    pub fn has_wheel(&self) -> bool {
+        self.files.iter().any(|f| f.kind() == Some(Kind::Wheel))
+    }
+
+    /// The file of this kind turncoat compares: a pure wheel before a platform wheel.
+    pub fn of_kind(&self, kind: Kind) -> Option<&ReleaseFile> {
+        match kind {
+            Kind::Wheel => self.pure_wheel().or_else(|| self.platform_wheel()),
+            Kind::Sdist => self.sdist(),
+        }
+    }
+}
+
+/// The files to compare for two releases: the same kind for both when possible, so packaging
+/// differences don't show up as code changes.
+pub fn choose<'a>(
+    old: &'a Release,
+    new: &'a Release,
+) -> (Option<&'a ReleaseFile>, Option<&'a ReleaseFile>) {
+    if let (Some(o), Some(n)) = (old.pure_wheel(), new.pure_wheel()) {
+        return (Some(o), Some(n));
+    }
+    if let (Some(o), Some(n)) = (old.sdist(), new.sdist()) {
+        return (Some(o), Some(n));
+    }
+    (old.best(), new.best())
+}
+
+/// Every release of a project, by version.
+#[derive(Debug, Clone, Default)]
+pub struct Project {
+    pub name: String,
+    pub releases: BTreeMap<String, Vec<ReleaseFile>>,
+}
+
+#[derive(Deserialize)]
+struct ReleaseJson {
+    info: Info,
+    #[serde(default)]
+    urls: Vec<ReleaseFile>,
+}
+
+#[derive(Deserialize)]
+struct ProjectJson {
+    info: Info,
+    #[serde(default)]
+    releases: BTreeMap<String, Vec<ReleaseFile>>,
+}
+
+#[derive(Deserialize)]
+struct Info {
+    name: String,
+    version: String,
+}
+
+/// PyPI names: letters, digits, `-_.`, starting and ending with a letter or digit.
+pub fn valid_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 200
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        && name.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && name.ends_with(|c: char| c.is_ascii_alphanumeric())
+}
+
+/// PEP 440 versions, loosely: what may appear in a URL path segment.
+pub fn valid_version(v: &str) -> bool {
+    !v.is_empty()
+        && v.len() <= 128
+        && v.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '+' | '!'))
+}
+
+/// A PyPI release, and optionally which kind of file to compare (`#wheel`, `#sdist`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PypiSpec {
+    pub spec: Spec,
+    pub kind: Option<Kind>,
+}
+
+impl std::fmt::Display for PypiSpec {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.kind {
+            Some(k) => write!(f, "{}#{}", self.spec, k.label()),
+            None => write!(f, "{}", self.spec),
+        }
+    }
+}
+
+fn split_kind(s: &str) -> Result<(&str, Option<Kind>), Error> {
+    match s.rsplit_once('#') {
+        Some((rest, "wheel")) => Ok((rest, Some(Kind::Wheel))),
+        Some((rest, "sdist")) => Ok((rest, Some(Kind::Sdist))),
+        Some((_, other)) => Err(Error::BadSpec(format!(
+            "unknown file kind `#{other}` (use #wheel or #sdist)"
+        ))),
+        None => Ok((s, None)),
+    }
+}
+
+/// `name@version`, optionally `#wheel` or `#sdist`.
+pub fn parse_spec(s: &str) -> Result<PypiSpec, Error> {
+    let bad = || Error::BadSpec(format!("expected name@version, got `{s}`"));
+    let (s, kind) = split_kind(s)?;
+    let (name, version) = s.rsplit_once('@').ok_or_else(bad)?;
+    if !valid_name(name) || !valid_version(version) {
+        return Err(bad());
+    }
+    Ok(PypiSpec {
+        spec: Spec {
+            name: name.to_string(),
+            version: version.to_string(),
+        },
+        kind,
+    })
+}
+
+/// `name@old..new`, optionally `#wheel` or `#sdist` for both.
+pub fn parse_range(s: &str) -> Result<(PypiSpec, PypiSpec), Error> {
+    let bad = || Error::BadSpec(format!("expected name@old..new, got `{s}`"));
+    let (s, kind) = split_kind(s)?;
+    let (left, new_version) = s.split_once("..").ok_or_else(bad)?;
+    let old = parse_spec(left)?;
+    if !valid_version(new_version) {
+        return Err(bad());
+    }
+    let new = PypiSpec {
+        spec: Spec {
+            name: old.spec.name.clone(),
+            version: new_version.to_string(),
+        },
+        kind,
+    };
+    Ok((PypiSpec { kind, ..old }, new))
+}
+
+pub struct Index {
+    base: String,
+    cache: Option<PathBuf>,
+    offline: bool,
+    agent: ureq::Agent,
+}
+
+impl Index {
+    pub fn new(cache: Option<PathBuf>, offline: bool) -> Self {
+        let base = std::env::var("TURNCOAT_PYPI_URL")
+            .unwrap_or_else(|_| DEFAULT_INDEX.to_string())
+            .trim_end_matches('/')
+            .to_string();
+        Self {
+            base,
+            cache,
+            offline,
+            agent: http_agent(),
+        }
+    }
+
+    fn cache_path(&self, parts: &[&str]) -> Option<PathBuf> {
+        self.cache.as_ref().map(|c| {
+            let mut p = c.join("pypi");
+            for part in parts {
+                p.push(part);
+            }
+            p
+        })
+    }
+
+    fn json(
+        &self,
+        url: &str,
+        cache: Option<PathBuf>,
+        fresh: bool,
+        what: &str,
+    ) -> Result<Vec<u8>, Error> {
+        if (!fresh || self.offline)
+            && let Some(b) = cache.as_deref().and_then(|p| fs::read(p).ok())
+        {
+            return Ok(b);
+        }
+        if self.offline {
+            return Err(Error::NotCached(what.to_string()));
+        }
+        let b =
+            http_get(&self.agent, url, MAX_META_BYTES, Some("application/json")).map_err(|e| {
+                match e {
+                    Error::Network(m) if m.contains("404") => {
+                        Error::BadSpec(format!("{what} is not on PyPI"))
+                    }
+                    other => other,
+                }
+            })?;
+        if let Some(path) = &cache {
+            write_atomic(path, &b);
+        }
+        Ok(b)
+    }
+
+    /// One release's files. Cached: a release's files never change (only their `yanked` flag).
+    pub fn release(&self, spec: &Spec) -> Result<Release, Error> {
+        let name = normalize_name(&spec.name);
+        if !valid_name(&spec.name) || !valid_version(&spec.version) {
+            return Err(Error::BadSpec(format!("invalid PyPI spec `{spec}`")));
+        }
+        let url = format!("{}/pypi/{name}/{}/json", self.base, spec.version);
+        let cache = self.cache_path(&["release", &name, &format!("{}.json", spec.version)]);
+        let bytes = self.json(&url, cache, false, &format!("{name} {}", spec.version))?;
+        let json: ReleaseJson = serde_json::from_slice(&bytes)
+            .map_err(|e| Error::BadManifest(format!("PyPI metadata for {spec}: {e}")))?;
+        if normalize_name(&json.info.name) != name {
+            return Err(Error::BadManifest(format!(
+                "asked for {spec}, PyPI answered {} {}",
+                json.info.name, json.info.version
+            )));
+        }
+        Ok(Release {
+            name: json.info.name,
+            version: spec.version.clone(),
+            files: json.urls,
+        })
+    }
+
+    /// Every release of a project. Online it is always fetched fresh; offline the cached copy.
+    pub fn project(&self, name: &str) -> Result<Project, Error> {
+        if !valid_name(name) {
+            return Err(Error::BadSpec(format!("invalid PyPI name `{name}`")));
+        }
+        let norm = normalize_name(name);
+        let url = format!("{}/pypi/{norm}/json", self.base);
+        let cache = self.cache_path(&["projects", &format!("{norm}.json")]);
+        let bytes = self.json(&url, cache, true, &format!("the release list of {name}"))?;
+        let json: ProjectJson = serde_json::from_slice(&bytes)
+            .map_err(|e| Error::BadManifest(format!("PyPI release list for {name}: {e}")))?;
+        let _ = json.info.version;
+        Ok(Project {
+            name: json.info.name,
+            releases: json.releases,
+        })
+    }
+
+    /// The verified bytes of a release file.
+    pub fn download(&self, file: &ReleaseFile) -> Result<Vec<u8>, Error> {
+        let expected = file
+            .digests
+            .sha256
+            .as_deref()
+            .map(str::to_ascii_lowercase)
+            .filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+            .ok_or_else(|| {
+                Error::Integrity(format!("PyPI gave no sha256 for {}", file.filename))
+            })?;
+        let verify = |bytes: &[u8]| {
+            let actual: String = Sha256::digest(bytes)
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect();
+            if actual == expected {
+                Ok(())
+            } else {
+                Err(Error::Integrity(format!(
+                    "{}: sha256 mismatch",
+                    file.filename
+                )))
+            }
+        };
+        let cache = self.cache_path(&["files", &format!("{expected}.bin")]);
+        if let Some(bytes) = cache.as_deref().and_then(|p| fs::read(p).ok())
+            && verify(&bytes).is_ok()
+        {
+            return Ok(bytes);
+        }
+        if self.offline {
+            return Err(Error::NotCached(file.filename.clone()));
+        }
+        if !file.url.starts_with("https://") {
+            return Err(Error::BadSpec(format!(
+                "{}: refusing a non-https download URL",
+                file.filename
+            )));
+        }
+        if file.size > MAX_FILE_BYTES {
+            return Err(Error::LimitExceeded(format!(
+                "{} is {} MiB, over the {} MiB download limit",
+                file.filename,
+                file.size >> 20,
+                MAX_FILE_BYTES >> 20
+            )));
+        }
+        let bytes = http_get(&self.agent, &file.url, MAX_FILE_BYTES, None)?;
+        verify(&bytes)?;
+        if let Some(path) = &cache {
+            write_atomic(path, &bytes);
+        }
+        Ok(bytes)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn file(name: &str, kind: &str) -> ReleaseFile {
+        ReleaseFile {
+            filename: name.into(),
+            url: String::new(),
+            packagetype: kind.into(),
+            digests: Digests::default(),
+            size: 0,
+            yanked: false,
+        }
+    }
+
+    fn release(files: &[(&str, &str)]) -> Release {
+        Release {
+            name: "x".into(),
+            version: "1".into(),
+            files: files.iter().map(|(n, k)| file(n, k)).collect(),
+        }
+    }
+
+    #[test]
+    fn artifact_choice() {
+        let pure = release(&[
+            ("x-1.tar.gz", "sdist"),
+            ("x-1-py3-none-any.whl", "bdist_wheel"),
+        ]);
+        let sdist_only = release(&[("x-2.tar.gz", "sdist")]);
+        let native = release(&[
+            ("x-3-cp312-cp312-win_amd64.whl", "bdist_wheel"),
+            ("x-3-cp312-cp312-manylinux_2_17_x86_64.whl", "bdist_wheel"),
+            ("x-3-cp311-cp311-manylinux_2_17_x86_64.whl", "bdist_wheel"),
+        ]);
+        assert_eq!(pure.best().unwrap().filename, "x-1-py3-none-any.whl");
+        let (o, n) = choose(&pure, &sdist_only);
+        assert_eq!(
+            (o.unwrap().filename.as_str(), n.unwrap().filename.as_str()),
+            ("x-1.tar.gz", "x-2.tar.gz")
+        );
+        assert_eq!(
+            native.best().unwrap().filename,
+            "x-3-cp312-cp312-manylinux_2_17_x86_64.whl"
+        );
+        assert!(!sdist_only.has_wheel());
+    }
+
+    #[test]
+    fn specs() {
+        assert_eq!(parse_spec("Django@5.0.1").unwrap().spec.name, "Django");
+        assert!(parse_spec("@x@1").is_err());
+        let (o, n) = parse_range("requests@2.31.0..2.32.0#sdist").unwrap();
+        assert_eq!(
+            (o.spec.version.as_str(), n.spec.version.as_str()),
+            ("2.31.0", "2.32.0")
+        );
+        assert_eq!((o.kind, n.kind), (Some(Kind::Sdist), Some(Kind::Sdist)));
+        assert_eq!(parse_spec("x@1#wheel").unwrap().to_string(), "x@1#wheel");
+        assert!(parse_spec("x@1#egg").is_err());
+        assert!(parse_spec("a/b@1").is_err());
+    }
+}
