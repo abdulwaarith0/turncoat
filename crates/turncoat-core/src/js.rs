@@ -994,46 +994,95 @@ struct LoadModel {
     deferred: Vec<(u32, u32)>,
     /// Names that code running at load refers to.
     used: HashSet<Key>,
-    /// The scan didn't settle: treat everything as running at load, as before the model.
-    all_loads: bool,
 }
 
-/// Passes before giving up on settling which functions load-time code reaches.
-const LOAD_PASSES: usize = 12;
-
 impl LoadModel {
+    /// One walk splits the module into units of code, each with the condition under which it
+    /// runs; then the units that run are settled from the top level down.
     fn new(program: &oxc_ast::ast::Program<'_>, names: Names<'_>) -> Self {
-        let mut load: HashSet<Key> = HashSet::new();
-        for _ in 0..LOAD_PASSES {
-            let mut scan = LoadScan {
-                names,
-                load: &load,
-                executing: true,
-                used: HashSet::new(),
-                deferred: Vec::new(),
-                class_key: None,
-            };
-            scan.visit_program(program);
-            let LoadScan {
-                used, mut deferred, ..
-            } = scan;
-            // Each pass only adds names (more names, more code that runs, more names), so the
-            // scan has settled once a pass finds none it didn't start with.
-            if used.is_subset(&load) {
-                deferred.sort_unstable();
-                return LoadModel {
-                    deferred,
-                    used,
-                    all_loads: false,
-                };
+        let mut scan = LoadScan {
+            names,
+            units: vec![Unit {
+                parent: 0,
+                trigger: Trigger::Always,
+                span: None,
+                uses: Vec::new(),
+                calls: Vec::new(),
+            }],
+            current: 0,
+            never: Vec::new(),
+            class_key: None,
+        };
+        scan.visit_program(program);
+        let LoadScan {
+            units, mut never, ..
+        } = scan;
+
+        let mut children: Vec<Vec<usize>> = vec![Vec::new(); units.len()];
+        let mut on_use: HashMap<&Key, Vec<usize>> = HashMap::new();
+        let mut on_call: HashMap<&Key, Vec<usize>> = HashMap::new();
+        for (i, unit) in units.iter().enumerate().skip(1) {
+            children[unit.parent].push(i);
+            match &unit.trigger {
+                Trigger::Used(key) => on_use.entry(key).or_default().push(i),
+                Trigger::CalledInto(key) => on_call.entry(key).or_default().push(i),
+                Trigger::Always => {}
             }
-            load.extend(used);
         }
-        LoadModel {
-            deferred: Vec::new(),
-            used: HashSet::new(),
-            all_loads: true,
+        let mut active = vec![false; units.len()];
+        let mut used: HashSet<Key> = HashSet::new();
+        let mut called: HashSet<&Key> = HashSet::new();
+        // Units whose condition holds; one runs once the unit around it does.
+        let mut ready = vec![0];
+        while let Some(i) = ready.pop() {
+            if active[i] || (i != 0 && !active[units[i].parent]) {
+                continue;
+            }
+            active[i] = true;
+            let unit = &units[i];
+            for key in &unit.uses {
+                if used.insert(key.clone())
+                    && let Some(waiting) = on_use.get(key)
+                {
+                    ready.extend(waiting);
+                }
+            }
+            for key in &unit.calls {
+                if called.insert(key)
+                    && let Some(waiting) = on_call.get(key)
+                {
+                    ready.extend(waiting);
+                }
+            }
+            for &child in &children[i] {
+                let holds = match &units[child].trigger {
+                    Trigger::Always => true,
+                    Trigger::Used(key) => used.contains(key),
+                    Trigger::CalledInto(key) => called.contains(key),
+                };
+                if holds {
+                    ready.push(child);
+                }
+            }
         }
+
+        // A unit that doesn't run holds no unit that does, so merging the ranges loses nothing.
+        never.extend(
+            units
+                .iter()
+                .zip(&active)
+                .filter(|(_, on)| !**on)
+                .filter_map(|(unit, _)| unit.span),
+        );
+        never.sort_unstable();
+        let mut deferred: Vec<(u32, u32)> = Vec::with_capacity(never.len());
+        for (start, end) in never {
+            match deferred.last_mut() {
+                Some(last) if start < last.1 => last.1 = last.1.max(end),
+                _ => deferred.push((start, end)),
+            }
+        }
+        LoadModel { deferred, used }
     }
 
     fn deferred_at(&self, offset: u32) -> bool {
@@ -1042,74 +1091,115 @@ impl LoadModel {
     }
 
     fn used_at_load(&self, key: &Key) -> bool {
-        self.all_loads || self.used.contains(key)
+        self.used.contains(key)
     }
 }
 
-/// How a function value is used where it appears.
+/// When a unit of code runs, given that the code around it does.
+enum Trigger {
+    Always,
+    /// Code that runs refers to the name: `function f() {}`, `const f = () => {}`.
+    Used(Key),
+    /// Code that runs calls through the name (`t.f()`, `t[id](...)`): the functions stored in
+    /// the object it names (a bundler's module table, an object with an `init` method).
+    CalledInto(Key),
+}
+
+struct Unit {
+    /// The unit the code sits in.
+    parent: usize,
+    trigger: Trigger,
+    /// None for a name that only passes another along (`const g = f`).
+    span: Option<(u32, u32)>,
+    /// Names the unit refers to, and the names it calls through.
+    uses: Vec<Key>,
+    calls: Vec<Key>,
+}
+
+/// How a value is used where it appears.
 #[derive(Clone)]
 enum Value {
     /// Called right there (`(function () {})()`), or handed to a call that may call it
-    /// (`setTimeout(f)`, a bundler's module table): runs with the code around it.
+    /// (`setTimeout(f)`, a bundler's module list): runs with the code around it.
     Run,
-    /// Stored somewhere (`exports.f = function () {}`, an object's method): runs on call.
+    /// Stored where nothing calls it on load (`exports.f = function () {}`).
     Later,
-    /// Bound to a name (`const f = () => {}`): runs if load-time code refers to the name.
+    /// Bound to a name (`const f = () => {}`): runs if code that runs refers to the name.
     Named(Key),
+    /// Stored in the object a name holds (`const t = { f() {} }`): runs if code that runs
+    /// calls through the name.
+    Member(Key),
 }
 
-/// One pass of the load model: walks the code that runs while the module loads, given the
-/// names (`load`) earlier passes found load-time code refers to.
-struct LoadScan<'s, 'l> {
+impl Value {
+    fn trigger(&self) -> Option<Trigger> {
+        match self {
+            Value::Named(key) => Some(Trigger::Used(key.clone())),
+            Value::Member(key) => Some(Trigger::CalledInto(key.clone())),
+            Value::Run | Value::Later => None,
+        }
+    }
+
+    /// How the values inside an object or array literal in this position are used.
+    fn inner(&self) -> Value {
+        match self {
+            Value::Named(key) => Value::Member(key.clone()),
+            other => other.clone(),
+        }
+    }
+}
+
+/// Walks the module once, splitting it into units.
+struct LoadScan<'s> {
     names: Names<'s>,
-    load: &'l HashSet<Key>,
-    executing: bool,
-    used: HashSet<Key>,
-    deferred: Vec<(u32, u32)>,
+    units: Vec<Unit>,
+    current: usize,
+    /// Code that never runs on load (methods, functions stored where nothing calls them).
+    never: Vec<(u32, u32)>,
     /// The name of the class `value` is about to visit.
     class_key: Option<Key>,
 }
 
-impl<'a> LoadScan<'_, '_> {
-    fn runs(&self, how: &Value) -> bool {
-        self.executing
-            && match how {
-                Value::Run => true,
-                Value::Later => false,
-                Value::Named(key) => self.load.contains(key),
-            }
+impl<'a> LoadScan<'_> {
+    /// Runs `walk` inside a new unit that runs on `trigger`.
+    fn unit(&mut self, trigger: Trigger, span: Option<Span>, walk: impl FnOnce(&mut Self)) {
+        self.units.push(Unit {
+            parent: self.current,
+            trigger,
+            span: span.map(|s| (s.start, s.end)),
+            uses: Vec::new(),
+            calls: Vec::new(),
+        });
+        let saved = std::mem::replace(&mut self.current, self.units.len() - 1);
+        walk(self);
+        self.current = saved;
     }
 
-    fn defer(&mut self, span: Span) {
-        self.deferred.push((span.start, span.end));
+    fn never(&mut self, span: Span) {
+        self.never.push((span.start, span.end));
     }
 
-    fn run_function(&mut self, it: &oxc_ast::ast::Function<'a>, flags: oxc_semantic::ScopeFlags) {
-        let saved = self.executing;
-        self.executing = true;
-        walk::walk_function(self, it, flags);
-        self.executing = saved;
+    fn function(&mut self, f: &oxc_ast::ast::Function<'a>, how: &Value) {
+        let flags = oxc_semantic::ScopeFlags::Function;
+        match how {
+            Value::Run => walk::walk_function(self, f, flags),
+            Value::Later => self.never(f.span),
+            _ => self.unit(how.trigger().expect("named"), Some(f.span), |s| {
+                walk::walk_function(s, f, flags)
+            }),
+        }
     }
 
     fn value(&mut self, expr: &Expression<'a>, how: Value) {
         match expr.without_parentheses() {
-            Expression::FunctionExpression(f) => {
-                if self.runs(&how) {
-                    self.run_function(f, oxc_semantic::ScopeFlags::Function);
-                } else {
-                    self.defer(f.span);
-                }
-            }
-            Expression::ArrowFunctionExpression(a) => {
-                if self.runs(&how) {
-                    let saved = self.executing;
-                    self.executing = true;
-                    walk::walk_arrow_function_expression(self, a);
-                    self.executing = saved;
-                } else {
-                    self.defer(a.span);
-                }
-            }
+            Expression::FunctionExpression(f) => self.function(f, &how),
+            Expression::ArrowFunctionExpression(a) => match &how {
+                Value::Run => walk::walk_arrow_function_expression(self, a),
+                Value::Later => self.never(a.span),
+                _ => self.unit(how.trigger().expect("named"), Some(a.span), |s| {
+                    walk::walk_arrow_function_expression(s, a)
+                }),
+            },
             Expression::ClassExpression(c) => {
                 self.class_key = match how {
                     Value::Named(key) => Some(key),
@@ -1117,26 +1207,27 @@ impl<'a> LoadScan<'_, '_> {
                 };
                 self.visit_class(c);
             }
-            // A table of functions something calls by key: a bundler's modules, a dispatch map.
-            Expression::ObjectExpression(o) if self.runs(&how) => {
+            Expression::ObjectExpression(o) => {
+                let inner = how.inner();
                 for property in &o.properties {
                     match property {
                         ObjectPropertyKind::ObjectProperty(p) => {
                             self.visit_property_key(&p.key);
-                            self.value(&p.value, Value::Run);
+                            self.value(&p.value, inner.clone());
                         }
                         ObjectPropertyKind::MethodProperty(m) => {
                             self.visit_property_key(&m.key);
-                            self.run_function(&m.value, oxc_semantic::ScopeFlags::Function);
+                            self.function(&m.value, &inner);
                         }
                         ObjectPropertyKind::SpreadProperty(s) => self.visit_spread_element(s),
                     }
                 }
             }
-            Expression::ArrayExpression(a) if self.runs(&how) => {
+            Expression::ArrayExpression(a) => {
+                let inner = how.inner();
                 for element in &a.elements {
                     match element.as_expression() {
-                        Some(e) => self.value(e, Value::Run),
+                        Some(e) => self.value(e, inner.clone()),
                         None => self.visit_array_expression_element(element),
                     }
                 }
@@ -1158,6 +1249,18 @@ impl<'a> LoadScan<'_, '_> {
                     self.value(last, how);
                 }
             }
+            // A name passed along (`const g = f`, `{ http: httpAdapter }`) is used when the
+            // name or object it lands in is.
+            Expression::Identifier(id) => match &how {
+                Value::Run => self.visit_identifier_reference(id),
+                Value::Later => {}
+                _ => {
+                    let key = self.names.reference(id);
+                    self.unit(how.trigger().expect("named"), None, |s| {
+                        s.units[s.current].uses.push(key)
+                    });
+                }
+            },
             other => self.visit_expression(other),
         }
     }
@@ -1174,7 +1277,13 @@ impl<'a> LoadScan<'_, '_> {
             {
                 self.value(&m.object, Value::Run);
             }
-            other => self.value(other, Value::Run),
+            other => {
+                if let Some(root) = member_root(other) {
+                    let key = self.names.reference(root);
+                    self.units[self.current].calls.push(key);
+                }
+                self.value(other, Value::Run);
+            }
         }
     }
 
@@ -1185,6 +1294,20 @@ impl<'a> LoadScan<'_, '_> {
                 None => self.visit_argument(argument),
             }
         }
+    }
+}
+
+/// The name a member chain starts from: `t` in `t.a.b`, `t[id]` or `t.get().x`.
+fn member_root<'e, 'a>(expr: &'e Expression<'a>) -> Option<&'e IdentifierReference<'a>> {
+    let mut expr = expr.without_parentheses();
+    loop {
+        expr = match expr {
+            Expression::StaticMemberExpression(m) => m.object.without_parentheses(),
+            Expression::ComputedMemberExpression(m) => m.object.without_parentheses(),
+            Expression::CallExpression(c) => c.callee.without_parentheses(),
+            Expression::Identifier(id) => return Some(id),
+            _ => return None,
+        };
     }
 }
 
@@ -1204,25 +1327,23 @@ fn is_export_target(target: &AssignmentTarget<'_>) -> bool {
     })
 }
 
-impl<'a> Visit<'a> for LoadScan<'_, '_> {
+impl<'a> Visit<'a> for LoadScan<'_> {
     fn visit_function(&mut self, it: &oxc_ast::ast::Function<'a>, flags: oxc_semantic::ScopeFlags) {
-        // A declaration runs if load-time code refers to it; a function expression reaching
+        // A declaration runs if code that runs refers to it; a function expression reaching
         // this point sits where nothing calls it (see `value`).
-        let runs = self.executing
-            && it.r#type == oxc_ast::ast::FunctionType::FunctionDeclaration
-            && it
-                .id
-                .as_ref()
-                .is_some_and(|id| self.load.contains(&self.names.binding(id)));
-        if runs {
-            self.run_function(it, flags);
-        } else {
-            self.defer(it.span);
+        match &it.id {
+            Some(id) if it.r#type == oxc_ast::ast::FunctionType::FunctionDeclaration => {
+                let key = self.names.binding(id);
+                self.unit(Trigger::Used(key), Some(it.span), |s| {
+                    walk::walk_function(s, it, flags)
+                });
+            }
+            _ => self.never(it.span),
         }
     }
 
     fn visit_arrow_function_expression(&mut self, it: &oxc_ast::ast::ArrowFunctionExpression<'a>) {
-        self.defer(it.span);
+        self.never(it.span);
     }
 
     fn visit_class(&mut self, it: &oxc_ast::ast::Class<'a>) {
@@ -1230,45 +1351,48 @@ impl<'a> Visit<'a> for LoadScan<'_, '_> {
             .class_key
             .take()
             .or_else(|| it.id.as_ref().map(|id| self.names.binding(id)));
-        // Load-time code that refers to the class may construct it.
-        let constructed = self.executing && key.as_ref().is_some_and(|k| self.load.contains(k));
         for decorator in &it.decorators {
             self.visit_decorator(decorator);
         }
         if let Some(heritage) = &it.heritage {
             self.visit_class_heritage(heritage);
         }
+        // Code that refers to the class may construct it: the constructor and the instance
+        // fields run then. Static parts run with the class definition, methods on call.
+        let on_construct = |s: &mut Self, span: Span, walk: &dyn Fn(&mut Self)| match &key {
+            Some(key) => s.unit(Trigger::Used(key.clone()), Some(span), |s| walk(s)),
+            None => s.never(span),
+        };
         for element in &it.body.body {
             match element {
                 oxc_ast::ast::ClassElement::StaticBlock(b) => self.visit_static_block(b),
                 oxc_ast::ast::ClassElement::MethodDefinition(m) => {
                     // A computed key runs with the class definition; a plain name has no code.
                     self.visit_property_key(&m.key);
-                    if constructed && m.kind == oxc_ast::ast::MethodDefinitionKind::Constructor {
-                        self.run_function(&m.value, oxc_semantic::ScopeFlags::Function);
+                    if m.kind == oxc_ast::ast::MethodDefinitionKind::Constructor {
+                        on_construct(self, m.value.span, &|s| {
+                            walk::walk_function(s, &m.value, oxc_semantic::ScopeFlags::Function)
+                        });
                     } else {
-                        self.defer(m.value.span);
+                        self.never(m.value.span);
                     }
                 }
                 oxc_ast::ast::ClassElement::PropertyDefinition(p) => {
-                    // A computed key runs with the class definition; a plain name has no code.
                     self.visit_property_key(&p.key);
                     if let Some(v) = &p.value {
-                        // Static fields run with the class definition, the others with the
-                        // constructor.
-                        if p.r#static || constructed {
+                        if p.r#static {
                             self.visit_expression(v);
                         } else {
-                            self.defer(v.span());
+                            on_construct(self, v.span(), &|s| s.visit_expression(v));
                         }
                     }
                 }
                 oxc_ast::ast::ClassElement::AccessorProperty(p) => {
                     if let Some(v) = &p.value {
-                        if p.r#static || constructed {
+                        if p.r#static {
                             self.visit_expression(v);
                         } else {
-                            self.defer(v.span());
+                            on_construct(self, v.span(), &|s| s.visit_expression(v));
                         }
                     }
                 }
@@ -1312,20 +1436,26 @@ impl<'a> Visit<'a> for LoadScan<'_, '_> {
             }
             left => {
                 self.visit_assignment_target(left);
-                if is_export_target(left)
-                    && matches!(it.right.without_parentheses(), Expression::Identifier(_))
-                {
-                    return;
-                }
-                self.value(&it.right, Value::Later);
+                // `t.f = function () {}` runs if code calls through `t`; exports, when
+                // something imports them.
+                let root = match left {
+                    _ if is_export_target(left) => None,
+                    AssignmentTarget::StaticMemberExpression(m) => member_root(&m.object),
+                    AssignmentTarget::ComputedMemberExpression(m) => member_root(&m.object),
+                    _ => None,
+                };
+                let how = match root {
+                    Some(id) => Value::Member(self.names.reference(id)),
+                    None => Value::Later,
+                };
+                self.value(&it.right, how);
             }
         }
     }
 
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
-        if self.executing {
-            self.used.insert(self.names.reference(it));
-        }
+        let key = self.names.reference(it);
+        self.units[self.current].uses.push(key);
     }
 
     /// `export { a, b }` exports, it doesn't call.
@@ -1819,6 +1949,34 @@ mod tests {
                 "9 later fetch",
             ]
         );
+    }
+
+    #[test]
+    fn functions_stored_in_objects() {
+        // A table of adapters handed to a loop at load: the loop doesn't call them (axios).
+        let table = [
+            "const http = require('http');",
+            "const httpAdapter = supported && function httpAdapter(c) { return http.request(c); };",
+            "const adapters = { http: httpAdapter, xhr: () => new XMLHttpRequest() };",
+            "forEach(adapters, (fn, name) => { fn.label = name; });",
+        ]
+        .join("\n");
+        assert_eq!(
+            when(&table),
+            ["2 later http.request", "3 later XMLHttpRequest"]
+        );
+        // Calling through the object runs what it holds.
+        let init = [
+            "const api = { init() { eval('x'); }, stop: () => fetch('y') };",
+            "api.init();",
+            "const later = { run() { eval('z'); } };",
+            "later.run;",
+        ]
+        .join("\n");
+        assert_eq!(when(&init), ["1 load eval", "1 load fetch", "3 later eval"]);
+        // So does a function assigned onto an object that load-time code calls through.
+        let assigned = "const t = {};\nt.go = function () { eval('x'); };\nt.go();\n";
+        assert_eq!(when(assigned), ["2 load eval"]);
     }
 
     #[test]
