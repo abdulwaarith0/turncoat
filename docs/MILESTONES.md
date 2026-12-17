@@ -280,8 +280,40 @@ before it, from the registry (new-dependency inspection on, separate cache, no s
   starts shipping obfuscated code on purpose (some commercial SDKs) now fails at the default
   `--fail-on high`; packages obfuscated in every release stay quiet, since only additions count.
 
+## M3: lockfile mode, SARIF, GitHub Action (in progress)
+
+### Lockfile mode
+
+`turncoat lock old.json new.json`, or `turncoat lock --base <ref> [package-lock.json]` (old
+side read with `git show`). npm `package-lock.json` v2/v3; v1 (npm 6) is refused with a message.
+
+- Pairing: a package can be installed at several versions at once, so each new version of a
+  name is paired with a version that went away, at the same install path first, then the
+  closest lower version. A further copy of a package that stays installed is compared with the
+  closest version already there.
+- Updated packages get the full diff (new dependencies are not fetched separately: the lockfile
+  lists the exact versions it installs, and those show up as added packages). Added packages
+  get the install-time check new dependencies get. Removed packages are listed. Bundled
+  dependencies, workspace folders and links are skipped.
+- Lockfile checks (HIGH): `integrity` that disagrees with the registry's for the same digest
+  algorithm (`lockfile.integrity.mismatch`); the same version with a different `integrity`
+  than before (`lockfile.integrity.changed`); a pinned version the registry no longer serves,
+  or a package npm took down (`lockfile.package.missing`). git/URL/file sources are listed as
+  not inspected (LOW).
+- Packages are inspected in parallel (`--jobs`, default 8); cache writes got per-call temp
+  names so threads can't collide.
+- Tests: unit tests for parsing and pairing; offline CLI tests for the pair form, `--base`
+  against a real git repo, JSON and Markdown, and bad arguments; a real-registry regression
+  test (clean update, tampered integrity, new package with an install script, a package npm
+  took down).
+- Real lockfile: axios's own `package-lock.json`, v1.7.0 to v1.8.0: 36 changed packages in 4 s
+  (cold cache). Caught one false alarm before commit: npm rewrites old `sha1-` integrity entries
+  as `sha512-` for the same contents, which a string comparison read as new contents; integrity
+  values are now compared per algorithm.
+- Found, not fixed (core diff, not lockfile mode): `ws` 8.2.3 to 8.17.1 is HIGH because it
+  switched from `https.get` to `https.request`. Behaviors are keyed by exact API, so swapping
+  one request function of the same module for another reads as new.
+
 ## Next
 
-- **M2** continued: fix the causes above one at a time, re-run, and check the 30 benign bumps
-  stay quiet after each fix.
-- **M3**: lockfile mode, SARIF, GitHub Action.
+- **M3**: SARIF output, then the GitHub Action (PR comment on a test repo).
