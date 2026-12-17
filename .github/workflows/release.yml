@@ -1,0 +1,116 @@
+name: Release
+
+# Push a tag `v<version>` matching the workspace version to build, test and publish binaries.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: build ${{ matrix.target }}
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { target: x86_64-unknown-linux-musl, os: ubuntu-latest, archive: tar.gz }
+          - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm, archive: tar.gz }
+          - { target: aarch64-apple-darwin, os: macos-latest, archive: tar.gz }
+          - { target: x86_64-apple-darwin, os: macos-latest, archive: tar.gz }
+          - { target: x86_64-pc-windows-msvc, os: windows-latest, archive: zip }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check the tag matches the version
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match workspace version $version"
+            exit 1
+          fi
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Install musl tools
+        if: contains(matrix.target, 'musl')
+        run: sudo apt-get update -q && sudo apt-get install -y -q musl-tools
+
+      - name: Build
+        run: cargo build --release --locked --bin turncoat --target ${{ matrix.target }}
+
+      # Run the binary on the platform it was built for: the version, a package diff and a
+      # lockfile diff, all offline. Each must report findings (exit status 1).
+      - name: Smoke test
+        run: |
+          bin=target/${{ matrix.target }}/release/turncoat
+          [ -f "$bin.exe" ] && bin="$bin.exe"
+          "$bin" --version | grep -qx "turncoat ${GITHUB_REF_NAME#v}"
+          fixtures=crates/turncoat-core/tests/fixtures/npm
+          status=0
+          "$bin" diff "$fixtures/preinstall-dropper/old" "$fixtures/preinstall-dropper/new" --no-color > diff.txt || status=$?
+          [ "$status" -eq 1 ] && grep -q "CRITICAL" diff.txt
+          status=0
+          "$bin" lock "$fixtures/lockfile-offline/old.json" "$fixtures/lockfile-offline/new.json" \
+            --offline --cache-dir "$RUNNER_TEMP/empty-cache" --no-color > lock.txt || status=$?
+          [ "$status" -eq 1 ] && grep -q "3 packages changed" lock.txt
+          echo "smoke test passed: $("$bin" --version)"
+
+      - name: Package
+        run: |
+          name="turncoat-$GITHUB_REF_NAME-${{ matrix.target }}"
+          mkdir -p "dist/$name"
+          bin=target/${{ matrix.target }}/release/turncoat
+          [ -f "$bin.exe" ] && bin="$bin.exe"
+          cp "$bin" LICENSE README.md "dist/$name/"
+          cd dist
+          if [ "${{ matrix.archive }}" = zip ]; then
+            7z a -tzip -bso0 "$name.zip" "$name"
+          else
+            tar -czf "$name.tar.gz" "$name"
+          fi
+          rm -rf "$name"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: turncoat-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    name: publish the release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Checksums
+        working-directory: dist
+        run: sha256sum turncoat-* > SHA256SUMS && cat SHA256SUMS
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          prerelease=""
+          case "$GITHUB_REF_NAME" in
+            *-*|v0.0.*) prerelease="--prerelease" ;;
+          esac
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" \
+            --title "turncoat $GITHUB_REF_NAME" $prerelease \
+            --notes "Prebuilt turncoat binaries for Linux (x86_64, arm64; static), macOS (arm64, x86_64) and Windows (x86_64). Verify downloads against SHA256SUMS. The GitHub Action uses these when pinned to this tag (\`uses: abdulwaarith0/turncoat@$GITHUB_REF_NAME\`)."
