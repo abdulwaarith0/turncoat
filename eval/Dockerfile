@@ -12,7 +12,7 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends python3 git ca-certificates 7zip \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=build /src/target/release/turncoat /usr/local/bin/turncoat
-COPY eval/harness.py eval/harness_pypi.py /opt/eval/
+COPY eval/harness.py eval/harness_pypi.py eval/harness_intent.py /opt/eval/
 # Never run as root; /data is the only writable place in the fetch phase.
 RUN useradd --create-home --uid 10001 eval && mkdir /data /out && chown eval /data /out
 USER eval
