@@ -667,6 +667,11 @@ fn dropper_calls(
     modules: &ModuleBindings,
     named: &HashMap<Key, (String, String)>,
 ) -> Vec<(Span, String)> {
+    // Nothing is made executable without `chmod` somewhere in the text; most files never
+    // mention it, and the scan records what every assignment mentions.
+    if !source.contains("chmod") {
+        return Vec::new();
+    }
     let mut scan = DropScan {
         source,
         names,
