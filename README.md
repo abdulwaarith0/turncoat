@@ -39,10 +39,16 @@ kv-cache 2.0.0 -> 2.0.1   CRITICAL
 Tiers say how automatically code runs: **T0** on install/build, **T1** on import, **T2** only
 when called.
 
+## Install
+
+Prebuilt binaries for Linux (x86_64, arm64; static), macOS (arm64, x86_64) and Windows (x86_64)
+are attached to each [release](https://github.com/abdulwaarith0/turncoat/releases), with a
+`SHA256SUMS` file to check them against. Or build from source with Rust 1.98 or later:
+`cargo build --release`.
+
 ## Usage
 
 ```
-cargo build --release
 
 # Two published versions, straight from the npm registry (verified against its sha512):
 turncoat diff npm:axios@1.7.9..1.8.4
@@ -109,7 +115,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: abdulwaarith0/turncoat@main
+      - uses: abdulwaarith0/turncoat@v0.0.1
         with:
           lockfile: package-lock.json   # default
           fail-on: high                 # default; `none` never fails
@@ -117,9 +123,11 @@ jobs:
           # sarif-file: turncoat.sarif  # also write SARIF for github/codeql-action/upload-sarif
 ```
 
-Outputs: `changed` (`true` when the lockfile changed) and `max-severity`. The action builds
-turncoat from source on first use (about 3 minutes) and caches the build, including when the
-check fails; later runs take seconds. Pull requests from forks get a read-only token, so the
+Outputs: `changed` (`true` when the lockfile changed) and `max-severity`. Pinned to a release
+tag, the action downloads that release's binary for the runner and checks it against the
+release's `SHA256SUMS`. Pinned to a branch or commit, or when the release can't be read, it
+builds turncoat from source (about 3 minutes) and caches the build, including when the check
+fails; later runs take seconds. Pull requests from forks get a read-only token, so the
 comment is skipped with a warning; the job summary and the check still work.
 
 ## License
