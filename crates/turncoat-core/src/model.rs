@@ -59,6 +59,10 @@ pub enum Capability {
     /// what it downloaded or unpacked.
     #[serde(rename = "exec.dropped")]
     ExecDropped,
+    /// Installs other packages from code (`pip.main`, `fetch_build_eggs`): code that isn't in
+    /// the package, chosen when it runs.
+    #[serde(rename = "pkg.install")]
+    PkgInstall,
 }
 
 impl Capability {
@@ -71,6 +75,7 @@ impl Capability {
             Capability::CodeObfuscated => "code.obfuscated",
             Capability::NetSend => "net.send",
             Capability::ExecDropped => "exec.dropped",
+            Capability::PkgInstall => "pkg.install",
         }
     }
 }
