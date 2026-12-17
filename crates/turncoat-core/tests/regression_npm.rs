@@ -9,7 +9,7 @@ use std::path::PathBuf;
 
 use turncoat_core::fetch::{Spec, default_cache_dir, parse_range};
 use turncoat_core::model::{Change, Severity, Tier};
-use turncoat_core::{Options, Source, diff_npm};
+use turncoat_core::{Options, Source, diff_npm, diff_npm_lockfiles};
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -160,4 +160,69 @@ fn axios_runtime_transport_is_visible() {
             "missing {api}"
         );
     }
+}
+
+#[test]
+#[ignore = "network"]
+fn lockfile_changes_are_visible() {
+    // chalk is a clean update; left-pad keeps its version but its integrity was tampered with;
+    // esbuild is newly installed with an install script; plain-crypto-js was taken down by npm.
+    let dir =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/npm/lockfile-registry");
+    let read = |f: &str| std::fs::read(dir.join(f)).unwrap();
+    let report = diff_npm_lockfiles(
+        &read("old.json"),
+        &read("new.json"),
+        "package-lock.json",
+        &options(),
+        4,
+    )
+    .unwrap();
+    let dump = format!("{report:#?}");
+    let package = |name: &str| report.packages.iter().find(|p| p.name == name).expect(name);
+    let rules = |name: &str| {
+        package(name)
+            .findings
+            .iter()
+            .map(|f| format!("{} {}", f.severity.label(), f.rule))
+            .collect::<Vec<_>>()
+    };
+
+    let chalk = package("chalk");
+    assert_eq!(chalk.change, Change::Changed);
+    assert!(chalk.files.is_some(), "{dump}");
+    assert!(
+        chalk.findings.iter().all(|f| f.severity < Severity::High),
+        "{dump}"
+    );
+    assert_eq!(
+        rules("left-pad"),
+        [
+            "HIGH lockfile.integrity.changed",
+            "HIGH lockfile.integrity.mismatch"
+        ],
+        "{dump}"
+    );
+    let esbuild = package("esbuild");
+    assert!(esbuild.dev && esbuild.change == Change::Added, "{dump}");
+    assert!(
+        esbuild
+            .findings
+            .iter()
+            .any(|f| f.rule == "dependency.behavior.added.exec.process"
+                && f.file.as_deref() == Some("node_modules/esbuild/install.js")
+                && f.severity == Severity::High),
+        "{dump}"
+    );
+    assert!(
+        package("plain-crypto-js")
+            .findings
+            .iter()
+            .any(|f| f.rule == "lockfile.package.missing"
+                && f.severity == Severity::High
+                && f.message.contains("taken the package down")),
+        "{dump}"
+    );
+    // Most severe packages first; chalk has nothing at HIGH.
+    assert_eq!(report.packages.last().unwrap().name, "chalk", "{dump}");
 }
