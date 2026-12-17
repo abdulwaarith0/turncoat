@@ -634,7 +634,6 @@ Checks added: unit tests for setuptools commands and DNS lookups, a `setup-cmdcl
 
 ## Next
 
-- Publish a release with the PyPI and lockfile work (the Action pinned at v0.0.1 is npm-only).
 - First-release malware still missed: installs that pull in another package
   (`fetch_build_eggs`, `pip` run from setup.py) and console-script entry points, which run the
   moment the user types the command.
