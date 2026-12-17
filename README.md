@@ -116,6 +116,12 @@ What it checks today (PyPI):
   run-on-call, not run-on-import
 - a release that drops its wheel (pip then builds the sdist, running its build code), a new
   in-tree build backend, and new dependencies, build requirements and direct URL requirements
+- dependencies the new version adds: turncoat picks the release pip would install (PEP 440,
+  skipping yanked and pre-releases), downloads it (sha256-checked) and reports what it runs
+  without being imported (`.pth` files, `sitecustomize`, an sdist's `setup.py`), one level deep.
+  A project first published less than 90 days before the release keeps full severity; an
+  established one is MEDIUM at most unless it hides code, sends data out or starts a file it
+  made executable. A new dependency that isn't on PyPI at all is flagged on its own
 - on both: machine code (PE, ELF, Mach-O) behind a source file's name, a package that starts
   shipping executables, code that makes a file executable and then starts it (`os.chmod(p,
   0o755)` then `subprocess.Popen([p, ...])`, `fs.chmodSync` then `spawn`), and new references
