@@ -147,9 +147,9 @@ What it checks today (PyPI):
 
 ## GitHub Action
 
-Checks every pull request that changes the lockfile (`package-lock.json` by default; `uv.lock`,
-`poetry.lock` and hashed requirements files need a release after v0.0.1), posts the report as
-one comment (updated in place on later pushes) and in the job summary, and fails the check at
+Checks every pull request that changes the lockfile (`package-lock.json` by default, or
+`uv.lock`, `poetry.lock` or a requirements file pinned with hashes), posts the report as one
+comment (updated in place on later pushes) and in the job summary, and fails the check at
 `fail-on`:
 
 ```yaml
@@ -165,7 +165,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: abdulwaarith0/turncoat@v0.0.1
+      - uses: abdulwaarith0/turncoat@v0.0.2
         with:
           lockfile: package-lock.json   # default
           fail-on: high                 # default; `none` never fails
