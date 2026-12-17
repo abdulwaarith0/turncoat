@@ -114,6 +114,23 @@ fn import_time_and_call_time_code_differ() {
 }
 
 #[test]
+fn a_setuptools_command_runs_when_the_sdist_is_installed() {
+    // The process starts inside `PostInstall.run`, a method nothing in setup.py calls: pip
+    // runs it because `cmdclass` registers it.
+    let r = diff("setup-cmdclass");
+    assert_eq!(
+        summary(&r, Severity::Info),
+        vec![
+            "CRITICAL Added T0 behavior.added.exec.process",
+            "HIGH Added T0 behavior.added.net.host",
+        ]
+    );
+    let process = find(&r, "behavior.added.exec.process");
+    assert_eq!(process.file.as_deref(), Some("setup.py"));
+    assert_eq!(process.line, Some(13));
+}
+
+#[test]
 fn starting_a_file_it_made_executable() {
     let r = diff("dropper");
     // calc already ran processes through `subprocess`, so the new `Popen` alone is a swap
