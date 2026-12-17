@@ -8,3 +8,5 @@
 /eval/results/results.jsonl
 /eval/results/newdeps.json
 /eval/results/benign.jsonl
+/eval/results/results-pypi.jsonl
+/eval/results/benign-pypi.jsonl
