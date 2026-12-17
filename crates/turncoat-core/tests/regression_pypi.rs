@@ -3,7 +3,7 @@
 //! * Quiet: real releases of popular projects (`eval/benign-pypi.txt`) must not produce findings
 //!   above their allowed severity.
 //! * Visible: known build-time code in a real sdist must still be seen, and so must what a new
-//!   dependency runs on every Python start.
+//!   dependency runs on every Python start and who attested each release (PEP 740).
 
 use std::path::PathBuf;
 
@@ -138,5 +138,34 @@ fn new_dependencies_are_inspected() {
         ],
         "{:#?}",
         report.findings
+    );
+}
+
+#[test]
+#[ignore = "network"]
+fn provenance_is_compared() {
+    // sampleproject 4.0.0 is attested by pypa/sampleproject's release workflow; 3.0.0 is not.
+    // Diffed backwards, the attestation disappears.
+    let rules = |range: &str| -> Vec<String> {
+        let (old, new) = parse_range(range).unwrap();
+        diff(&pypi(old), &pypi(new), &options())
+            .unwrap()
+            .findings
+            .iter()
+            .filter(|f| f.rule.contains("provenance") || f.rule.contains("publisher"))
+            .map(|f| format!("{} {} {}", f.severity, f.rule, f.message))
+            .collect()
+    };
+    assert_eq!(
+        rules("sampleproject@3.0.0..4.0.0"),
+        [
+            "INFO pypi.provenance.added Now published with a PEP 740 attestation, by GitHub `pypa/sampleproject`, workflow `release.yml`"
+        ]
+    );
+    let dropped = rules("sampleproject@4.0.0..3.0.0");
+    assert_eq!(dropped.len(), 1, "{dropped:?}");
+    assert!(
+        dropped[0].starts_with("HIGH pypi.provenance.dropped"),
+        "{dropped:?}"
     );
 }
