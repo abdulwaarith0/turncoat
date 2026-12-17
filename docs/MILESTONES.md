@@ -252,6 +252,25 @@ before it, from the registry (new-dependency inspection on, separate cache, no s
   to 1,040 ms), nothing measurable on small ones. Declared minimum Rust corrected from 1.88 to
   1.98, which every oxc 0.163 crate already required.
 
+### The last misses (outside the 18 install-time lookalikes)
+
+- **Baseline rule fixed in the eval.** It used to take the highest earlier version, which for 68
+  samples was a prerelease of the same release (`1.2.3-alpha.0` for `1.2.3`) and for 5 was npm's
+  `0.0.1-security` takedown placeholder. Users on `^` ranges never sit on a prerelease, and a
+  placeholder is an empty package, not a clean release. Now a stable sample is compared with the
+  previous stable release; placeholders never count. 117 baselines changed; verdicts changed only
+  for the 5 placeholder cases (4 `mgc`, `@vietmoney/react-big-calendar`), which have no clean
+  earlier version and are now skipped. Result: **1,347 / 1,368 (98.5%) at HIGH**.
+- `@rxap/ngx-bootstrap` 19.0.3 and 19.0.4: nothing to find in the samples. 19.0.3 against 19.0.2
+  is a version bump with no code change; the 19.0.4 sample does not contain the package's code
+  (`fesm2022/rxap-ngx-bootstrap.mjs` is missing). Left as misses; not tuned for.
+- `@coveops/abi` 2.0.1: a browser crypto-wallet drainer (wallet addresses, `eth_sendTransaction`,
+  XHR hooks) appended to two Stencil bundles under `dist/abi/`. The declared entries
+  (`dist/index.cjs.js`, `dist/index.js`) do not exist, so nothing reaches it on import and it is
+  call-time code: reported as MEDIUM obfuscation at the right file. Raising added obfuscation to
+  HIGH at every tier would catch it, with 0 obfuscation findings on the 904 clean updates;
+  undecided (one sample, and some commercial SDKs ship obfuscated code).
+
 ## Next
 
 - **M2** continued: fix the causes above one at a time, re-run, and check the 30 benign bumps
