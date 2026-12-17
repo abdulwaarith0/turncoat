@@ -99,6 +99,7 @@ pub const MAX_NEW_DEPENDENCIES: usize = 25;
 /// (`package.json` for npm; a wheel's METADATA, `PKG-INFO`, `setup.py` or `pyproject.toml` for
 /// PyPI).
 pub fn diff(old: &Source, new: &Source, options: &Options) -> Result<Report, Error> {
+    let new_source = new;
     let registry = fetch::Registry::new(options.cache.clone(), options.offline);
     let index = pypi_index::Index::new(options.cache.clone(), options.offline);
     let mut extra = Vec::new();
@@ -140,10 +141,23 @@ pub fn diff(old: &Source, new: &Source, options: &Options) -> Result<Report, Err
     }
     let mut report = diff::diff(&old, &new);
     report.findings.extend(extra);
-    if options.new_dependencies && new.ecosystem == diff::Ecosystem::Npm {
-        report
-            .findings
-            .extend(inspect_new_dependencies(&old, &new, &registry));
+    if options.new_dependencies {
+        let found = match new.ecosystem {
+            diff::Ecosystem::Npm => inspect_new_dependencies(&old, &new, &registry),
+            diff::Ecosystem::Pypi => {
+                // Dependency ages are measured from the day the new release was published, or
+                // from today for a local package.
+                let day = match new_source {
+                    Source::Pypi(spec) => {
+                        index.release(&spec.spec).ok().and_then(|r| r.upload_day())
+                    }
+                    _ => None,
+                }
+                .unwrap_or_else(today);
+                inspect_new_pypi_dependencies(&old, &new, &index, day)
+            }
+        };
+        report.findings.extend(found);
     }
     diff::sort_findings(&mut report.findings);
     Ok(report)
@@ -197,6 +211,101 @@ fn inspect_new_dependencies(
         }
     }
     out
+}
+
+/// Findings for every PyPI requirement `new` adds over `old` that pip installs from the index
+/// (not optional extras, not direct URLs, which are flagged on their own): what the release pip
+/// would pick runs when it is installed or, for an sdist, built (see
+/// [`diff::new_pypi_dependency_findings`]). A requirement PyPI has no project for is flagged:
+/// PyPI deletes malware, and an unclaimed name can be registered by anyone.
+fn inspect_new_pypi_dependencies(
+    old: &diff::PackageAnalysis,
+    new: &diff::PackageAnalysis,
+    index: &pypi_index::Index,
+    release_day: i64,
+) -> Vec<Finding> {
+    let meta_file = match new.pypi.as_ref().map(|d| d.kind) {
+        Some(pypi::Kind::Sdist) => "PKG-INFO",
+        _ => "METADATA",
+    };
+    let added: Vec<(&str, pypi::Requirement, String)> = new
+        .dependencies
+        .iter()
+        .filter(|(name, _)| !old.dependencies.contains_key(*name))
+        .filter_map(|(name, (field, req))| {
+            pypi::Requirement::parse(req)
+                .filter(|r| r.url.is_none() && r.extra.is_none())
+                .map(|r| (name.as_str(), r, format!("{field}: {req}")))
+        })
+        .collect();
+    let mut out = Vec::new();
+    for (i, (name, req, snippet)) in added.iter().enumerate() {
+        if i == MAX_NEW_DEPENDENCIES {
+            let rest = added.len() - i;
+            out.push(diff::pypi_dependency_not_inspected(
+                &added[i..]
+                    .iter()
+                    .map(|(n, _, _)| *n)
+                    .collect::<Vec<_>>()
+                    .join("`, `"),
+                &format!("{rest} more new dependencies than the limit of {MAX_NEW_DEPENDENCIES}"),
+                meta_file,
+            ));
+            break;
+        }
+        match inspect_pypi_dependency(index, name, &req.specifier) {
+            Ok((dep, first_day)) => out.extend(diff::new_pypi_dependency_findings(
+                &dep,
+                first_day.map(|d| release_day - d),
+            )),
+            Err(Error::BadSpec(m)) if m.ends_with("is not on PyPI") => {
+                out.push(diff::pypi_dependency_missing(
+                    name,
+                    meta_file,
+                    Some(snippet.clone()),
+                ));
+            }
+            Err(e) => out.push(diff::pypi_dependency_not_inspected(
+                name,
+                &reason(e),
+                meta_file,
+            )),
+        }
+    }
+    out
+}
+
+fn inspect_pypi_dependency(
+    index: &pypi_index::Index,
+    name: &str,
+    specifier: &str,
+) -> Result<(diff::PackageAnalysis, Option<i64>), Error> {
+    let project = index.project(name)?;
+    let shown = if specifier.is_empty() {
+        "any version".to_string()
+    } else {
+        format!("`{specifier}`")
+    };
+    let release = project
+        .resolve(specifier)
+        .map_err(|e| Error::BadSpec(format!("can't read the version specifier: {e}")))?
+        .ok_or_else(|| Error::BadSpec(format!("no release of {name} on PyPI matches {shown}")))?;
+    let file = release.installed().ok_or_else(|| {
+        Error::BadSpec(format!(
+            "{name} {} has no wheel or sdist on PyPI",
+            release.version
+        ))
+    })?;
+    let bytes = index.download(file)?;
+    let dep = diff::analyze_pypi(&fetch::unpack_archive(&bytes, tree::Limits::default())?)?;
+    Ok((dep, project.first_upload_day()))
+}
+
+/// Today, in days since 1970-01-01.
+fn today() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| (d.as_secs() / 86_400) as i64)
 }
 
 enum Inspected {
