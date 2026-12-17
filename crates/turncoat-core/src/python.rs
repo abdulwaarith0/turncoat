@@ -686,6 +686,11 @@ fn dropper_calls(
     names: &HashMap<String, BTreeSet<String>>,
     source: &str,
 ) -> HashSet<u32> {
+    // Nothing is made executable without `chmod` somewhere in the text; most files never
+    // mention it, and the walk records what every assignment mentions.
+    if !source.contains("chmod") {
+        return HashSet::new();
+    }
     let mut walk = ScopeWalk {
         names,
         source,
