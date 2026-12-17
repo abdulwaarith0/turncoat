@@ -379,3 +379,89 @@ fn sarif_for_a_lockfile_points_at_the_lockfile_line() {
             .starts_with("pinned@1.0.0: ")
     );
 }
+
+fn pypi_fixture(case: &str, side: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../turncoat-core/tests/fixtures/pypi")
+        .join(case)
+        .join(side)
+}
+
+#[test]
+fn pypi_directories_are_detected_and_diffed() {
+    let out = Command::new(env!("CARGO_BIN_EXE_turncoat"))
+        .arg("diff")
+        .arg(pypi_fixture("pth-startup", "old"))
+        .arg(pypi_fixture("pth-startup", "new"))
+        .arg("--no-color")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.starts_with("calc 1.0.0 -> 1.0.1   CRITICAL"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("calc-init.pth:1"), "{stdout}");
+    assert!(stdout.contains("runs on every Python start"), "{stdout}");
+
+    let out = Command::new(env!("CARGO_BIN_EXE_turncoat"))
+        .arg("diff")
+        .arg(pypi_fixture("clean-bump", "old"))
+        .arg(pypi_fixture("clean-bump", "new"))
+        .args(["--format", "json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["ecosystem"], "pypi");
+}
+
+#[test]
+fn pypi_and_npm_cannot_be_mixed() {
+    let out = Command::new(env!("CARGO_BIN_EXE_turncoat"))
+        .arg("diff")
+        .arg(fixture("clean-bump", "old"))
+        .arg(pypi_fixture("clean-bump", "new"))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+}
+
+#[test]
+fn pypi_bad_spec_and_empty_offline_cache_exit_two() {
+    let cache = empty_cache("pypi");
+    for args in [
+        vec!["diff", "pypi:requests@2.32.2..2.32.3#egg"],
+        vec![
+            "diff",
+            "pypi:requests@2.32.2..2.32.3",
+            "--offline",
+            "--cache-dir",
+        ],
+    ] {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_turncoat"));
+        cmd.args(&args);
+        if args.last() == Some(&"--cache-dir") {
+            cmd.arg(&cache);
+        }
+        let out = cmd.output().unwrap();
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+    }
+}
+
+#[test]
+#[ignore = "network"]
+fn pypi_range_end_to_end() {
+    let out = Command::new(env!("CARGO_BIN_EXE_turncoat"))
+        .args(["diff", "pypi:requests@2.32.2..2.32.3", "--no-color"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    assert!(String::from_utf8_lossy(&out.stdout).starts_with("requests 2.32.2 -> 2.32.3"));
+}
