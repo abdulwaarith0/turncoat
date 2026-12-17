@@ -812,6 +812,10 @@ fn dropper_calls(
         source,
         scopes: vec![Scope::default()],
         found: HashSet::new(),
+        chmods: source
+            .match_indices("chmod")
+            .map(|(i, _)| i as u32)
+            .collect(),
     };
     walk.visit_body(body);
     let top = walk.scopes.pop().unwrap_or_default();
@@ -834,6 +838,8 @@ struct ScopeWalk<'n, 's> {
     source: &'s str,
     scopes: Vec<Scope>,
     found: HashSet<u32>,
+    /// Where `chmod` occurs in the source, in order.
+    chmods: Vec<u32>,
 }
 
 impl ScopeWalk<'_, '_> {
@@ -1014,6 +1020,13 @@ impl<'a> Visitor<'a> for ScopeWalk<'_, '_> {
     fn visit_stmt(&mut self, stmt: &'a Stmt) {
         match stmt {
             Stmt::FunctionDef(f) => {
+                // A function whose text never mentions `chmod` can't make a file executable,
+                // and neither can one inside it: nothing to walk.
+                let (start, end) = (f.range.start().to_u32(), f.range.end().to_u32());
+                let first = self.chmods.partition_point(|&at| at < start);
+                if !self.chmods.get(first).is_some_and(|&at| at < end) {
+                    return;
+                }
                 self.scopes.push(Scope::default());
                 self.visit_body(&f.body);
                 let scope = self.scopes.pop().unwrap_or_default();
