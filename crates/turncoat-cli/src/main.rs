@@ -6,6 +6,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 use owo_colors::OwoColorize;
 use turncoat_core::fetch::{Spec, default_cache_dir, parse_range};
 use turncoat_core::model::{Change, Finding, LockPackage, LockReport, Report, Severity};
+use turncoat_core::pypi_index;
 use turncoat_core::{Options, Source};
 
 mod sarif;
@@ -28,13 +29,13 @@ enum Command {
 
 #[derive(clap::Args)]
 struct DiffArgs {
-    /// Old version: a package directory, `npm:name@version`, or `npm:name@old..new` alone.
+    /// Old version: a package directory or archive (npm `.tgz`, wheel, sdist),
+    /// `npm:name@version` or `pypi:name@version`; or a whole range alone, `npm:name@old..new`
+    /// or `pypi:name@old..new`.
     old: String,
-    /// New version: a package directory or `npm:name@version`.
+    /// New version: a package directory or archive, `npm:name@version` or `pypi:name@version`.
     new: Option<String>,
-    #[arg(long, value_enum, default_value_t = Ecosystem::Npm)]
-    ecosystem: Ecosystem,
-    /// Don't download and inspect the dependencies the new version adds.
+    /// Don't download and inspect the dependencies the new version adds (npm).
     #[arg(long)]
     no_new_deps: bool,
     #[command(flatten)]
@@ -105,11 +106,6 @@ fn fail(e: impl std::fmt::Display) -> ExitCode {
 }
 
 #[derive(Clone, Copy, ValueEnum)]
-enum Ecosystem {
-    Npm,
-}
-
-#[derive(Clone, Copy, ValueEnum)]
 enum Format {
     Terminal,
     Json,
@@ -123,12 +119,22 @@ fn parse_severity(s: &str) -> Result<Severity, String> {
 }
 
 fn parse_source(arg: &str) -> Result<Source, String> {
-    match arg.strip_prefix("npm:") {
-        Some(spec) => Spec::parse(spec)
+    if let Some(spec) = arg.strip_prefix("npm:") {
+        return Spec::parse(spec)
             .map(Source::Npm)
-            .map_err(|e| e.to_string()),
-        None => Ok(Source::Dir(PathBuf::from(arg))),
+            .map_err(|e| e.to_string());
     }
+    if let Some(spec) = arg.strip_prefix("pypi:") {
+        return pypi_index::parse_spec(spec)
+            .map(Source::Pypi)
+            .map_err(|e| e.to_string());
+    }
+    let path = PathBuf::from(arg);
+    Ok(if path.is_file() {
+        Source::File(path)
+    } else {
+        Source::Dir(path)
+    })
 }
 
 /// Resolve the two positional arguments into old and new sources.
@@ -136,12 +142,17 @@ fn sources(old: &str, new: Option<&str>) -> Result<(Source, Source), String> {
     match new {
         Some(new) => Ok((parse_source(old)?, parse_source(new)?)),
         None => {
-            let range = old
-                .strip_prefix("npm:")
-                .filter(|r| r.contains(".."))
-                .ok_or("give two versions, or one `npm:name@old..new` range")?;
-            let (o, n) = parse_range(range).map_err(|e| e.to_string())?;
-            Ok((Source::Npm(o), Source::Npm(n)))
+            let usage =
+                "give two versions, or one `npm:name@old..new` or `pypi:name@old..new` range";
+            if let Some(range) = old.strip_prefix("npm:").filter(|r| r.contains("..")) {
+                let (o, n) = parse_range(range).map_err(|e| e.to_string())?;
+                Ok((Source::Npm(o), Source::Npm(n)))
+            } else if let Some(range) = old.strip_prefix("pypi:").filter(|r| r.contains("..")) {
+                let (o, n) = pypi_index::parse_range(range).map_err(|e| e.to_string())?;
+                Ok((Source::Pypi(o), Source::Pypi(n)))
+            } else {
+                Err(usage.into())
+            }
         }
     }
 }
@@ -165,9 +176,7 @@ fn run_diff(args: DiffArgs) -> ExitCode {
         offline: common.offline,
         new_dependencies: !args.no_new_deps,
     };
-    let report = match args.ecosystem {
-        Ecosystem::Npm => turncoat_core::diff_npm(&old, &new, &options),
-    };
+    let report = turncoat_core::diff(&old, &new, &options);
     let report = match report {
         Ok(r) => r,
         Err(e) => return fail(e),
