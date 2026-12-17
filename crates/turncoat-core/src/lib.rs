@@ -5,16 +5,19 @@
 //! It never executes the code it analyzes.
 
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 pub mod diff;
 pub mod fetch;
 pub mod graph;
 pub mod js;
+pub mod lockfile;
 pub mod model;
 pub mod npm;
 pub mod tree;
 
-pub use model::{Capability, Change, Finding, Report, Severity, Tier};
+pub use model::{Capability, Change, Finding, LockPackage, LockReport, Report, Severity, Tier};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -168,16 +171,281 @@ fn inspect_dependency(
 }
 
 fn load_npm(source: &Source, registry: &fetch::Registry) -> Result<diff::PackageAnalysis, Error> {
-    let limits = tree::Limits::default();
     match source {
-        Source::Dir(path) => diff::analyze_npm(&tree::FileTree::load_dir(path, limits)?),
-        Source::Npm(spec) => {
-            let (meta, tree) = registry.fetch(spec, limits)?;
-            let info = diff::RegistryInfo {
-                publisher: meta.publisher,
-                provenance: meta.provenance,
-            };
-            diff::analyze_npm_with(&tree, Some(info))
+        Source::Dir(path) => {
+            diff::analyze_npm(&tree::FileTree::load_dir(path, tree::Limits::default())?)
         }
+        Source::Npm(spec) => load_registry(spec, registry).map(|(_, analysis)| analysis),
+    }
+}
+
+/// A published version, with its registry metadata.
+fn load_registry(
+    spec: &fetch::Spec,
+    registry: &fetch::Registry,
+) -> Result<(fetch::VersionMeta, diff::PackageAnalysis), Error> {
+    let (meta, tree) = registry.fetch(spec, tree::Limits::default())?;
+    let info = diff::RegistryInfo {
+        publisher: meta.publisher.clone(),
+        provenance: meta.provenance,
+    };
+    let analysis = diff::analyze_npm_with(&tree, Some(info))?;
+    Ok((meta, analysis))
+}
+
+/// Diff two npm lockfiles (`package-lock.json` v2/v3): every package that was updated gets a
+/// full behavior diff, every newly installed package is checked for what it runs on install
+/// (as new dependencies are in [`diff_npm`]), and every changed entry's recorded integrity is
+/// checked against the registry. `lockfile` names the file in findings. Up to `jobs` packages
+/// are inspected at a time.
+pub fn diff_npm_lockfiles(
+    old: &[u8],
+    new: &[u8],
+    lockfile: &str,
+    options: &Options,
+    jobs: usize,
+) -> Result<LockReport, Error> {
+    let side = |which: &str, bytes: &[u8]| {
+        lockfile::parse_package_lock(bytes).map_err(|e| match e {
+            Error::BadManifest(m) => Error::BadManifest(format!("{which} lockfile: {m}")),
+            other => other,
+        })
+    };
+    let old = side("old", old)?;
+    let new = side("new", new)?;
+    let changes = lockfile::changes(&old, &new);
+    let registry = fetch::Registry::new(options.cache.clone(), options.offline);
+
+    let next = AtomicUsize::new(0);
+    let done: Mutex<Vec<Option<LockPackage>>> = Mutex::new(vec![None; changes.len()]);
+    std::thread::scope(|scope| {
+        for _ in 0..jobs.clamp(1, changes.len().max(1)) {
+            scope.spawn(|| {
+                loop {
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(change) = changes.get(i) else { break };
+                    let package = inspect_lock_change(change, &registry, lockfile);
+                    done.lock().unwrap_or_else(|e| e.into_inner())[i] = Some(package);
+                }
+            });
+        }
+    });
+    let mut packages: Vec<LockPackage> = done
+        .into_inner()
+        .unwrap_or_else(|e| e.into_inner())
+        .into_iter()
+        .flatten()
+        .collect();
+    packages.sort_by(|a, b| {
+        b.max_severity()
+            .cmp(&a.max_severity())
+            .then_with(|| a.name.cmp(&b.name))
+            .then_with(|| a.new.cmp(&b.new))
+    });
+    Ok(LockReport {
+        ecosystem: "npm",
+        lockfile: lockfile.to_string(),
+        packages,
+    })
+}
+
+fn inspect_lock_change(
+    change: &lockfile::LockChange,
+    registry: &fetch::Registry,
+    lockfile: &str,
+) -> LockPackage {
+    let (old, new) = (change.old.as_ref(), change.new.as_ref());
+    let mut package = LockPackage {
+        name: change.name.clone(),
+        old: old.map(|e| e.version.clone()),
+        new: new.map(|e| e.version.clone()),
+        change: match (old, new) {
+            (None, _) => Change::Added,
+            (_, None) => Change::Removed,
+            _ => Change::Changed,
+        },
+        paths: change.paths.clone(),
+        dev: new.or(old).is_some_and(|e| e.dev),
+        files: None,
+        findings: Vec::new(),
+    };
+    let Some(new) = new else {
+        return package;
+    };
+    let finding = |rule: &str, severity: Severity, message: String| Finding {
+        rule: rule.into(),
+        severity,
+        change: Change::Changed,
+        message,
+        tier: Some(Tier::Install),
+        file: Some(lockfile.to_string()),
+        line: None,
+        snippet: None,
+        reached_from: Vec::new(),
+        via: Vec::new(),
+    };
+    let label = format!("`{}@{}`", new.name, new.version);
+    if change.integrity_changed() {
+        package.findings.push(finding(
+            "lockfile.integrity.changed",
+            Severity::High,
+            format!(
+                "{label} keeps its version, but the lockfile now expects different contents \
+                 (integrity was {}, now {})",
+                old.and_then(|e| e.integrity.as_deref()).unwrap_or("none"),
+                new.integrity.as_deref().unwrap_or("none")
+            ),
+        ));
+    }
+    if let Some(source) = new.non_registry_source() {
+        package.findings.push(finding(
+            "lockfile.package.not-inspected",
+            Severity::Low,
+            format!("{label} is installed from `{source}`, not the registry; not inspected"),
+        ));
+        return package;
+    }
+
+    let spec = fetch::Spec {
+        name: new.name.clone(),
+        version: new.version.clone(),
+    };
+    let (meta, new_analysis) = match load_registry(&spec, registry) {
+        Ok(loaded) => loaded,
+        Err(e) => {
+            package
+                .findings
+                .push(match missing_from_registry(&e, &new.name, registry) {
+                    Some(why) => finding(
+                        "lockfile.package.missing",
+                        Severity::High,
+                        format!("{label} is pinned by the lockfile but {why}"),
+                    ),
+                    None => finding(
+                        "lockfile.package.not-inspected",
+                        Severity::Low,
+                        format!("{label} was not inspected: {}", reason(e)),
+                    ),
+                });
+            diff::sort_findings(&mut package.findings);
+            return package;
+        }
+    };
+    if integrity_mismatch(new.integrity.as_deref(), meta.integrity.as_deref()) {
+        package.findings.push(finding(
+            "lockfile.integrity.mismatch",
+            Severity::High,
+            format!(
+                "The lockfile expects different contents for {label} than the registry serves \
+                 (lockfile {}, registry {}); what was analyzed is the registry's copy",
+                new.integrity.as_deref().unwrap_or("none"),
+                meta.integrity.as_deref().unwrap_or("none")
+            ),
+        ));
+    }
+
+    // A version that was already installed (new contents only): the integrity findings say it.
+    let previous = old.filter(|o| o.version != new.version);
+    let old_analysis = match previous {
+        Some(o) if o.non_registry_source().is_none() => {
+            let spec = fetch::Spec {
+                name: o.name.clone(),
+                version: o.version.clone(),
+            };
+            match load_registry(&spec, registry) {
+                Ok((_, analysis)) => Some(analysis),
+                Err(e) => {
+                    package.findings.push(finding(
+                        "lockfile.package.not-inspected",
+                        Severity::Low,
+                        format!(
+                            "`{}@{}` could not be fetched ({}); {label} is checked like a new \
+                             package (what it runs on install)",
+                            o.name,
+                            o.version,
+                            reason(e)
+                        ),
+                    ));
+                    None
+                }
+            }
+        }
+        _ => None,
+    };
+    match old_analysis {
+        Some(old_analysis) => {
+            let report = diff::diff_npm(&old_analysis, &new_analysis);
+            package.files = Some(report.files);
+            package.findings.extend(report.findings);
+        }
+        None if old.is_some_and(|o| o.version == new.version) => {}
+        None => {
+            let installed = format!("{}/", new.path);
+            let generic = format!("node_modules/{}/", new.alias);
+            package.findings.extend(
+                diff::new_dependency_findings(&new.alias, &new_analysis)
+                    .into_iter()
+                    .map(|mut f| {
+                        f.file = f.file.map(|p| p.replacen(&generic, &installed, 1));
+                        f
+                    }),
+            );
+        }
+    }
+    diff::sort_findings(&mut package.findings);
+    package
+}
+
+/// Why a pinned version is gone from the registry, if that is what `e` means.
+fn missing_from_registry(e: &Error, name: &str, registry: &fetch::Registry) -> Option<String> {
+    if !matches!(e, Error::BadSpec(m) if m.contains("is not on the registry")) {
+        return None;
+    }
+    Some(match registry.packument(name) {
+        Ok(p) if p.taken_down() => "npm has taken the package down: every version was replaced \
+             with the `0.0.1-security` placeholder npm publishes for malicious packages"
+            .into(),
+        _ => "the registry no longer serves that version (npm removes versions it finds \
+              malicious; authors can unpublish within 72 hours)"
+            .into(),
+    })
+}
+
+/// An error as a short reason, without the "invalid package spec:" prefix.
+fn reason(e: Error) -> String {
+    match e {
+        Error::BadSpec(m) => m,
+        other => other.to_string(),
+    }
+}
+
+/// True when the lockfile and the registry disagree about a version's contents (see
+/// [`lockfile::integrity_conflict`]). Either side missing: nothing to compare.
+fn integrity_mismatch(lock: Option<&str>, registry: Option<&str>) -> bool {
+    match (lock, registry) {
+        (Some(lock), Some(registry)) => lockfile::integrity_conflict(lock, registry),
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn integrity_comparison() {
+        let reg = Some("sha512-AAA");
+        assert!(!integrity_mismatch(Some("sha512-AAA"), reg));
+        assert!(integrity_mismatch(Some("sha512-BBB"), reg));
+        // Nothing to compare: a side missing, or no algorithm in common.
+        assert!(!integrity_mismatch(None, reg));
+        assert!(!integrity_mismatch(Some("sha512-BBB"), None));
+        assert!(!integrity_mismatch(Some("sha1-BBB"), reg));
+        // Several digests: one agreeing digest is enough.
+        assert!(!integrity_mismatch(
+            Some("sha1-X sha512-AAA"),
+            Some("sha512-AAA sha1-Y")
+        ));
+        assert!(integrity_mismatch(Some("SHA512-BBB"), reg));
     }
 }
