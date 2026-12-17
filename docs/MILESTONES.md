@@ -13,6 +13,8 @@ real-registry regression suite (see below).
 | **Quiet**: 30 real popular-package bumps stay below their allowed severity | `eval/benign-npm.txt`, `regression_npm.rs` | noise creeping in |
 | **Visible**: esbuild's install-time network/exec and axios's runtime-chosen transport are still seen | `regression_npm.rs` | the analyzer going blind |
 | Live fetch: download, sha512 verify, unpack, then offline from cache | `fetch.rs` (ignored test) | registry/cache breakage |
+| **Quiet (PyPI)**: 32 real releases of popular projects stay below MEDIUM, including the two first-run false alarms | `eval/benign-pypi.txt`, `regression_pypi.rs` | noise creeping in |
+| **Visible (PyPI)**: PyYAML 6.0.2's in-tree build backend is still seen | `regression_pypi.rs` | the analyzer going blind |
 
 The regression suite was itself checked: removing the one documented exception
 (TypeScript 7) makes it fail with the exact package, file, line and rule.
@@ -390,6 +392,101 @@ LICENSE and README, and publishes a release with `SHA256SUMS`. Tags `v0.0.*` and
   Windows at 2x, a release is about 190 of the 2,000 free monthly minutes. Public repositories
   are not billed.
 
+## M4: PyPI (done 2026-12-17)
+
+Acceptance: eval numbers for PyPI, covering `setup.py`, `.pth`, build backends and wheels vs
+sdists. Results: `eval/results/RESULTS-pypi.md`.
+
+### What was built
+
+- A Python analyzer on Astral's `ruff_python_parser` (pure Rust, error-recovering, also reads
+  Python 2): imports and aliases (`import subprocess as sp`, `run = os.system`,
+  `__import__('os')`, `getattr(os, 'system')`), the same capabilities as npm, data sent to a
+  hardcoded host, `exec`/`eval` of decoded data, PyArmor, whitespace padding.
+- What runs on import: module-level code, class bodies, decorators and default values, plus
+  module-level functions that load-time code calls or registers. Everything else in a
+  function, lambdas and the `if __name__ == "__main__":` block run only on call (T2), and so
+  do modules imported inside such functions.
+- Entry points per kind of file. Wheel: `.pth` files and `sitecustomize`/`usercustomize` (T0,
+  every Python start), top-level modules and packages, looking through namespace packages
+  (T1). Sdist: `setup.py` and an in-tree build backend (T0), the packages it would install
+  (T1).
+- PyPI downloads from the JSON API, checked against PyPI's sha256, https only, cached.
+  turncoat compares the same kind of file for both releases: a pure wheel when both have one,
+  else the sdist, else a platform wheel; `#wheel` / `#sdist` force one. Archives (`.whl`,
+  `.zip`, `.tar.gz`) and directories work too, and the ecosystem is detected from the files.
+- PyPI rules: `pypi.pth.added` HIGH (LOW for setuptools' namespace boilerplate, recognized
+  statement by statement), `pypi.sitecustomize.added` HIGH, `pypi.wheel.dropped` MEDIUM,
+  `pypi.build-backend.in-tree` MEDIUM, dependency, build-requirement and direct-URL changes.
+- New on both ecosystems: `file.executable.disguised` HIGH (PE, ELF or Mach-O behind a source or
+  text name), `file.executable.added` MEDIUM (the first native executables in a package), and
+  new references to request catchers, tunnels and paste sites (`webhook.site`, `*.oast.fun`,
+  `ngrok`, ...) at HIGH at any tier.
+
+### Eval
+
+The dataset's `samples/pypi/compromised_lib` has 29 samples from 14 projects. 28 have a clean
+earlier release on PyPI (nhmpy's project is gone). The top-500 run diffs the latest release of
+each of the 500 most downloaded projects against the stable release before it.
+
+| Run | Malware at HIGH+ | Clean updates at HIGH+ |
+|-----|------------------|------------------------|
+| After the recall fixes below | 25/28 (89.3%) | 2/489 |
+| Final | **25/28 (89.3%)** | **0/489 (0.0%)** |
+
+Misses in the first pass (which also had one error), and what fixed them:
+
+- litellm 1.82.7 runs a base64-decoded script with `subprocess.run` at module level of
+  `proxy/proxy_server.py`. It showed as INFO "moved" because the old release had
+  `subprocess.run` elsewhere. That one was inside a function, so it ran on call, not on import.
+  Fixed by the load-time model above: now HIGH at T1.
+- mistralai 2.4.6 starts processes in `mistralai/client/__init__.py`. `mistralai/` has no
+  `__init__.py` (a namespace package), so the file wasn't an import entry. Fixed: namespace
+  directories are looked through; now HIGH at T1.
+- num2words 0.5.15 and 0.5.16 ship `num2words/_build.py`, a 1.3 MB Windows executable with a
+  Python name. Fixed by `file.executable.disguised`.
+- ultralytics 8.3.45 runs `os.system` with a `webhook.site` URL in `ultralytics/__init__.py`.
+  It was already MEDIUM; the drop-box host list makes it HIGH.
+- embiggen 0.11.97: the baseline has no wheel, so forcing `#wheel` failed. The harness now lets
+  turncoat match the sample's kind and fall back to what the baseline release has.
+
+Still missed:
+
+- ultralytics 8.3.41 and 8.3.42 (INFO): a new function `safe_run` makes a downloaded file
+  executable and starts it with `subprocess.Popen`, pointing it at a mining pool. Nothing calls
+  it on import, and the old release already used `subprocess.check_output`, so the
+  same-module rule reports it as INFO `behavior.changed`. A rule for "starts a file it just made
+  executable" would catch it.
+- memoryos 2.0.34 (MEDIUM): new Go executables for six platforms (`file.executable.added`) and a
+  new outbound request in a module nothing imports on load.
+
+False alarms in the first top-500 run, both fixed:
+
+- future 1.0.0: `setup(project_urls=...)` and `__copyright__ = '... (https://...)'` read as
+  install-time hosts. Hosts in `setup()`'s `url`/`download_url`/`project_urls`/`home_page`
+  keywords and in `__dunder__ = ...` assignments are metadata now.
+  (`requests.get(url=...)` still counts.)
+- google-cloud-aiplatform 2.13.0: setuptools writes the version into the name of its
+  `-nspkg.pth` file, so it looked new on every release. `.pth` names are compared with the
+  version masked, and setuptools' namespace boilerplate is LOW.
+
+Not analyzed in the top-500 run: 9 projects with fewer than two stable releases, and torch and
+pyspark, whose files exceed the 256 MiB download limit. turncoat now refuses those from the size
+PyPI reports, without downloading them. Median diff time on the samples is 414 ms offline
+(release build).
+
+npm, rerun with the same binary: **1366/1368 (99.9%)** at HIGH, up from 1348. The 18 samples
+that used a `postInstall` hook (with the capital I; it never runs) send to webhook.site from
+`bundle.js`, which the drop-box host list now flags. Clean npm updates are unchanged at
+14/902 (1.6%).
+
+Checks added: fixture tests on four hand-made distributions (`tests/fixtures/pypi`: `.pth`
+dropper, `setup.py` sending data, import-time vs call-time code, clean bump), CLI tests (PyPI
+directories, mixing ecosystems, bad specs, empty offline cache), and the PyPI regression suite
+in CI.
+
 ## Next
 
-- M4: PyPI.
+- PyPI follow-ups: inspect new dependencies (as npm does), PEP 740 provenance, Python
+  lockfiles (`uv.lock`, `poetry.lock`, `requirements.txt` with hashes), the "starts a file it
+  just made executable" rule, and the `malicious_intent` first-version samples.
