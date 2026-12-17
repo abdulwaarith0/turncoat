@@ -11,6 +11,12 @@ Two suites:
   one exists) that the dataset doesn't list as malicious; npm's `0.0.1-security` takedown
   placeholders never count. Results go to
   `eval/results/RESULTS.md`.
+- **PyPI recall and false alarms** (`harness_pypi.py`): every PyPI sample in the same dataset's
+  `samples/pypi/compromised_lib` whose project still has a clean earlier release on PyPI,
+  diffed against that release, using the same kind of file (wheel or sdist) as the sample; and
+  the latest release of each of the 500 most-downloaded PyPI projects
+  ([hugovk/top-pypi-packages](https://github.com/hugovk/top-pypi-packages)) against the release
+  before it. Results go to `eval/results/RESULTS-pypi.md`.
 
 ## Safety rules
 
@@ -22,12 +28,13 @@ built so that a mistake still can't hurt the host:
   filesystem and are never committed.
 - Every container runs as a non-root user, with a read-only root filesystem, all capabilities
   dropped and `no-new-privileges`.
-- Phases that **open** a sample (`probe`, `newdeps`, `analyze`) also run with `--network none`
+- Phases that **open** a sample (`probe`, `newdeps`, `analyze`, `pypi-analyze`) also run with `--network none`
   and the data volume mounted read-only. Each sample is decrypted into a `noexec` tmpfs,
   diffed, and deleted before the next one.
 - Archive extraction keeps regular files only: entries that escape the target folder, and
   symlinks or hardlinks, are dropped (7-Zip with `-snl-`, a hand-written tar filter).
-- The phases with network access (`fetch`, `fetch-deps`, `benign`) download the encrypted
+- The phases with network access (`fetch`, `fetch-deps`, `benign`, and the `pypi-` versions of
+  `fetch` and `benign`) download the encrypted
   samples, clean registry versions and the samples' new dependencies, but open no sample. `fetch-deps` reads
   only names and version ranges that `newdeps` wrote out.
 - In `analyze`, turncoat's registry is a mirror on the container's loopback, inside the same
@@ -49,6 +56,11 @@ eval/run.sh fetch-deps  # network: cache them; add the dataset's copies of remov
 eval/run.sh analyze     # offline: decrypt + diff each sample    -> eval/results/results.jsonl
 eval/run.sh benign      # network: ~900 clean updates, false alarms -> eval/results/benign.jsonl
 eval/run.sh report      # summarize                               -> eval/results/RESULTS.md
+
+eval/run.sh pypi-fetch    # network: PyPI samples, their clean baselines (wheel and sdist)
+eval/run.sh pypi-analyze  # offline: decrypt + diff each sample    -> eval/results/results-pypi.jsonl
+eval/run.sh pypi-benign   # network: top-500 latest releases, false alarms -> eval/results/benign-pypi.jsonl
+eval/run.sh pypi-report   # summarize                               -> eval/results/RESULTS-pypi.md
 ```
 
 To remove every sample afterwards: `docker volume rm turncoat-eval`.
