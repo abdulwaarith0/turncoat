@@ -788,6 +788,9 @@ fn via_of(info: &FileInfo) -> Vec<String> {
 }
 
 /// Severity of a newly added behavior, by capability and how automatically it runs.
+/// Newly obfuscated code is HIGH even when nothing calls it automatically: legitimate updates
+/// almost never start shipping obfuscator output (0 of 904 clean updates in the eval), and
+/// browser payloads are often loaded from a bundle no entry point reaches (`@coveops/abi`).
 pub fn severity_for(cap: Capability, tier: Tier) -> Severity {
     match (tier, cap) {
         (Tier::Install, Capability::NetHost) => Severity::High,
@@ -795,6 +798,7 @@ pub fn severity_for(cap: Capability, tier: Tier) -> Severity {
         (Tier::Import, Capability::NetHost) => Severity::Medium,
         (Tier::Import, _) => Severity::High,
         (Tier::Call, Capability::NetHost) => Severity::Info,
+        (Tier::Call, Capability::CodeObfuscated) => Severity::High,
         (Tier::Call, _) => Severity::Medium,
     }
 }
@@ -1130,6 +1134,14 @@ mod tests {
         assert_eq!(
             severity_for(Capability::NetHost, Tier::Call),
             Severity::Info
+        );
+        assert_eq!(
+            severity_for(Capability::CodeObfuscated, Tier::Call),
+            Severity::High
+        );
+        assert_eq!(
+            severity_for(Capability::ExecProcess, Tier::Call),
+            Severity::Medium
         );
     }
 }
