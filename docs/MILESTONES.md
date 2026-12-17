@@ -237,8 +237,20 @@ before it, from the registry (new-dependency inspection on, separate cache, no s
   methods (`get`, `post`, `request`, ...) and client factories (`create`, `extend`,
   `defaults`) count. Re-run: malware set unchanged (0 severity changes, 1,351 at HIGH); clean
   updates **12 / 904 (1.3%)** at HIGH, only `tcsp-test-vd` and `axios-builder` changed.
-- Still open: bindings ignore scope, so a minified `d.get(...)` on an unrelated `d` can still
-  look like `axios.get`. The proper fix is scope-aware resolution (oxc's semantic analysis).
+- Scope-aware bindings (follow-up): names now resolve through oxc's semantic analysis, so a
+  module binding applies only to uses of that exact declaration (a minified `d.get(...)` on an
+  unrelated `d` is no longer `axios.get`). Built-in names (`fetch`, `eval`, `WebSocket`, ...)
+  still count when declared locally, unless that declaration holds a module: minifiers never
+  produce those names, and a first version that skipped local `fetch` lost 27 findings in
+  `bun`'s installer and opened an evasion route (`function fetch(u, o) {...}`). `require`,
+  `window`, `global` and `globalThis` stay name-based (CommonJS/UMD wrappers pass them in as
+  parameters); `self` counts only as the real global (`var self = this`).
+  Re-run: 0 severity changes on either set (1,351 at HIGH; 12/904 clean updates); nothing
+  removed; 11 MEDIUM findings added in samples already caught, because baselines that call
+  `node-fetch` are no longer mistaken for global `fetch` (checked by hand on
+  `@asyncapi/generator` 2.8.4). Cost: about +20% on large packages (typescript 6->7: 868 ms
+  to 1,040 ms), nothing measurable on small ones. Declared minimum Rust corrected from 1.88 to
+  1.98, which every oxc 0.163 crate already required.
 
 ## Next
 
