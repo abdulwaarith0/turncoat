@@ -5,8 +5,11 @@
 //! (`const cp = require('child_process')`, `import { exec } from 'node:child_process'`), the
 //! second records uses of those names and of risky globals.
 //!
-//! Binding tracking is name-based and ignores shadowing. That can over-report in rare cases, but
-//! because turncoat compares two versions, a consistent over-report cancels out in the diff.
+//! Names are resolved with oxc's semantic analysis, so a binding applies only to uses of that
+//! exact declaration: in minified code, `d = require('axios')` in one function says nothing about
+//! an unrelated `d` in another. Built-in names (`fetch`, `eval`, ...) count unless that exact
+//! declaration holds a module: minifiers never produce those names, so a local `fetch` is a
+//! wrapper, and counting it closes an evasion route (`function fetch(u, o) { ... }`).
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -14,12 +17,14 @@ use oxc_allocator::Allocator;
 use oxc_ast::ast::{
     Argument, ArrayExpressionElement, AssignmentExpression, AssignmentTarget, BindingIdentifier,
     BindingPattern, CallExpression, ComputedMemberExpression, ExportAllDeclaration,
-    ExportFromDeclaration, Expression, ImportDeclaration, ImportDeclarationSpecifier,
-    ImportExpression, ModuleExportName, NewExpression, ObjectPropertyKind, Statement,
-    StaticMemberExpression, StringLiteral, TemplateLiteral, VariableDeclarator,
+    ExportFromDeclaration, Expression, IdentifierReference, ImportDeclaration,
+    ImportDeclarationSpecifier, ImportExpression, ModuleExportName, NewExpression,
+    ObjectPropertyKind, Statement, StaticMemberExpression, StringLiteral, TemplateLiteral,
+    VariableDeclarator,
 };
 use oxc_ast_visit::{Visit, walk};
 use oxc_parser::Parser;
+use oxc_semantic::{Scoping, SemanticBuilder, SymbolId};
 use oxc_span::{GetSpan, SourceType, Span};
 
 use crate::model::{Capability, Fact};
@@ -82,7 +87,11 @@ fn analyze_as(source: &str, source_type: SourceType) -> Option<JsAnalysis> {
     }
     // Aliases can be declared before the names they copy (`let t; ... t = https`), so bind until
     // nothing changes. Each pass only grows the maps, so this terminates; the cap is a backstop.
-    let mut binder = Binder::default();
+    let semantic = SemanticBuilder::new().build(&ret.program).semantic;
+    let names = Names {
+        scoping: semantic.scoping(),
+    };
+    let mut binder = Binder::new(names);
     for _ in 0..4 {
         binder.changed = false;
         binder.named_sites.clear();
@@ -96,6 +105,7 @@ fn analyze_as(source: &str, source_type: SourceType) -> Option<JsAnalysis> {
     let mut detector = Detector {
         source,
         lines: &lines,
+        names,
         modules: &binder.modules,
         named: &binder.named,
         facts: Vec::new(),
@@ -337,26 +347,81 @@ struct NamedSite {
     span: Span,
 }
 
-/// Local name -> every module it may hold.
-type ModuleBindings = HashMap<String, BTreeSet<String>>;
+/// What a name refers to: the declaration semantic analysis resolved it to or, for a name
+/// declared nowhere in the file (an implicit global), the name itself.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum Key {
+    Symbol(SymbolId),
+    Global(String),
+}
 
-#[derive(Default)]
-struct Binder {
+#[derive(Clone, Copy)]
+struct Names<'s> {
+    scoping: &'s Scoping,
+}
+
+impl Names<'_> {
+    fn binding(&self, id: &BindingIdentifier<'_>) -> Key {
+        match id.symbol_id.get() {
+            Some(symbol) => Key::Symbol(symbol),
+            None => Key::Global(id.name.to_string()),
+        }
+    }
+
+    fn reference(&self, id: &IdentifierReference<'_>) -> Key {
+        match id
+            .reference_id
+            .get()
+            .and_then(|r| self.scoping.get_reference(r).symbol_id())
+        {
+            Some(symbol) => Key::Symbol(symbol),
+            None => Key::Global(id.name.to_string()),
+        }
+    }
+
+    /// The name is not declared anywhere in the file, so it is the real global.
+    fn is_global(&self, id: &IdentifierReference<'_>) -> bool {
+        matches!(self.reference(id), Key::Global(_))
+    }
+
+    /// `window.x`, `globalThis.x`, ... UMD wrappers pass these in as parameters, so the names
+    /// count even when declared; `self` only as the real global (`var self = this` is common).
+    fn is_global_object(&self, id: &IdentifierReference<'_>) -> bool {
+        let name = id.name.as_str();
+        GLOBAL_OBJECTS.contains(&name) && (name != "self" || self.is_global(id))
+    }
+}
+
+/// Name -> every module it may hold.
+type ModuleBindings = HashMap<Key, BTreeSet<String>>;
+
+struct Binder<'s> {
+    names: Names<'s>,
     /// `const cp = require('child_process')`, `import * as cp`, and aliases such as
     /// `const t = isHttps ? https : http` (which binds `t` to both modules).
     modules: ModuleBindings,
-    /// local name -> (module, export) (`const { exec } = require(...)`, `import { exec }`).
-    named: HashMap<String, (String, String)>,
+    /// name -> (module, export) (`const { exec } = require(...)`, `import { exec }`).
+    named: HashMap<Key, (String, String)>,
     named_sites: Vec<NamedSite>,
     changed: bool,
 }
 
-impl Binder {
-    fn bind_modules(&mut self, local: &str, modules: BTreeSet<String>) {
+impl<'s> Binder<'s> {
+    fn new(names: Names<'s>) -> Self {
+        Self {
+            names,
+            modules: HashMap::new(),
+            named: HashMap::new(),
+            named_sites: Vec::new(),
+            changed: false,
+        }
+    }
+
+    fn bind_modules(&mut self, local: Key, modules: BTreeSet<String>) {
         if modules.is_empty() {
             return;
         }
-        let set = self.modules.entry(local.to_string()).or_default();
+        let set = self.modules.entry(local).or_default();
         let before = set.len();
         set.extend(modules);
         if set.len() != before {
@@ -374,7 +439,7 @@ impl Binder {
         match expr {
             Expression::Identifier(id) => self
                 .modules
-                .get(id.name.as_str())
+                .get(&self.names.reference(id))
                 .cloned()
                 .unwrap_or_default(),
             Expression::ConditionalExpression(c) => {
@@ -391,10 +456,10 @@ impl Binder {
         }
     }
 
-    fn bind_named(&mut self, local: &str, module: &str, export: &str, span: Span) {
+    fn bind_named(&mut self, local: Key, module: &str, export: &str, span: Span) {
         let value = (module.to_string(), export.to_string());
-        if self.named.get(local) != Some(&value) {
-            self.named.insert(local.to_string(), value);
+        if self.named.get(&local) != Some(&value) {
+            self.named.insert(local, value);
             self.changed = true;
         }
         self.named_sites.push(NamedSite {
@@ -405,14 +470,14 @@ impl Binder {
     }
 }
 
-impl<'a> Visit<'a> for Binder {
+impl<'a> Visit<'a> for Binder<'_> {
     fn visit_variable_declarator(&mut self, it: &VariableDeclarator<'a>) {
         if let Some(init) = &it.init {
             let init = init.without_parentheses();
             if let Some(module) = require_literal(init) {
                 match &it.id {
                     BindingPattern::BindingIdentifier(id) => {
-                        self.bind_modules(id.name.as_str(), BTreeSet::from([module]));
+                        self.bind_modules(self.names.binding(id), BTreeSet::from([module]));
                     }
                     BindingPattern::ObjectPattern(obj) => {
                         for prop in &obj.properties {
@@ -423,7 +488,8 @@ impl<'a> Visit<'a> for Binder {
                             else {
                                 continue;
                             };
-                            if let Some(local) = binding_name(&prop.value) {
+                            if let Some(local) = binding_identifier(&prop.value) {
+                                let local = self.names.binding(local);
                                 self.bind_named(local, &module, &export, prop.span);
                             }
                         }
@@ -438,12 +504,12 @@ impl<'a> Visit<'a> for Binder {
                     &it.id,
                 ) && let Some(export) = export.as_str()
                 {
-                    self.bind_named(id.name.as_str(), &module, export, it.span);
+                    self.bind_named(self.names.binding(id), &module, export, it.span);
                 }
             } else if let BindingPattern::BindingIdentifier(id) = &it.id {
                 // `const t = isHttps ? https : http`, `const a = b`
                 let set = self.module_set(init);
-                self.bind_modules(id.name.as_str(), set);
+                self.bind_modules(self.names.binding(id), set);
             }
         }
         walk::walk_variable_declarator(self, it);
@@ -453,7 +519,7 @@ impl<'a> Visit<'a> for Binder {
         // `transport = isHttps ? https : http` (assignment after a bare `let transport;`)
         if let AssignmentTarget::AssignmentTargetIdentifier(id) = &it.left {
             let set = self.module_set(&it.right);
-            self.bind_modules(id.name.as_str(), set);
+            self.bind_modules(self.names.reference(id), set);
         }
         walk::walk_assignment_expression(self, it);
     }
@@ -467,13 +533,13 @@ impl<'a> Visit<'a> for Binder {
                 match spec {
                     ImportDeclarationSpecifier::ImportDefaultSpecifier(s) => {
                         self.bind_modules(
-                            s.local.name.as_str(),
+                            self.names.binding(&s.local),
                             BTreeSet::from([module.to_string()]),
                         );
                     }
                     ImportDeclarationSpecifier::ImportNamespaceSpecifier(s) => {
                         self.bind_modules(
-                            s.local.name.as_str(),
+                            self.names.binding(&s.local),
                             BTreeSet::from([module.to_string()]),
                         );
                     }
@@ -486,7 +552,7 @@ impl<'a> Visit<'a> for Binder {
                                 None => continue,
                             },
                         };
-                        self.bind_named(s.local.name.as_str(), module, export, s.span);
+                        self.bind_named(self.names.binding(&s.local), module, export, s.span);
                     }
                 }
             }
@@ -494,10 +560,12 @@ impl<'a> Visit<'a> for Binder {
     }
 }
 
-fn binding_name<'b>(pattern: &'b BindingPattern<'_>) -> Option<&'b str> {
+fn binding_identifier<'b, 'a>(
+    pattern: &'b BindingPattern<'a>,
+) -> Option<&'b BindingIdentifier<'a>> {
     match pattern {
-        BindingPattern::BindingIdentifier(id) => Some(id.name.as_str()),
-        BindingPattern::AssignmentPattern(p) => binding_name(&p.left),
+        BindingPattern::BindingIdentifier(id) => Some(id),
+        BindingPattern::AssignmentPattern(p) => binding_identifier(&p.left),
         _ => None,
     }
 }
@@ -546,8 +614,9 @@ fn literal_expression(expr: &Expression<'_>) -> Option<String> {
 struct Detector<'s> {
     source: &'s str,
     lines: &'s LineIndex,
+    names: Names<'s>,
     modules: &'s ModuleBindings,
-    named: &'s HashMap<String, (String, String)>,
+    named: &'s HashMap<Key, (String, String)>,
     facts: Vec<Fact>,
     imports: BTreeSet<String>,
 }
@@ -578,8 +647,7 @@ impl Detector<'_> {
     fn member_access(&mut self, object: &Expression<'_>, property: Option<&str>, span: Span) {
         let modules: BTreeSet<String> = match object.without_parentheses() {
             Expression::Identifier(id) => {
-                let name = id.name.as_str();
-                if GLOBAL_OBJECTS.contains(&name) {
+                if self.names.is_global_object(id) {
                     match property {
                         Some("fetch") => self.push(Capability::NetOutbound, "fetch".into(), span),
                         Some("eval") => self.push(Capability::CodeDynamic, "eval".into(), span),
@@ -590,7 +658,7 @@ impl Detector<'_> {
                     }
                     return;
                 }
-                match self.modules.get(name) {
+                match self.modules.get(&self.names.reference(id)) {
                     Some(m) => m.clone(),
                     None => return,
                 }
@@ -617,6 +685,11 @@ impl Detector<'_> {
         }
     }
 
+    /// The declaration this name resolves to holds a module (`const fetch = require(...)`).
+    fn is_module_bound(&self, key: &Key) -> bool {
+        self.named.contains_key(key) || self.modules.contains_key(key)
+    }
+
     /// Is `callee` a function that makes a network request? `fetch`, `navigator.sendBeacon`,
     /// and anything [`classify`] maps to outbound network (`https.request`, `axios.post`, a
     /// default-imported HTTP client, including transpiled `(0, x.default)(...)` calls).
@@ -626,24 +699,26 @@ impl Detector<'_> {
         };
         match callee.without_parentheses() {
             Expression::Identifier(id) => {
-                let name = id.name.as_str();
-                name == "fetch"
-                    || self.named.get(name).is_some_and(|(m, e)| outbound(m, e))
+                let key = self.names.reference(id);
+                (id.name == "fetch" && !self.is_module_bound(&key))
+                    || self.named.get(&key).is_some_and(|(m, e)| outbound(m, e))
                     || self
                         .modules
-                        .get(name)
+                        .get(&key)
                         .is_some_and(|ms| ms.iter().any(|m| outbound(m, "default")))
             }
             Expression::StaticMemberExpression(m) => {
                 let prop = m.property.name.as_str();
                 match m.object.without_parentheses() {
-                    Expression::Identifier(o) if GLOBAL_OBJECTS.contains(&o.name.as_str()) => {
-                        prop == "fetch"
+                    Expression::Identifier(o) if self.names.is_global_object(o) => prop == "fetch",
+                    Expression::Identifier(o)
+                        if o.name == "navigator" && self.names.is_global(o) =>
+                    {
+                        prop == "sendBeacon"
                     }
-                    Expression::Identifier(o) if o.name == "navigator" => prop == "sendBeacon",
                     Expression::Identifier(o) => self
                         .modules
-                        .get(o.name.as_str())
+                        .get(&self.names.reference(o))
                         .is_some_and(|ms| ms.iter().any(|m| outbound(m, prop))),
                     other => require_literal(other).is_some_and(|m| outbound(&m, prop)),
                 }
@@ -712,11 +787,15 @@ impl<'a> Visit<'a> for Detector<'_> {
             self.push(Capability::NetSend, host, it.span);
         }
         if let Expression::Identifier(id) = it.callee.without_parentheses() {
-            let name = id.name.as_str();
-            match name {
-                "eval" => self.push(Capability::CodeDynamic, "eval".into(), it.span),
-                "Function" => self.push(Capability::CodeDynamic, "Function".into(), it.span),
-                "fetch" => self.push(Capability::NetOutbound, "fetch".into(), it.span),
+            let key = self.names.reference(id);
+            let builtin = !self.is_module_bound(&key);
+            match id.name.as_str() {
+                "eval" if builtin => self.push(Capability::CodeDynamic, "eval".into(), it.span),
+                "Function" if builtin => {
+                    self.push(Capability::CodeDynamic, "Function".into(), it.span)
+                }
+                "fetch" if builtin => self.push(Capability::NetOutbound, "fetch".into(), it.span),
+                // By name even when declared: CommonJS wrappers pass `require` in as a parameter.
                 "require" => match it.arguments.first().and_then(literal_argument) {
                     Some(module) => {
                         self.imports.insert(module);
@@ -729,11 +808,11 @@ impl<'a> Visit<'a> for Detector<'_> {
                     None => {}
                 },
                 _ => {
-                    if let Some((module, export)) = self.named.get(name).cloned() {
+                    if let Some((module, export)) = self.named.get(&key).cloned() {
                         if let Some((cap, api)) = classify(&module, &export) {
                             self.push(cap, api, it.span);
                         }
-                    } else if let Some(modules) = self.modules.get(name).cloned() {
+                    } else if let Some(modules) = self.modules.get(&key).cloned() {
                         for module in &modules {
                             if let Some((cap, api)) = classify(module, "default") {
                                 self.push(cap, api, it.span);
@@ -749,13 +828,17 @@ impl<'a> Visit<'a> for Detector<'_> {
     fn visit_new_expression(&mut self, it: &NewExpression<'a>) {
         if let Expression::Identifier(id) = it.callee.without_parentheses() {
             let name = id.name.as_str();
+            let key = self.names.reference(id);
+            let builtin = !self.is_module_bound(&key);
             match name {
-                "Function" => self.push(Capability::CodeDynamic, "Function".into(), it.span),
-                "WebSocket" | "XMLHttpRequest" | "EventSource" => {
+                "Function" if builtin => {
+                    self.push(Capability::CodeDynamic, "Function".into(), it.span)
+                }
+                "WebSocket" | "XMLHttpRequest" | "EventSource" if builtin => {
                     self.push(Capability::NetOutbound, name.to_string(), it.span)
                 }
                 _ => {
-                    if let Some((module, export)) = self.named.get(name).cloned()
+                    if let Some((module, export)) = self.named.get(&key).cloned()
                         && let Some((cap, api)) = classify(&module, &export)
                     {
                         self.push(cap, api, it.span);
@@ -1096,6 +1179,59 @@ mod tests {
         ] {
             assert!(sends(src).is_empty(), "{src}");
         }
+    }
+
+    #[test]
+    fn bindings_follow_scope() {
+        let lines = |src: &str, api: &str| {
+            analyze("index.js", src)
+                .facts
+                .iter()
+                .filter(|f| format!("{} {}", f.capability, f.api) == api)
+                .map(|f| f.line)
+                .collect::<Vec<_>>()
+        };
+        // Minified: `d` is axios in one function and a Map in another.
+        let src = "function a(u) { var d = require('axios'); return d.get(u); }\n\
+                   function b(d) { return d.get('k'); }\n\
+                   function c() { const d = new Map(); d.get('k'); d.post = 1; }";
+        assert_eq!(lines(src, "net.outbound axios.get"), [1]);
+        // A local named like a built-in is a wrapper around it, and still counts: otherwise
+        // `function fetch(u, o) { ... }` would hide every call made through it.
+        let src = "function fetch(u, o) { return globalThis.fetch(u, o); }\n\
+                   fetch('https://h.example/x', { body: secret });";
+        assert_eq!(lines(src, "net.outbound fetch"), [1, 2]);
+        assert_eq!(lines(src, "net.send h.example"), [2]);
+        // Unless that exact declaration holds a module.
+        let src = "const fetch = require('node-fetch');\nfetch(u);";
+        assert_eq!(lines(src, "net.outbound node-fetch()"), [2]);
+        assert!(lines(src, "net.outbound fetch").is_empty());
+        // `self` is often a local alias of `this`; as the real global it still counts.
+        assert!(apis("var self = this;\nself.fetch(u);").is_empty());
+        assert_eq!(lines("self.fetch(u);", "net.outbound fetch"), [1]);
+        // UMD and CommonJS wrappers pass the global object and `require` in as parameters.
+        assert_eq!(
+            lines(
+                "(function (global) {\nglobal.fetch(u);\n})(this);",
+                "net.outbound fetch"
+            ),
+            [2]
+        );
+        assert_eq!(
+            lines(
+                "(function (require, module) {\nvar cp = require('child_process');\ncp.exec(c);\n})",
+                "exec.process child_process.exec"
+            ),
+            [3]
+        );
+        // Implicit globals (never declared) still bind by name.
+        assert_eq!(
+            lines(
+                "t = require('https');\nt.request(o);",
+                "net.outbound https.request"
+            ),
+            [2]
+        );
     }
 
     #[test]
