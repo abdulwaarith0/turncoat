@@ -93,8 +93,9 @@ fn refactor_that_moves_code_is_info_only() {
     assert!(
         r.findings
             .iter()
-            // lib/b.js is reached from `main` through index.js, so it runs on import.
-            .all(|f| f.change == Change::Moved && f.tier == Some(Tier::Import))
+            // lib/b.js is reached from `main` through index.js, but `https.get` sits in the
+            // exported function: it runs when that is called.
+            .all(|f| f.change == Change::Moved && f.tier == Some(Tier::Call))
     );
 }
 
