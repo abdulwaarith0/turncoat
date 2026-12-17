@@ -145,3 +145,171 @@ fn registry_range_end_to_end() {
     assert_eq!(out.status.code(), Some(0));
     assert!(String::from_utf8_lossy(&out.stdout).starts_with("chalk 5.3.0 -> 5.4.1"));
 }
+
+fn lock_fixture(case: &str, side: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../turncoat-core/tests/fixtures/npm")
+        .join(case)
+        .join(side)
+}
+
+/// A cache directory with nothing in it, so `--offline` can never reach the network.
+fn empty_cache(name: &str) -> PathBuf {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = std::fs::remove_dir_all(&dir);
+    dir
+}
+
+#[test]
+fn lockfile_pair_offline() {
+    let out = Command::new(env!("CARGO_BIN_EXE_turncoat"))
+        .arg("lock")
+        .arg(lock_fixture("lockfile-offline", "old.json"))
+        .arg(lock_fixture("lockfile-offline", "new.json"))
+        .args(["--offline", "--no-color", "--cache-dir"])
+        .arg(empty_cache("lock-pair"))
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    // The integrity change on `pinned` is HIGH even though git packages aren't inspected.
+    assert_eq!(out.status.code(), Some(1), "{stdout}");
+    assert!(
+        stdout.contains("3 packages changed: 1 updated, 1 added, 1 removed"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("pinned 1.0.0 (same version, new contents)   HIGH"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("integrity was sha512-OLD, now sha512-NEW"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("fresh 0.1.0 (new) [dev]   LOW"), "{stdout}");
+    assert!(stdout.contains("not in the offline cache"), "{stdout}");
+    assert!(
+        stdout.contains("No longer installed: dropped 2.0.0 (removed)"),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("stable"), "{stdout}");
+}
+
+#[test]
+fn lockfile_json_and_markdown() {
+    let run = |format: &str| {
+        Command::new(env!("CARGO_BIN_EXE_turncoat"))
+            .arg("lock")
+            .arg(lock_fixture("lockfile-offline", "old.json"))
+            .arg(lock_fixture("lockfile-offline", "new.json"))
+            .args(["--offline", "--format", format, "--cache-dir"])
+            .arg(empty_cache(&format!("lock-{format}")))
+            .output()
+            .unwrap()
+    };
+    let json: serde_json::Value = serde_json::from_slice(&run("json").stdout).unwrap();
+    let packages = json["packages"].as_array().unwrap();
+    assert_eq!(packages.len(), 3);
+    assert_eq!(packages[0]["name"], "pinned");
+    assert_eq!(
+        packages[0]["findings"][0]["rule"],
+        "lockfile.integrity.changed"
+    );
+    assert!(json["lockfile"].as_str().unwrap().ends_with("new.json"));
+
+    let md = String::from_utf8(run("markdown").stdout).unwrap();
+    assert!(md.starts_with("### turncoat: `"), "{md}");
+    assert!(
+        md.contains("#### `pinned 1.0.0 (same version, new contents)` \u{2014} HIGH"),
+        "{md}"
+    );
+    assert!(md.contains("| HIGH | ~ | T0 |"), "{md}");
+}
+
+#[test]
+fn lockfile_against_git_base() {
+    let repo = empty_cache("lock-git-repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    let git = |args: &[&str]| {
+        let out = Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+            .args(args)
+            .current_dir(&repo)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    let lock = repo.join("package-lock.json");
+    std::fs::copy(lock_fixture("lockfile-offline", "old.json"), &lock).unwrap();
+    git(&["init", "-q"]);
+    git(&["add", "package-lock.json"]);
+    git(&["commit", "-q", "-m", "old"]);
+    std::fs::copy(lock_fixture("lockfile-offline", "new.json"), &lock).unwrap();
+
+    let out = Command::new(env!("CARGO_BIN_EXE_turncoat"))
+        .args([
+            "lock",
+            "--base",
+            "HEAD",
+            "--offline",
+            "--no-color",
+            "--cache-dir",
+        ])
+        .arg(empty_cache("lock-git-cache"))
+        .arg(&lock)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "{stdout}{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(stdout.contains("3 packages changed"), "{stdout}");
+
+    // A ref the repository doesn't have is an error, not an empty diff.
+    let out = Command::new(env!("CARGO_BIN_EXE_turncoat"))
+        .args(["lock", "--base", "no-such-ref", "--offline"])
+        .arg(&lock)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("git show no-such-ref"));
+}
+
+#[test]
+fn lockfile_bad_arguments_exit_two() {
+    let bin = env!("CARGO_BIN_EXE_turncoat");
+    let old = lock_fixture("lockfile-offline", "old.json");
+    let one = Command::new(bin).arg("lock").arg(&old).output().unwrap();
+    assert_eq!(one.status.code(), Some(2));
+    let both = Command::new(bin)
+        .args(["lock", "--base", "HEAD"])
+        .arg(&old)
+        .arg(&old)
+        .output()
+        .unwrap();
+    assert_eq!(both.status.code(), Some(2));
+    let option_ref = Command::new(bin)
+        .args(["lock", "--base=--output=x"])
+        .arg(&old)
+        .output()
+        .unwrap();
+    assert_eq!(option_ref.status.code(), Some(2));
+    let v1 = empty_cache("lock-v1");
+    std::fs::create_dir_all(&v1).unwrap();
+    let v1 = v1.join("package-lock.json");
+    std::fs::write(&v1, r#"{"lockfileVersion": 1, "dependencies": {}}"#).unwrap();
+    let out = Command::new(bin)
+        .arg("lock")
+        .arg(&v1)
+        .arg(&v1)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("npm 6"));
+}
