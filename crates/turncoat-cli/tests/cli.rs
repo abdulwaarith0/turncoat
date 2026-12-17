@@ -577,3 +577,34 @@ fn pypi_range_end_to_end() {
     );
     assert!(String::from_utf8_lossy(&out.stdout).starts_with("requests 2.32.2 -> 2.32.3"));
 }
+
+#[test]
+fn inspect_one_package_as_new() {
+    let pkg = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../turncoat-core/tests/fixtures/pypi/pth-startup/new");
+    let out = Command::new(env!("CARGO_BIN_EXE_turncoat"))
+        .args(["inspect", "--no-color"])
+        .arg(&pkg)
+        .output()
+        .expect("run turncoat");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(1), "{stdout}");
+    assert!(
+        stdout.starts_with("calc 1.0.1 (as a new package)   HIGH"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("calc-init.pth"), "{stdout}");
+
+    // A package that runs nothing as it arrives.
+    let quiet = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../turncoat-core/tests/fixtures/npm/clean-bump/new");
+    let out = Command::new(env!("CARGO_BIN_EXE_turncoat"))
+        .args(["inspect", "--no-color", "--format", "markdown"])
+        .arg(&quiet)
+        .output()
+        .expect("run turncoat");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert!(stdout.contains("(as a new package)"), "{stdout}");
+    assert!(stdout.contains("NO NEW BEHAVIOR"), "{stdout}");
+}
