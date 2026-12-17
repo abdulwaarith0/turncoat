@@ -118,6 +118,10 @@ What it checks today (PyPI):
   run-on-call, not run-on-import
 - a release that drops its wheel (pip then builds the sdist, running its build code), a new
   in-tree build backend, and new dependencies, build requirements and direct URL requirements
+- PEP 740 provenance: who attested each compared file, from PyPI's integrity API. A release
+  whose predecessor was attested by its trusted publisher (a CI workflow) but which itself has
+  no attestation is HIGH, the mark of an upload with a stolen API token; a different publishing
+  repository is MEDIUM
 - in lockfile mode (`uv.lock`, `poetry.lock`, `requirements.txt` with `--hash`): every updated
   package gets the full diff above between its two PyPI releases, every newly installed one is
   checked like a new dependency, and the pinned sha256 digests are checked: a version whose
