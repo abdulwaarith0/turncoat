@@ -280,7 +280,7 @@ before it, from the registry (new-dependency inspection on, separate cache, no s
   starts shipping obfuscated code on purpose (some commercial SDKs) now fails at the default
   `--fail-on high`; packages obfuscated in every release stay quiet, since only additions count.
 
-## M3: lockfile mode, SARIF, GitHub Action (in progress)
+## M3: lockfile mode, SARIF, GitHub Action (done 2026-12-17)
 
 ### Lockfile mode
 
@@ -346,6 +346,28 @@ stable fingerprint (FNV-1a of package, rule, message, file) so re-runs don't dup
 - Lockfile results keep the package's code snippet in `properties`, not as the lockfile line's
   context.
 
+### GitHub Action
+
+`action.yml` (composite) at the repo root: builds turncoat from the action's own source,
+fetches the pull request's base commit, runs `turncoat lock --base`, writes the Markdown report
+to the job summary and to one PR comment (found again by a hidden marker and updated in place),
+optionally writes SARIF, and fails the check at `fail-on`. Skips when the lockfile did not
+change.
+
+Acceptance, on the private test repo `abdulwaarith0/turncoat-action-test`, PR #1:
+
+- Bump chalk and add esbuild: check **failed** on esbuild's install script (7 HIGH findings),
+  comment posted with the report (27 changed packages), SARIF written (7 results).
+- Drop esbuild: check **passed**, the same comment updated to NO NEW BEHAVIOR (still one
+  comment), SARIF with 0 results.
+- Found and fixed: the build was never cached after a failing check, because `actions/cache`
+  saves only when the job succeeds and the action fails the job exactly when it finds
+  something. Restore and save are now separate steps. Verified from a cold cache: a failing run
+  saved the build (3 min compile), the next run restored it and the whole job took 13 s.
+- `hashFiles()` can't see files outside the workspace (the action's source), so the cache key
+  is computed in a step.
+
 ## Next
 
-- **M3**: the GitHub Action (PR comment on a test repo).
+- Prebuilt binaries (GitHub releases) so the action skips the first 3-minute build.
+- M4: PyPI.
