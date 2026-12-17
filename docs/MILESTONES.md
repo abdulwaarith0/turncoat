@@ -15,6 +15,9 @@ real-registry regression suite (see below).
 | Live fetch: download, sha512 verify, unpack, then offline from cache | `fetch.rs` (ignored test) | registry/cache breakage |
 | **Quiet (PyPI)**: 32 real releases of popular projects stay below MEDIUM, including the two first-run false alarms | `eval/benign-pypi.txt`, `regression_pypi.rs` | noise creeping in |
 | **Visible (PyPI)**: PyYAML 6.0.2's in-tree build backend is still seen | `regression_pypi.rs` | the analyzer going blind |
+| **PyPI new dependencies**: the quiet set runs with them on; coverage's `.pth` is MEDIUM, a missing name HIGH | `regression_pypi.rs` | dependency noise, or blindness |
+| **PEP 740**: sampleproject's attestation is seen added, and dropped when diffed backwards | `regression_pypi.rs` | integrity API breakage |
+| Real requirements file: altered digest HIGH, update diffed, new package inspected | `cli.rs` (ignored test) | Python lockfile breakage |
 
 The regression suite was itself checked: removing the one documented exception
 (TypeScript 7) makes it fail with the exact package, file, line and rule.
@@ -455,10 +458,10 @@ Still missed:
 - ultralytics 8.3.41 and 8.3.42 (INFO): a new function `safe_run` makes a downloaded file
   executable and starts it with `subprocess.Popen`, pointing it at a mining pool. Nothing calls
   it on import, and the old release already used `subprocess.check_output`, so the
-  same-module rule reports it as INFO `behavior.changed`. A rule for "starts a file it just made
-  executable" would catch it.
+  same-module rule reports it as INFO `behavior.changed`. Caught since by `exec.dropped`
+  (below).
 - memoryos 2.0.34 (MEDIUM): new Go executables for six platforms (`file.executable.added`) and a
-  new outbound request in a module nothing imports on load.
+  new outbound request in a module nothing imports on load. Also caught by `exec.dropped`.
 
 False alarms in the first top-500 run, both fixed:
 
@@ -485,8 +488,153 @@ dropper, `setup.py` sending data, import-time vs call-time code, clean bump), CL
 directories, mixing ecosystems, bad specs, empty offline cache), and the PyPI regression suite
 in CI.
 
+## PyPI follow-ups (done 2026-12-17)
+
+### Starts a file it made executable (`exec.dropped`)
+
+A new capability: a process call that starts a file the same function made executable. The
+chmod forms it knows are `os.chmod`/`lchmod`/`fchmod` with an executable mode, `Path.chmod`,
+`chmod +x`/`755` run as a command, and on npm `fs.chmod`/`fs.chmodSync` and shelljs's
+`chmod('+x', p)`. The path is followed through plain assignments. It is HIGH even when only a
+call runs it (T2), like hidden code, and the same-module rule doesn't soften it. Files that
+never mention `chmod` skip the scan.
+
+| | PyPI malware at HIGH+ | npm malware at HIGH+ | Clean PyPI / npm at HIGH+ |
+|---|---|---|---|
+| Before | 25/28 | 1366/1368 | 0/489, 14/902 |
+| After | **28/28 (100%)** | 1366/1368 | 0/489, 14/902 |
+
+ultralytics 8.3.41 and 8.3.42 (INFO before) and memoryos 2.0.34 (MEDIUM) are now HIGH. On npm,
+105 samples gain the finding as extra evidence; no severity changes. No clean update in either
+set produces it. Fixture: `tests/fixtures/pypi/dropper`.
+
+The rule doubled the npm eval's median time (304 → 608 ms, confirmed by rerunning the M4 image
+on the same machine: 301 ms). Most npm malware bundles mention `chmod`, so the scan ran on
+nearly every sample, and it collected the names in every assignment of every function,
+including whole modules a bundle wraps in functions. Now it walks only functions whose own text
+contains `chmod` (a function without it can't hold one that does) and stops collecting names at
+function boundaries. npm median back to **303 ms**, with no finding changed on any of the 1,368
+samples, the 28 PyPI ones or the 1,805 first-release ones. create-hest-app 0.1.7 → 0.1.8 (an
+831 KB bundle): 342 ms before, 195 ms after, 190 ms at M4 (best of 12 runs).
+
+### New PyPI dependencies are inspected
+
+Like npm (M2 Fix 4): for each requirement a release adds, turncoat picks the release pip would
+install (PEP 440 through `pep440-rs`: the highest match, yanked only if nothing else matches,
+pre-releases only if the specifier names one or nothing else matches), the file pip would
+prefer (pure wheel, then platform wheel, then sdist), downloads it sha256-checked and reports
+what it runs without being imported: `.pth` files, `sitecustomize`, an sdist's `setup.py`, and
+what those reach. One level deep, at most 25 new dependencies.
+
+The first pass was noisy: setuptools' `distutils-precedence.pth` reaches its whole import
+graph (dozens of HIGH findings), and `.pth` files in coverage and pywin32 were HIGH. The fix is
+the project's age, measured from the new release's upload day: a project first published less
+than 90 days before (or of unknown age) keeps full severity up to HIGH; an established one is
+MEDIUM at most, unless the finding is hidden code, data sent out, a dropped executable, a drop
+box or a disguised executable. Plain host references are left out. A requirement PyPI has no
+project for is HIGH (`pypi.dependency.missing`, the dependency-confusion signal).
+
+Evidence: the PyPI regression suite now runs with dependency inspection on and still stays
+quiet; a new visible check expects coverage 7.18.0's `.pth` at MEDIUM and a made-up name as
+missing at HIGH. Clean top-500 rerun: still 0/489 at HIGH and 30 at MEDIUM, unchanged. Real
+upgrades (black 22.12→23.1, pydantic 1.10→2.0, flask 2.2→2.3, jupyter-core 4→5) give no
+dependency findings and take 2–5 s.
+
+### Python lockfiles
+
+`turncoat lock` reads `uv.lock`, `poetry.lock` (including the old `[metadata.files]` hashes)
+and requirements files (`--hash`, markers, line continuations, `-e`, URL requirements). It
+recognizes the format from the contents, so the same `--base` and GitHub Action work. Mixing an
+npm lockfile with a Python one is refused with exit 2.
+
+- Updated packages get the full diff between their two PyPI releases; new ones are checked as
+  new dependencies (age counted from today).
+- Pinned sha256 digests: a version whose digests changed between the two lockfiles is
+  `lockfile.integrity.changed` HIGH. Files are compared by name when both sides name them;
+  adding a digest is not a change. Digests PyPI doesn't serve for that release are
+  `lockfile.integrity.mismatch` HIGH, and a pinned release PyPI doesn't have is
+  `lockfile.package.missing` HIGH.
+- Packages from git, URLs, paths or other indexes are listed (LOW, not inspected).
+
+Evidence: unit tests for each format; an offline uv.lock pair covering an editable app, a git
+dependency, a removal, a same-version digest change and a new package; a real
+`requirements.txt` end to end (an altered certifi digest is HIGH, a requests update is diffed,
+a new idna is inspected). Real lockfiles from GitHub with no changes made: pydantic's
+`uv.lock` (3 updated, LOW, 2.9 s), python-poetry's `poetry.lock` (38 changed, LOW, 8 s),
+pyca/cryptography's uv-compiled constraints file (3 changed, LOW, 5.4 s). None of them shows an
+integrity finding.
+
+### PEP 740 provenance
+
+PyPI publishes the attestations it verified at upload on its integrity API, including the
+trusted publisher (a GitHub or GitLab workflow, or a Google service account). turncoat reads it
+for both compared files:
+
+- `pypi.provenance.dropped` HIGH: the previous release was attested, this one wasn't. A stolen
+  API token can upload but can't produce the CI's attestation.
+- `pypi.publisher.changed` MEDIUM: a different repository or account attested it.
+- `pypi.publisher.workflow-changed` LOW: same repository, another workflow or environment.
+- `pypi.provenance.added` INFO.
+
+A lookup that fails on either side says nothing. Evidence: unit tests for each case, and a
+regression test on sampleproject (3.0.0 → 4.0.0 is INFO "added", by `pypa/sampleproject`'s
+`release.yml`; diffed backwards it is HIGH "dropped"). urllib3, attrs and certifi show their
+first attested releases as INFO.
+In the top-500 rerun with provenance on, no clean update gets a provenance or publisher finding
+at MEDIUM or above (0/489). The compromised samples can't test it: they are copies, not files
+PyPI serves, so there is no attestation to look up for them.
+
+### `inspect`, and packages malicious from their first release
+
+`turncoat inspect <package>` reports what one package runs as it arrives, as if it were a new
+dependency, for npm and PyPI: to vet a package before adding it. For PyPI it takes the file pip
+would install (any wheel before the sdist; `#sdist` picks the sdist). `--strict` keeps full
+severity for established projects.
+
+The dataset's `samples/pypi/malicious_intent` holds 1,816 packages published to do harm
+(typosquats, dependency-confusion probes, stealers). They have no clean release to diff
+against, so the eval (`eval/harness_intent.py`, results in `eval/results/RESULTS-intent.md`)
+inspects the earliest version of each, and also records what each does on import (a diff
+against an empty package), which `inspect` leaves out. Both views also run on the latest
+release of the 500 most downloaded projects, as if each were new.
+
+| Run | Malware, install view HIGH+ | Either view HIGH+ | Clean, install view HIGH+ | Clean, import view HIGH+ |
+|---|---|---|---|---|
+| First | 1335/1805 (74.0%) | 1511 (83.7%) | 27/489 (5.5%) | 84 (17.2%) |
+| `inspect` takes the file pip installs | 1335 (74.0%) | 1511 (83.7%) | **2/489 (0.4%)** | 84 (17.2%) |
+| setuptools commands run at install | 1335 (74.0%) | 1511 (83.7%) | 2 | 84 |
+| DNS lookups reach the network | **1355/1805 (75.1%)** | **1532 (84.9%)** | **2/489 (0.4%)** | 86 (17.6%) |
+
+- The first run's 27 clean alarms were `setup.py` compiler calls: `inspect` had taken the sdist
+  (the order used to compare two releases) where pip installs a wheel. The 2 left, coverage and
+  setuptools, really ship a `.pth` file that runs on every Python start.
+- 47 of the misses register a setuptools command (`setup(cmdclass={"install": PostInstall})`)
+  whose `run` method holds the payload. pip runs it, but turncoat counted methods as call-time.
+  Now the methods of a command class that load-time code refers to (by its base, or named in
+  `cmdclass`) run at load, with what they call. It changed no result on its own: those
+  payloads do things turncoat didn't model.
+- The commonest of those: a DNS lookup of a name built from the user's data
+  (`socket.gethostbyname`), the usual dependency-confusion beacon. Python DNS lookups
+  (`socket.gethostbyname`/`getaddrinfo`, dnspython) are now network access, as `dns.lookup`
+  already was on npm: 20 more probes caught, no clean package changes at install.
+
+Still missed (273, by structure only): payloads in functions nothing calls on install or import
+(they run when the user calls them or runs a console script), samples without a `setup.py`
+(the dataset kept only part of the package, mostly 2022), probes that only write a marker file
+or pull in another package during install (`fetch_build_eggs`), and 5 with no Python code.
+2022's samples are the weakest year (27.6% at install) for that reason.
+
+The import view catches 177 more malicious packages but flags 17.6% of clean ones (an HTTP
+client or `importlib` at import is normal), which is why `inspect` doesn't report it.
+
+Median `inspect` time on the samples: 7 ms offline.
+
+Checks added: unit tests for setuptools commands and DNS lookups, a `setup-cmdclass` fixture
+(a post-install command that starts a process), and a CLI test for `inspect`.
+
 ## Next
 
-- PyPI follow-ups: inspect new dependencies (as npm does), PEP 740 provenance, Python
-  lockfiles (`uv.lock`, `poetry.lock`, `requirements.txt` with hashes), the "starts a file it
-  just made executable" rule, and the `malicious_intent` first-version samples.
+- Publish a release with the PyPI and lockfile work (the Action pinned at v0.0.1 is npm-only).
+- First-release malware still missed: installs that pull in another package
+  (`fetch_build_eggs`, `pip` run from setup.py) and console-script entry points, which run the
+  moment the user types the command.
