@@ -72,6 +72,11 @@ turncoat lock --base main                      # package-lock.json vs its copy o
 turncoat lock --base origin/main app/package-lock.json
 turncoat lock --base main uv.lock
 
+# One package on its own, as if it were a new dependency: what it runs as it arrives
+# (install hooks, setup.py, .pth files), to vet a package before adding it:
+turncoat inspect pypi:somepkg@1.0.0
+turncoat inspect npm:somepkg@1.0.0
+
 Options:
   --format terminal|json|markdown|sarif
                                     markdown is ready to paste into a PR comment; sarif is for
