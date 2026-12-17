@@ -180,8 +180,9 @@ pub fn diff(old: &Source, new: &Source, options: &Options) -> Result<Report, Err
 /// [`diff::pypi_arrival_findings`] and [`diff::npm_arrival_findings`]): to vet a package before
 /// adding it. For a PyPI release the project's age counts: one first published less than
 /// [`diff::YOUNG_DEPENDENCY_DAYS`] days ago (or of unknown age, such as a local file) keeps
-/// full severity. The report's old version is empty.
-pub fn inspect(source: &Source, options: &Options) -> Result<Report, Error> {
+/// full severity, and so does every project when `strict` is set. The report's old version is
+/// empty.
+pub fn inspect(source: &Source, options: &Options, strict: bool) -> Result<Report, Error> {
     let registry = fetch::Registry::new(options.cache.clone(), options.offline);
     let index = pypi_index::Index::new(options.cache.clone(), options.offline);
     let package = load(source, &registry, &index, None)?;
@@ -189,6 +190,7 @@ pub fn inspect(source: &Source, options: &Options) -> Result<Report, Error> {
         diff::Ecosystem::Npm => diff::npm_arrival_findings(&package),
         diff::Ecosystem::Pypi => {
             let age = match source {
+                _ if strict => None,
                 Source::Pypi(spec) => index
                     .project(&spec.spec.name)
                     .ok()
