@@ -313,3 +313,69 @@ fn lockfile_bad_arguments_exit_two() {
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stderr).contains("npm 6"));
 }
+
+#[test]
+fn sarif_for_a_package_diff() {
+    let out = run("preinstall-dropper", &["--format", "sarif"]);
+    assert_eq!(out.status.code(), Some(1));
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["version"], "2.1.0");
+    let run = &doc["runs"][0];
+    assert_eq!(run["tool"]["driver"]["name"], "turncoat");
+    let results = run["results"].as_array().unwrap();
+    let exec = results
+        .iter()
+        .find(|r| r["ruleId"] == "behavior.added.exec.process")
+        .expect("exec result");
+    assert_eq!(exec["level"], "error");
+    assert_eq!(exec["properties"]["severity"], "CRITICAL");
+    let location = &exec["locations"][0]["physicalLocation"];
+    assert_eq!(location["artifactLocation"]["uri"], "setup.js");
+    assert!(location["region"]["startLine"].as_u64().is_some());
+    // Each rule is listed once, at the highest severity it reached.
+    let rules = run["tool"]["driver"]["rules"].as_array().unwrap();
+    let rule = &rules[exec["ruleIndex"].as_u64().unwrap() as usize];
+    assert_eq!(rule["id"], "behavior.added.exec.process");
+    assert_eq!(rule["properties"]["security-severity"], "9.5");
+}
+
+#[test]
+fn sarif_for_a_lockfile_points_at_the_lockfile_line() {
+    let new = lock_fixture("lockfile-offline", "new.json");
+    let out = Command::new(env!("CARGO_BIN_EXE_turncoat"))
+        .arg("lock")
+        .arg(lock_fixture("lockfile-offline", "old.json"))
+        .arg(&new)
+        .args(["--offline", "--format", "sarif", "--cache-dir"])
+        .arg(empty_cache("lock-sarif"))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let results = doc["runs"][0]["results"].as_array().unwrap();
+    let changed = results
+        .iter()
+        .find(|r| r["ruleId"] == "lockfile.integrity.changed")
+        .expect("integrity result");
+    let location = &changed["locations"][0]["physicalLocation"];
+    assert!(
+        location["artifactLocation"]["uri"]
+            .as_str()
+            .unwrap()
+            .ends_with("new.json")
+    );
+    // `"node_modules/pinned": {` is on line 6 of the fixture.
+    let text = std::fs::read_to_string(&new).unwrap();
+    let line = text
+        .lines()
+        .position(|l| l.contains("\"node_modules/pinned\""))
+        .unwrap()
+        + 1;
+    assert_eq!(location["region"]["startLine"], line);
+    assert!(
+        changed["message"]["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("pinned@1.0.0: ")
+    );
+}
