@@ -23,7 +23,8 @@ struct Cli {
 enum Command {
     /// Show what the new version of a package does that the old one didn't.
     Diff(DiffArgs),
-    /// Diff every package that changed between two npm lockfiles (package-lock.json v2/v3).
+    /// Diff every package that changed between two lockfiles: npm (package-lock.json v2/v3) or
+    /// Python (uv.lock, poetry.lock, requirements.txt pinned with hashes).
     Lock(LockArgs),
 }
 
@@ -35,7 +36,7 @@ struct DiffArgs {
     old: String,
     /// New version: a package directory or archive, `npm:name@version` or `pypi:name@version`.
     new: Option<String>,
-    /// Don't download and inspect the dependencies the new version adds (npm).
+    /// Don't download and inspect the dependencies the new version adds.
     #[arg(long)]
     no_new_deps: bool,
     #[command(flatten)]
@@ -224,13 +225,17 @@ fn run_lock(args: LockArgs) -> ExitCode {
         new_dependencies: false,
     };
     let label = path.to_string_lossy().replace('\\', "/");
-    let report = match turncoat_core::diff_npm_lockfiles(
-        &old,
-        &new,
-        &label,
-        &options,
-        usize::from(args.jobs),
-    ) {
+    // package-lock.json is JSON; Python lockfiles are TOML or requirements text.
+    let is_npm = |b: &[u8]| b.iter().find(|c| !c.is_ascii_whitespace()) == Some(&b'{');
+    let diff_lockfiles = if is_npm(&new) {
+        turncoat_core::diff_npm_lockfiles
+    } else {
+        turncoat_core::diff_python_lockfiles
+    };
+    if is_npm(&old) != is_npm(&new) {
+        return fail("can't compare an npm lockfile with a Python one");
+    }
+    let report = match diff_lockfiles(&old, &new, &label, &options, usize::from(args.jobs)) {
         Ok(r) => r,
         Err(e) => return fail(e),
     };
