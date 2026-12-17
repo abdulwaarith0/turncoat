@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Run the evaluation with the isolation flags.
 # Usage: eval/run.sh build|fetch|probe|newdeps|fetch-deps|analyze|benign|report
+#        eval/run.sh pypi-fetch|pypi-analyze|pypi-benign|pypi-report
 #
 # Samples live only in the Docker volume `turncoat-eval` (inside Docker's Linux VM, never on the
 # host filesystem). Phases that open samples run with no network, a read-only root and data
@@ -53,8 +54,23 @@ case "${1:-}" in
   report)
     docker run "${hardened[@]}" --network none -v "$RESULTS:/out" "$IMAGE" report
     ;;
+  pypi-fetch)
+    # Network on: the encrypted PyPI samples and the clean baselines. Opens no sample.
+    docker run "${hardened[@]}" -v "$VOLUME:/data" --entrypoint python3 "$IMAGE" /opt/eval/harness_pypi.py pypi-fetch
+    ;;
+  pypi-analyze)
+    # Opens samples: offline, read-only data.
+    docker run "${hardened[@]}" --network none -v "$VOLUME:/data:ro" -v "$RESULTS:/out" --entrypoint python3 "$IMAGE" /opt/eval/harness_pypi.py pypi-analyze
+    ;;
+  pypi-benign)
+    # Network on: clean PyPI releases only. Opens no sample.
+    docker run "${hardened[@]}" -v "$VOLUME:/data" -v "$RESULTS:/out" --entrypoint python3 "$IMAGE" /opt/eval/harness_pypi.py pypi-benign
+    ;;
+  pypi-report)
+    docker run "${hardened[@]}" --network none -v "$RESULTS:/out" --entrypoint python3 "$IMAGE" /opt/eval/harness_pypi.py pypi-report
+    ;;
   *)
-    echo "usage: $0 build|fetch|probe|newdeps|fetch-deps|analyze|benign|report" >&2
+    echo "usage: $0 build|fetch|probe|newdeps|fetch-deps|analyze|benign|report|pypi-fetch|pypi-analyze|pypi-benign|pypi-report" >&2
     exit 2
     ;;
 esac
