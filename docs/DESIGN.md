@@ -98,6 +98,7 @@ that reach it.
 |-----------------|-----------------------------------------------------------------|
 | `net.outbound`  | `http(s).request`, `fetch`, `net.connect`, `dns.*`, WebSocket; literal hosts/IPs/URLs extracted |
 | `exec.process`  | `child_process.*`, `Bun.spawn`, `Deno.Command`                  |
+| `exec.dropped`  | a process started from a file the same function made executable (`fs.chmodSync(p, 0o755)` then `spawn(p)`) |
 | `code.dynamic`  | `eval`, `new Function`, `vm.run*`, `require(<non-literal>)`     |
 | `code.obfuscated`| long base64/hex blobs, high-entropy strings, packed/minified-only-in-new-version, `\x`-heavy strings |
 | `fs.sensitive`  | reads of `~/.npmrc`, `~/.ssh`, `~/.aws`, browser profiles, wallet keystores, `.env` |
