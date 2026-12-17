@@ -15,10 +15,7 @@ const INFORMATION_URI: &str = "https://github.com/abdulwaarith0/turncoat";
 
 /// SARIF for a single-package diff.
 pub fn report(report: &Report, min: Severity) -> Value {
-    let package = format!(
-        "{} {} -> {}",
-        report.new.name, report.old.version, report.new.version
-    );
+    let package = crate::versions(report);
     let shown: Vec<(&Finding, Location)> = report
         .findings
         .iter()
