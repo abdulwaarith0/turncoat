@@ -117,8 +117,10 @@ What it checks today (PyPI):
 - a release that drops its wheel (pip then builds the sdist, running its build code), a new
   in-tree build backend, and new dependencies, build requirements and direct URL requirements
 - on both: machine code (PE, ELF, Mach-O) behind a source file's name, a package that starts
-  shipping executables, and new references to request catchers, tunnels and paste sites
-  (`webhook.site`, `*.oast.fun`, `ngrok`) that malware uses to collect stolen data
+  shipping executables, code that makes a file executable and then starts it (`os.chmod(p,
+  0o755)` then `subprocess.Popen([p, ...])`, `fs.chmodSync` then `spawn`), and new references
+  to request catchers, tunnels and paste sites (`webhook.site`, `*.oast.fun`, `ngrok`) that
+  malware uses to collect stolen data
 
 ## GitHub Action
 
