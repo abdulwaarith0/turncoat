@@ -260,16 +260,25 @@ before it, from the registry (new-dependency inspection on, separate cache, no s
   placeholder is an empty package, not a clean release. Now a stable sample is compared with the
   previous stable release; placeholders never count. 117 baselines changed; verdicts changed only
   for the 5 placeholder cases (4 `mgc`, `@vietmoney/react-big-calendar`), which have no clean
-  earlier version and are now skipped. Result: **1,347 / 1,368 (98.5%) at HIGH**.
+  earlier version and are now skipped. Result: **1,347 / 1,368 (98.5%) at HIGH**. The clean-update
+  check uses the same rule, so its pairs changed too: prerelease-to-release pairs that are nearly
+  the same build (`0.2.1-alpha.0 -> 0.2.1`) became real stable updates (`0.2.0 -> 0.2.1`), and
+  false alarms went from 12 / 904 to **16 / 902 (1.8%)**: 6 such pairs now HIGH (new network calls,
+  `new Function`, a provenance drop in feature releases), 2 prerelease pairs gone. No pair present
+  in both runs changed severity.
 - `@rxap/ngx-bootstrap` 19.0.3 and 19.0.4: nothing to find in the samples. 19.0.3 against 19.0.2
   is a version bump with no code change; the 19.0.4 sample does not contain the package's code
   (`fesm2022/rxap-ngx-bootstrap.mjs` is missing). Left as misses; not tuned for.
 - `@coveops/abi` 2.0.1: a browser crypto-wallet drainer (wallet addresses, `eth_sendTransaction`,
   XHR hooks) appended to two Stencil bundles under `dist/abi/`. The declared entries
   (`dist/index.cjs.js`, `dist/index.js`) do not exist, so nothing reaches it on import and it is
-  call-time code: reported as MEDIUM obfuscation at the right file. Raising added obfuscation to
-  HIGH at every tier would catch it, with 0 obfuscation findings on the 904 clean updates;
-  undecided (one sample, and some commercial SDKs ship obfuscated code).
+  call-time code, reported as MEDIUM obfuscation at the right file. **Decided: newly obfuscated
+  code is HIGH at every tier** (it was MEDIUM at call time). Legitimate updates almost never start
+  shipping obfuscator output, and browser payloads often sit in bundles no entry point reaches.
+  Re-run: malware **1,348 / 1,368 (98.5%) at HIGH**, the only change being `@coveops/abi`; clean
+  updates unchanged at 16 / 902 (0 obfuscation findings). Trade-off accepted: a package that
+  starts shipping obfuscated code on purpose (some commercial SDKs) now fails at the default
+  `--fail-on high`; packages obfuscated in every release stay quiet, since only additions count.
 
 ## Next
 
