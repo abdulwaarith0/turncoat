@@ -76,6 +76,7 @@ turncoat lock --base main uv.lock
 # (install hooks, setup.py, .pth files), to vet a package before adding it:
 turncoat inspect pypi:somepkg@1.0.0
 turncoat inspect npm:somepkg@1.0.0
+turncoat inspect --strict pypi:setuptools@75.6.0   # full severity, even for established projects
 
 Options:
   --format terminal|json|markdown|sarif
