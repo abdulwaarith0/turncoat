@@ -128,6 +128,10 @@ pub struct Fact {
     /// rather than where it is used. Evidence prefers use sites.
     #[serde(skip)]
     pub binding_site: bool,
+    /// True when the code sits in a function nothing calls while the module loads (Python):
+    /// importing the file doesn't run it, so it runs on call (T2) even in an imported file.
+    #[serde(skip)]
+    pub deferred: bool,
 }
 
 impl Fact {
