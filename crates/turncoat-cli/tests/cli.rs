@@ -380,6 +380,118 @@ fn sarif_for_a_lockfile_points_at_the_lockfile_line() {
     );
 }
 
+#[test]
+fn python_lockfile_pair_offline() {
+    let dir = pypi_fixture("lockfile-offline", "");
+    let new = dir.join("new.uv.lock");
+    let run = |format: &str| {
+        Command::new(env!("CARGO_BIN_EXE_turncoat"))
+            .arg("lock")
+            .arg(dir.join("old.uv.lock"))
+            .arg(&new)
+            .args(["--offline", "--no-color", "--format", format, "--cache-dir"])
+            .arg(empty_cache(&format!("pylock-{format}")))
+            .output()
+            .unwrap()
+    };
+    let out = run("terminal");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    // The same version with another digest for the same file is HIGH, even offline.
+    assert_eq!(out.status.code(), Some(1), "{stdout}");
+    for expected in [
+        "4 packages changed: 2 updated, 1 added, 1 removed",
+        "pinned 1.0.0 (same version, new contents)   HIGH",
+        "different sha256 digests",
+        "fresh 0.1.0 (new)   LOW",
+        "not in the offline cache",
+        "is installed from `git: https://example.invalid/gitdep.git",
+        "No longer installed: dropped 2.0.0 (removed)",
+    ] {
+        assert!(stdout.contains(expected), "{expected}\n{stdout}");
+    }
+    // The editable project itself and unchanged packages are not listed.
+    assert!(
+        !stdout.contains("stable") && !stdout.contains("app "),
+        "{stdout}"
+    );
+
+    // SARIF points at the package's `name = ...` line.
+    let out = run("sarif");
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let changed = doc["runs"][0]["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["ruleId"] == "lockfile.integrity.changed")
+        .expect("integrity result");
+    let text = std::fs::read_to_string(&new).unwrap();
+    let line = text.lines().position(|l| l == "name = \"pinned\"").unwrap() + 1;
+    assert_eq!(
+        changed["locations"][0]["physicalLocation"]["region"]["startLine"],
+        line
+    );
+    assert!(
+        changed["message"]["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("pinned==1.0.0: ")
+    );
+}
+
+#[test]
+fn npm_and_python_lockfiles_cannot_be_mixed() {
+    let out = Command::new(env!("CARGO_BIN_EXE_turncoat"))
+        .arg("lock")
+        .arg(lock_fixture("lockfile-offline", "old.json"))
+        .arg(pypi_fixture("lockfile-offline", "new.uv.lock"))
+        .args(["--offline", "--cache-dir"])
+        .arg(empty_cache("pylock-mixed"))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("npm lockfile with a Python one"));
+}
+
+#[test]
+#[ignore = "network"]
+fn requirements_lockfile_end_to_end() {
+    // requests is updated and idna is new; certifi keeps its version but pins another digest,
+    // one PyPI never served.
+    let dir = empty_cache("pylock-requirements");
+    std::fs::create_dir_all(&dir).unwrap();
+    let old = dir.join("old.txt");
+    let new = dir.join("requirements.txt");
+    let (ones, zeros) = ("1".repeat(64), "0".repeat(64));
+    std::fs::write(
+        &old,
+        format!("requests==2.32.2\ncertifi==2024.7.4 --hash=sha256:{ones}\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        &new,
+        format!("requests==2.32.3\ncertifi==2024.7.4 \\\n    --hash=sha256:{zeros}\nidna==3.7\n"),
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_turncoat"))
+        .arg("lock")
+        .arg(&old)
+        .arg(&new)
+        .arg("--no-color")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(1), "{stdout}");
+    for expected in [
+        "3 packages changed: 2 updated, 1 added, 0 removed",
+        "certifi 2024.7.4 (same version, new contents)   HIGH",
+        "lockfile expects different files for `certifi==2024.7.4` than PyPI serves",
+        "requests 2.32.2 -> 2.32.3",
+        "idna 3.7 (new)",
+    ] {
+        assert!(stdout.contains(expected), "{expected}\n{stdout}");
+    }
+}
+
 fn pypi_fixture(case: &str, side: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../turncoat-core/tests/fixtures/pypi")
