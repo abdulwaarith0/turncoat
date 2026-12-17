@@ -1614,6 +1614,7 @@ fn verb(cap: Capability) -> &'static str {
         Capability::CodeObfuscated => "hides what it does",
         Capability::NetSend => "sends data to a hardcoded host",
         Capability::ExecDropped => "starts a file it made executable",
+        Capability::PkgInstall => "installs other packages",
     }
 }
 
