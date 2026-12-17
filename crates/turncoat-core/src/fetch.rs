@@ -348,6 +348,89 @@ pub fn unpack_tgz(bytes: &[u8], limits: Limits) -> Result<FileTree, Error> {
     Ok(tree)
 }
 
+/// Unpack a zip archive (a wheel, or an sdist in `.zip` form) into memory, with the same rules
+/// as [`unpack_tgz`]. The top-level folder is stripped only when every file is inside one
+/// folder that isn't a wheel's `.dist-info` (a wheel's files sit at its root).
+pub fn unpack_zip(bytes: &[u8], limits: Limits) -> Result<FileTree, Error> {
+    let bad = |e: zip::result::ZipError| Error::BadArchive(e.to_string());
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(bad)?;
+    let mut entries: Vec<(usize, String)> = Vec::new();
+    for i in 0..archive.len() {
+        let file = archive.by_index_raw(i).map_err(bad)?;
+        if file.is_dir() || file.is_symlink() {
+            continue;
+        }
+        let raw = String::from_utf8_lossy(file.name_raw()).into_owned();
+        if let Some(path) = normalize(&raw).filter(|p| !p.is_empty()) {
+            entries.push((i, path));
+        }
+    }
+    let top = entries
+        .first()
+        .and_then(|(_, p)| p.split_once('/').map(|(t, _)| t.to_string()));
+    let strip = top.as_ref().is_some_and(|t| {
+        !t.ends_with(".dist-info")
+            && entries.iter().all(|(_, p)| {
+                p.strip_prefix(t.as_str())
+                    .is_some_and(|r| r.starts_with('/'))
+            })
+    });
+    if entries.len() > limits.max_files {
+        return Err(Error::LimitExceeded(format!(
+            "more than {} files",
+            limits.max_files
+        )));
+    }
+    let mut tree = FileTree::new();
+    let mut total: u64 = 0;
+    for (i, path) in entries {
+        let path = match (&top, strip) {
+            (Some(t), true) => path[t.len() + 1..].to_string(),
+            _ => path,
+        };
+        let mut file = archive.by_index(i).map_err(bad)?;
+        let read_err = |e: std::io::Error| Error::BadArchive(e.to_string());
+        if file.size() > limits.max_file_bytes {
+            let (size, hash) =
+                Fnv1a::hash_reader((&mut file).take(MAX_TARBALL_BYTES * 4)).map_err(read_err)?;
+            tree.insert_oversized(path, Oversized { size, hash });
+            continue;
+        }
+        // The declared size may lie; never read more than it allows.
+        let mut data = Vec::with_capacity(file.size() as usize);
+        (&mut file)
+            .take(limits.max_file_bytes + 1)
+            .read_to_end(&mut data)
+            .map_err(read_err)?;
+        if data.len() as u64 > limits.max_file_bytes {
+            return Err(Error::BadArchive(format!(
+                "{path}: larger than its declared size"
+            )));
+        }
+        total += data.len() as u64;
+        if total > limits.max_total_bytes {
+            return Err(Error::LimitExceeded(format!(
+                "package is larger than {} bytes",
+                limits.max_total_bytes
+            )));
+        }
+        tree.insert(path, data);
+    }
+    Ok(tree)
+}
+
+/// Unpack a package archive by its content: gzip (an npm tarball or an sdist `.tar.gz`) or zip
+/// (a wheel or a `.zip` sdist).
+pub fn unpack_archive(bytes: &[u8], limits: Limits) -> Result<FileTree, Error> {
+    match bytes {
+        [0x1f, 0x8b, ..] => unpack_tgz(bytes, limits),
+        [b'P', b'K', ..] => unpack_zip(bytes, limits),
+        _ => Err(Error::BadArchive(
+            "not a gzip tarball or zip archive".into(),
+        )),
+    }
+}
+
 fn strip_top_dir(raw: &str) -> Option<String> {
     let normalized = normalize(raw)?;
     let rest = match normalized.split_once('/') {
@@ -389,11 +472,7 @@ impl Registry {
             .unwrap_or_else(|_| DEFAULT_REGISTRY.to_string())
             .trim_end_matches('/')
             .to_string();
-        let agent = ureq::Agent::config_builder()
-            .timeout_global(Some(Duration::from_secs(120)))
-            .user_agent(USER_AGENT)
-            .build()
-            .into();
+        let agent = http_agent();
         Self {
             base,
             cache,
@@ -528,23 +607,40 @@ impl Registry {
     }
 
     fn get(&self, url: &str, limit: u64, accept: Option<&str>) -> Result<Vec<u8>, Error> {
-        let mut req = self.agent.get(url);
-        if let Some(accept) = accept {
-            req = req.header("Accept", accept);
-        }
-        let mut resp = req
-            .call()
-            .map_err(|e| Error::Network(format!("GET {url}: {e}")))?;
-        resp.body_mut()
-            .with_config()
-            .limit(limit)
-            .read_to_vec()
-            .map_err(|e| Error::Network(format!("GET {url}: {e}")))
+        http_get(&self.agent, url, limit, accept)
     }
 }
 
+pub(crate) fn http_agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(120)))
+        .user_agent(USER_AGENT)
+        .build()
+        .into()
+}
+
+pub(crate) fn http_get(
+    agent: &ureq::Agent,
+    url: &str,
+    limit: u64,
+    accept: Option<&str>,
+) -> Result<Vec<u8>, Error> {
+    let mut req = agent.get(url);
+    if let Some(accept) = accept {
+        req = req.header("Accept", accept);
+    }
+    let mut resp = req
+        .call()
+        .map_err(|e| Error::Network(format!("GET {url}: {e}")))?;
+    resp.body_mut()
+        .with_config()
+        .limit(limit)
+        .read_to_vec()
+        .map_err(|e| Error::Network(format!("GET {url}: {e}")))
+}
+
 /// Best-effort cache write: a failed write only costs a re-download later.
-fn write_atomic(path: &Path, bytes: &[u8]) {
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) {
     let Some(dir) = path.parent() else { return };
     if fs::create_dir_all(dir).is_err() {
         return;
