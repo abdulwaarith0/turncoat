@@ -52,7 +52,7 @@ pub fn lock_report(report: &LockReport, min: Severity, lockfile_text: &str) -> V
                     line,
                 },
             ));
-            packages.push(package_label(p));
+            packages.push(package_label(p, report.ecosystem));
         }
     }
     // The location is the lockfile line, so the package's code is not its context.
@@ -74,11 +74,13 @@ pub fn lock_report(report: &LockReport, min: Severity, lockfile_text: &str) -> V
     doc
 }
 
-fn package_label(p: &LockPackage) -> String {
+/// `a 1.0 -> 1.1`, or one version as the ecosystem writes it: `a@1.0` (npm), `a==1.0` (PyPI).
+fn package_label(p: &LockPackage, ecosystem: &str) -> String {
+    let at = if ecosystem == "pypi" { "==" } else { "@" };
     match (&p.old, &p.new) {
         (Some(o), Some(n)) if o != n => format!("{} {o} -> {n}", p.name),
-        (_, Some(n)) => format!("{}@{n}", p.name),
-        (Some(o), None) => format!("{}@{o}", p.name),
+        (_, Some(n)) => format!("{}{at}{n}", p.name),
+        (Some(o), None) => format!("{}{at}{o}", p.name),
         (None, None) => p.name.clone(),
     }
 }
@@ -218,9 +220,25 @@ fn security_severity(severity: Severity) -> &'static str {
 
 /// The 1-based line where the lockfile declares `"<path>": {`.
 fn entry_line(text: &str, path: &str) -> Option<u32> {
-    let needle = format!("\"{path}\":");
-    let at = text.find(&needle)?;
-    u32::try_from(text[..at].matches('\n').count() + 1).ok()
+    let line_of = |at: usize| u32::try_from(text[..at].matches('\n').count() + 1).ok();
+    // package-lock.json: `"node_modules/a": {`
+    if let Some(at) = text.find(&format!("\"{path}\":")) {
+        return line_of(at);
+    }
+    // uv.lock and poetry.lock: `name = "a"`; requirements: a line starting `a==` or `a[x]==`.
+    let toml = format!("name = \"{path}\"");
+    let mut offset = 0;
+    for line in text.split_inclusive('\n') {
+        let t = line.trim_end();
+        let pinned = t.strip_prefix(path).is_some_and(|rest| {
+            rest.starts_with("==") || rest.starts_with('[') || rest.starts_with(" @")
+        });
+        if t == toml || pinned {
+            return line_of(offset);
+        }
+        offset += line.len();
+    }
+    None
 }
 
 /// A stable 64-bit FNV-1a hash, hex: the same finding gets the same fingerprint on every run.
@@ -243,6 +261,10 @@ mod tests {
     fn lockfile_lines() {
         let text = "{\n  \"packages\": {\n    \"node_modules/a\": {},\n    \"node_modules/b/node_modules/a\": {}\n  }\n}\n";
         assert_eq!(entry_line(text, "node_modules/a"), Some(3));
+        let uv = "version = 1\n\n[[package]]\nname = \"anyio\"\nversion = \"4.4.0\"\n";
+        assert_eq!(entry_line(uv, "anyio"), Some(4));
+        let req = "# via x\nidna-ext==1\nidna==3.7 \\\n    --hash=sha256:00\n";
+        assert_eq!(entry_line(req, "idna"), Some(3));
         assert_eq!(entry_line(text, "node_modules/b/node_modules/a"), Some(4));
         assert_eq!(entry_line(text, "node_modules/c"), None);
     }
