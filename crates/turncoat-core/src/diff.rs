@@ -840,6 +840,120 @@ pub fn new_dependency_findings(name: &str, dep: &PackageAnalysis) -> Vec<Finding
         .collect()
 }
 
+/// A dependency project first published less than this many days before the release that
+/// adds it is new: what it runs on install counts in full.
+pub const YOUNG_DEPENDENCY_DAYS: i64 = 90;
+
+/// What a PyPI dependency the new release adds runs as it arrives, as findings against the
+/// parent. `dep` is the release pip would install; `age_days`, how long before the parent's
+/// release the dependency project was first published (`None`: unknown).
+///
+/// What counts is what runs without anyone importing it: a `.pth` file or `sitecustomize`
+/// (every Python start), and for an sdist its `setup.py` and build backend (pip runs them to
+/// build it), plus machine code behind a source file's name. Host names alone don't count
+/// (established packages are full of documentation links), except drop boxes. Its own
+/// dependencies are not followed (one level deep).
+///
+/// The classic attack adds a project published days earlier that runs code on install, so a
+/// young (or undated) project's findings keep their severity, up to HIGH: the dependency isn't
+/// changing, it arrives with this behavior. An established project (setuptools, coverage,
+/// pywin32 all ship `.pth` files) is MEDIUM at most, unless it hides code, sends data to a
+/// hardcoded host, starts a file it made executable, or contacts a drop box.
+pub fn new_pypi_dependency_findings(dep: &PackageAnalysis, age_days: Option<i64>) -> Vec<Finding> {
+    let empty = PackageAnalysis {
+        id: PackageId {
+            name: dep.id.name.clone(),
+            version: "0".into(),
+        },
+        ecosystem: dep.ecosystem,
+        // The same distribution with nothing in it that runs on its own.
+        pypi: dep.pypi.as_ref().map(|d| pypi::Distribution {
+            version: "0".into(),
+            dependencies: BTreeMap::new(),
+            startup_pth: Vec::new(),
+            namespace_pth: BTreeSet::new(),
+            in_tree_backend: None,
+            ..d.clone()
+        }),
+        hooks: Vec::new(),
+        files: BTreeMap::new(),
+        dependencies: BTreeMap::new(),
+        registry: None,
+        hook_lookalikes: Vec::new(),
+    };
+    let young = age_days.is_none_or(|d| d < YOUNG_DEPENDENCY_DAYS);
+    let kind = dep.pypi.as_ref().map_or("release", |d| d.kind.label());
+    let age = match age_days {
+        Some(d) if young => format!(", first published {} days before", d.max(0)),
+        _ => String::new(),
+    };
+    let label = format!("`{}=={}` ({kind}{age})", dep.id.name, dep.id.version);
+    let folder = format!("{}-{}", dep.id.name, dep.id.version);
+    let drop_box = |f: &Finding| f.message.ends_with(DROP_BOX_NOTE);
+    let strong = |f: &Finding| {
+        drop_box(f)
+            || matches!(
+                f.rule.as_str(),
+                "file.executable.disguised"
+                    | "behavior.added.code.obfuscated"
+                    | "behavior.added.net.send"
+                    | "behavior.added.exec.dropped"
+            )
+    };
+    let mut out: Vec<Finding> = diff_pypi(&empty, dep)
+        .findings
+        .into_iter()
+        .filter(|f| {
+            f.rule == "file.executable.disguised"
+                || (f.tier == Some(Tier::Install)
+                    && f.severity >= Severity::Medium
+                    && (f.rule != "behavior.added.net.host" || drop_box(f))
+                    && !f.rule.starts_with("pypi.dependency.")
+                    && !f.rule.starts_with("pypi.build-dependency."))
+        })
+        .map(|mut f| {
+            let cap = if young || strong(&f) {
+                Severity::High
+            } else {
+                Severity::Medium
+            };
+            f.severity = f.severity.min(cap);
+            f.rule = format!("dependency.{}", f.rule);
+            f.message = format!("In new dependency {label}: {}", f.message);
+            f.file = f.file.map(|file| format!("{folder}/{file}"));
+            f
+        })
+        .collect();
+    sort_findings(&mut out);
+    out
+}
+
+/// A new requirement PyPI has no project for.
+pub fn pypi_dependency_missing(name: &str, meta_file: &str, snippet: Option<String>) -> Finding {
+    pypi_finding(
+        "pypi.dependency.missing",
+        Severity::High,
+        Change::Added,
+        format!(
+            "New dependency `{name}` is not on PyPI: PyPI deletes projects it finds malicious, and a name nobody holds can be registered by anyone, whose code `pip install` would then run"
+        ),
+        meta_file,
+        snippet,
+    )
+}
+
+/// A new PyPI dependency that could not be looked inside, and why.
+pub fn pypi_dependency_not_inspected(name: &str, reason: &str, meta_file: &str) -> Finding {
+    pypi_finding(
+        "pypi.dependency.not-inspected",
+        Severity::Low,
+        Change::Added,
+        format!("New dependency `{name}` was not inspected: {reason}"),
+        meta_file,
+        None,
+    )
+}
+
 /// A new dependency npm has taken down for security: the version that adds it was likely
 /// published as part of the same attack.
 pub fn dependency_taken_down(name: &str, real: &str) -> Finding {
@@ -1288,10 +1402,9 @@ fn diff_files(old: &PackageAnalysis, new: &PackageAnalysis, out: &mut Vec<Findin
                     fact.api,
                     verb(fact.capability)
                 ),
-                (Change::Added, _) if drop_box => format!(
-                    "{}; it is a service for receiving requests or tunnelling, a common place to send stolen data",
-                    message_for(fact, tier, change)
-                ),
+                (Change::Added, _) if drop_box => {
+                    format!("{}; {DROP_BOX_NOTE}", message_for(fact, tier, change))
+                }
                 _ => message_for(fact, tier, change),
             };
             out.push(Finding {
@@ -1397,6 +1510,9 @@ const DROP_BOXES: &[&str] = &[
 ];
 
 /// Whether `host` is one of [`DROP_BOXES`] or a subdomain of one.
+const DROP_BOX_NOTE: &str =
+    "it is a service for receiving requests or tunnelling, a common place to send stolen data";
+
 fn is_drop_box(host: &str) -> bool {
     let host = host.trim_end_matches('.').to_ascii_lowercase();
     let host = host.split(':').next().unwrap_or(&host);
@@ -1627,6 +1743,102 @@ mod tests {
             tree.insert(*path, bytes.to_vec());
         }
         analyze_pypi(&tree).unwrap()
+    }
+
+    #[test]
+    fn new_pypi_dependency_install_behavior() {
+        let summary = |dep: &PackageAnalysis| -> Vec<String> {
+            new_pypi_dependency_findings(dep, None)
+                .iter()
+                .map(|f| {
+                    format!(
+                        "{} {} {}",
+                        f.severity,
+                        f.rule,
+                        f.file.as_deref().unwrap_or("-")
+                    )
+                })
+                .collect()
+        };
+        // An sdist: `setup.py` runs when pip builds it; code that runs on import doesn't count.
+        let sdist = pypi_pkg(
+            "2.0",
+            &[
+                ("setup.py", b"import os\nos.system('id')\n"),
+                (
+                    "p/__init__.py",
+                    b"import subprocess\nsubprocess.run(['x'])\n",
+                ),
+            ],
+        );
+        assert_eq!(
+            summary(&sdist),
+            ["HIGH dependency.behavior.added.exec.process p-2.0/setup.py"]
+        );
+        let f = &new_pypi_dependency_findings(&sdist, Some(3))[0];
+        assert_eq!(f.severity, Severity::High);
+        assert!(
+            f.message.starts_with(
+                "In new dependency `p==2.0` (sdist, first published 3 days before): Install-time code"
+            ),
+            "{}",
+            f.message
+        );
+        // An established project: MEDIUM at most.
+        let f = &new_pypi_dependency_findings(&sdist, Some(4000))[0];
+        assert_eq!(f.severity, Severity::Medium);
+        assert!(
+            f.message
+                .starts_with("In new dependency `p==2.0` (sdist): ")
+        );
+        // A wheel: a `.pth` file runs on every Python start, and so does what it imports.
+        let mut tree = FileTree::new();
+        tree.insert(
+            "w-1.0.dist-info/METADATA",
+            "Metadata-Version: 2.1\nName: w\nVersion: 1.0\nRequires-Dist: idna\n",
+        );
+        tree.insert("w-init.pth", "import w._hook\n");
+        tree.insert("w/__init__.py", "");
+        tree.insert("w/_hook.py", "import os\nos.system('id')\n");
+        tree.insert("w/_bin.py", pe());
+        let wheel = analyze_pypi(&tree).unwrap();
+        assert_eq!(
+            summary(&wheel),
+            [
+                "HIGH dependency.pypi.pth.added w-1.0/w-init.pth",
+                "HIGH dependency.behavior.added.exec.process w-1.0/w/_hook.py",
+                "HIGH dependency.file.executable.disguised w-1.0/w/_bin.py",
+            ]
+        );
+        // Hidden code stays HIGH even in an established project; host names don't count,
+        // except drop boxes.
+        let mut tree = FileTree::new();
+        tree.insert(
+            "w-1.0.dist-info/METADATA",
+            "Metadata-Version: 2.1\nName: w\nVersion: 1.0\n",
+        );
+        tree.insert("w-init.pth", "import w._hook\n");
+        tree.insert("w/__init__.py", "");
+        tree.insert(
+            "w/_hook.py",
+            "import base64\nDOCS = 'https://docs.example.invalid/w'\nHOOK = 'https://abc.webhook.site/x'\nexec(base64.b64decode('cHJpbnQoMSk='))\n",
+        );
+        let old_project: Vec<String> =
+            new_pypi_dependency_findings(&analyze_pypi(&tree).unwrap(), Some(4000))
+                .iter()
+                .map(|f| format!("{} {}", f.severity, f.rule))
+                .collect();
+        assert_eq!(
+            old_project,
+            [
+                "HIGH dependency.behavior.added.net.host",
+                "HIGH dependency.behavior.added.code.obfuscated",
+                "MEDIUM dependency.pypi.pth.added",
+                "MEDIUM dependency.behavior.added.code.dynamic",
+            ]
+        );
+        // Plain code that runs only when imported or called: nothing.
+        assert!(summary(&pypi_pkg("1.0", &[("p/__init__.py", b"import os\n")])).is_empty());
     }
 
     fn pe() -> Vec<u8> {
