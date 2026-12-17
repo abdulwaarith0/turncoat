@@ -81,10 +81,10 @@ Mean per-wave detection at HIGH+: 93.7% over 45 waves.
 | `behavior.added.net.outbound` | 538 |
 | `behavior.added.code.dynamic` | 392 |
 | `dependency.npm.install-hook.added` | 147 |
-| `dependency.behavior.added.net.outbound` | 146 |
 | `dependency.behavior.added.net.host` | 146 |
-| `dependency.behavior.added.code.dynamic` | 119 |
+| `dependency.behavior.added.net.outbound` | 146 |
 | `dependency.behavior.added.code.obfuscated` | 119 |
+| `dependency.behavior.added.code.dynamic` | 119 |
 | `npm.dependency.added-unregistered` | 111 |
 | `behavior.added.code.obfuscated` | 89 |
 | `dependency.behavior.added.net.send` | 27 |
@@ -142,4 +142,4 @@ look (a new install script is one); this counts them all as alarms.
 | `tvi-cli` | 0.1.5 | 0.1.4 | 2025-09-14 | medium | medium npm.hook-lookalike.added; medium behavior.added.code.dynamic; medium behavior.added.code.dynamic; medium behavior.added.net.outbound |
 | `mgc` | 1.2.1 | 0.0.1-security | 2026-04-02 | medium | medium npm.dependency.added; medium npm.dependency.added; medium npm.dependency.added; medium npm.dependency.added |
 
-Timing: median 216 ms, p95 755 ms per diff (offline, release build).
+Timing: median 299 ms, p95 996 ms per diff (offline, release build).
