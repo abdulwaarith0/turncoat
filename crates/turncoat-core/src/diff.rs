@@ -68,8 +68,12 @@ impl Ecosystem {
 /// Facts only the registry knows: who published, and how.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RegistryInfo {
+    /// npm: the account that published.
     pub publisher: Option<String>,
+    /// npm: published with a provenance attestation.
     pub provenance: bool,
+    /// PyPI: the trusted publisher that attested the compared file (PEP 740), if any.
+    pub trusted_publisher: Option<crate::pypi_index::Publisher>,
 }
 
 /// Pseudo-file key under which an install hook's shell command is analyzed.
@@ -511,6 +515,7 @@ pub fn diff(old: &PackageAnalysis, new: &PackageAnalysis) -> Report {
 pub fn diff_pypi(old: &PackageAnalysis, new: &PackageAnalysis) -> Report {
     let mut findings = Vec::new();
     diff_pypi_packaging(old, new, &mut findings);
+    diff_pypi_provenance(old, new, &mut findings);
     diff_pypi_dependencies(old, new, &mut findings);
     diff_native(old, new, &mut findings);
     let files = diff_files(old, new, &mut findings);
@@ -663,6 +668,50 @@ fn diff_pypi_packaging(old: &PackageAnalysis, new: &PackageAnalysis, out: &mut V
             None,
         ));
     }
+}
+
+/// PEP 740 attestations: who published each release's compared file. Only when both came from
+/// PyPI and both lookups succeeded.
+fn diff_pypi_provenance(old: &PackageAnalysis, new: &PackageAnalysis, out: &mut Vec<Finding>) {
+    let (Some(o), Some(n)) = (&old.registry, &new.registry) else {
+        return;
+    };
+    let file = match new.pypi.as_ref().map(|d| d.kind) {
+        Some(pypi::Kind::Sdist) => "PKG-INFO",
+        _ => "METADATA",
+    };
+    let (rule, severity, change, message) = match (&o.trusted_publisher, &n.trusted_publisher) {
+        (Some(op), None) => (
+            "pypi.provenance.dropped",
+            Severity::High,
+            Change::Removed,
+            format!(
+                "Provenance attestation dropped: the previous release was attested by its trusted publisher ({op}), this one was not (typical of an upload with a stolen API token)"
+            ),
+        ),
+        (None, Some(np)) => (
+            "pypi.provenance.added",
+            Severity::Info,
+            Change::Added,
+            format!("Now published with a PEP 740 attestation, by {np}"),
+        ),
+        (Some(op), Some(np)) if (&op.kind, &op.identity) != (&np.kind, &np.identity) => (
+            "pypi.publisher.changed",
+            Severity::Medium,
+            Change::Changed,
+            format!("Attested by a different trusted publisher: {np} (previous release: {op})"),
+        ),
+        (Some(op), Some(np)) if op != np => (
+            "pypi.publisher.workflow-changed",
+            Severity::Low,
+            Change::Changed,
+            format!(
+                "Attested by the same repository through another workflow or environment: {np} (previous release: {op})"
+            ),
+        ),
+        _ => return,
+    };
+    out.push(pypi_finding(rule, severity, change, message, file, None));
 }
 
 /// New requirements get installed with the package; build requirements when pip builds it.
@@ -1841,6 +1890,51 @@ mod tests {
         assert!(summary(&pypi_pkg("1.0", &[("p/__init__.py", b"import os\n")])).is_empty());
     }
 
+    #[test]
+    fn pypi_provenance_changes() {
+        use crate::pypi_index::Publisher;
+        let gh = |repo: &str, workflow: &str| Publisher {
+            kind: "GitHub".into(),
+            identity: repo.into(),
+            workflow: workflow.into(),
+            environment: String::new(),
+        };
+        let with = |p: Option<Publisher>| {
+            let mut a = pypi_pkg("1.0", &[]);
+            a.registry = Some(RegistryInfo {
+                trusted_publisher: p,
+                ..Default::default()
+            });
+            a
+        };
+        let rules = |o: Option<Publisher>, n: Option<Publisher>| -> Vec<String> {
+            diff_pypi(&with(o), &with(n))
+                .findings
+                .iter()
+                .map(|f| format!("{} {}", f.severity, f.rule))
+                .collect()
+        };
+        let main = Some(gh("o/p", "release.yml"));
+        assert_eq!(rules(main.clone(), None), ["HIGH pypi.provenance.dropped"]);
+        assert_eq!(rules(None, main.clone()), ["INFO pypi.provenance.added"]);
+        assert_eq!(
+            rules(main.clone(), Some(gh("evil/p", "release.yml"))),
+            ["MEDIUM pypi.publisher.changed"]
+        );
+        assert_eq!(
+            rules(main.clone(), Some(gh("o/p", "publish.yml"))),
+            ["LOW pypi.publisher.workflow-changed"]
+        );
+        assert!(rules(main.clone(), main.clone()).is_empty());
+        assert!(rules(None, None).is_empty());
+        // Unknown on either side (a local file, a failed lookup): nothing.
+        assert!(
+            diff_pypi(&pypi_pkg("1.0", &[]), &with(None))
+                .findings
+                .is_empty()
+        );
+    }
+
     fn pe() -> Vec<u8> {
         let mut b = vec![0u8; 0x80];
         b[..2].copy_from_slice(b"MZ");
@@ -2028,10 +2122,12 @@ mod tests {
         let attested = RegistryInfo {
             publisher: Some("alice".into()),
             provenance: true,
+            ..Default::default()
         };
         let stolen = RegistryInfo {
             publisher: Some("mallory".into()),
             provenance: false,
+            ..Default::default()
         };
         let r = diff_npm(&pkg(m, Some(attested.clone())), &pkg(m, Some(stolen)));
         assert_eq!(
