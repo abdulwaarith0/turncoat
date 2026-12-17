@@ -1,14 +1,17 @@
 name: turncoat
 description: >-
   A behavior changelog for dependency updates: diffs every package a pull request changes in
-  package-lock.json and reports what the new versions do that the old ones didn't.
+  a lockfile (package-lock.json, uv.lock, poetry.lock, or requirements.txt with hashes) and
+  reports what the new versions do that the old ones didn't.
 branding:
   icon: shield
   color: red
 
 inputs:
   lockfile:
-    description: Path to the npm lockfile, relative to the repository root.
+    description: >-
+      Path to the lockfile, relative to the repository root: package-lock.json, uv.lock,
+      poetry.lock, or a requirements file pinned with hashes.
     default: package-lock.json
   base:
     description: >-
