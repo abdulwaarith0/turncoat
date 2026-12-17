@@ -77,13 +77,13 @@ Mean per-wave detection at HIGH+: 94.5% over 43 waves.
 |---|---|
 | `npm.install-hook.added` | 1101 |
 | `behavior.added.net.host` | 895 |
-| `behavior.added.exec.process` | 670 |
 | `behavior.added.code.obfuscated` | 667 |
+| `behavior.added.exec.process` | 663 |
 | `behavior.added.net.outbound` | 538 |
 | `behavior.added.code.dynamic` | 391 |
 | `dependency.npm.install-hook.added` | 147 |
-| `dependency.behavior.added.net.outbound` | 146 |
 | `dependency.behavior.added.net.host` | 146 |
+| `dependency.behavior.added.net.outbound` | 146 |
 | `dependency.behavior.added.code.obfuscated` | 119 |
 | `dependency.behavior.added.code.dynamic` | 119 |
 | `npm.dependency.added-unregistered` | 111 |
@@ -104,16 +104,16 @@ registry, neither listed as malicious). Some of these HIGHs are real changes wor
 look (a new install script is one); this counts them all as alarms.
 
 - clean updates: 902
-- **flagged at HIGH or above: 16 (1.8%)**
+- **flagged at HIGH or above: 14 (1.6%)**
 
 | Rule (HIGH+, once per update) | Updates |
 |---|---|
 | `behavior.added.net.outbound` | 6 |
 | `behavior.added.code.dynamic` | 4 |
 | `npm.provenance.dropped` | 3 |
-| `behavior.added.exec.process` | 3 |
 | `behavior.added.net.send` | 2 |
 | `npm.install-hook.changed` | 1 |
+| `behavior.added.exec.process` | 1 |
 
 ## Missed at HIGH
 
@@ -140,4 +140,4 @@ look (a new install script is one); this counts them all as alarms.
 | `thangved-react-grid` | 1.0.3 | 1.0.2 | 2025-09-14 | medium | medium npm.hook-lookalike.added; medium behavior.added.net.outbound; medium behavior.added.code.dynamic; medium behavior.added.code.dynamic |
 | `tvi-cli` | 0.1.5 | 0.1.4 | 2025-09-14 | medium | medium npm.hook-lookalike.added; medium behavior.added.code.dynamic; medium behavior.added.code.dynamic; medium behavior.added.net.outbound |
 
-Timing: median 310 ms, p95 1016 ms per diff (offline, release build).
+Timing: median 303 ms, p95 995 ms per diff (offline, release build).
