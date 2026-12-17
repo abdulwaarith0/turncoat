@@ -112,3 +112,20 @@ fn import_time_and_call_time_code_differ() {
             .any(|f| f.file.as_deref() == Some("calc/plugins.py") && f.severity == Severity::Medium)
     );
 }
+
+#[test]
+fn starting_a_file_it_made_executable() {
+    let r = diff("dropper");
+    // calc already ran processes through `subprocess`, so the new `Popen` alone is a swap
+    // within the module; making the file executable first is what's new.
+    assert_eq!(
+        summary(&r, Severity::Info),
+        vec![
+            "HIGH Added T2 behavior.added.exec.dropped",
+            "INFO Changed T2 behavior.changed.exec.process",
+        ]
+    );
+    let dropped = find(&r, "behavior.added.exec.dropped");
+    assert_eq!(dropped.file.as_deref(), Some("calc/tools.py"));
+    assert_eq!(dropped.line, Some(14));
+}
