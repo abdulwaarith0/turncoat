@@ -330,6 +330,22 @@ Reusing the exact old function was already silent, so this opens no new route. G
   the registry). Clean updates: **14 / 902 (1.6%)** at HIGH, from 16 (`napi-postinstall` and
   `@uipath/maestro-tool`, both `child_process` swaps). `ws` 8.2.3 to 8.17.1: INFO.
 
+### SARIF output
+
+`--format sarif` (SARIF 2.1.0) on both commands. Each finding is a result whose `level` follows
+its severity (CRITICAL/HIGH error, MEDIUM warning, LOW/INFO note); each rule carries the highest
+severity it reached in the run as `security-severity`, which code scanning ranks alerts by.
+Lockfile results point at the line of the package's entry in the lockfile, so code scanning can
+annotate the change itself; package diffs point at the file inside the package. Results carry a
+stable fingerprint (FNV-1a of package, rule, message, file) so re-runs don't duplicate alerts.
+
+- Checked against the official OASIS schema (`sarif-schema-2.1.0.json`) with `jsonschema`: the
+  first output had 25 errors (a `contextRegion` with only a snippet; regions need a start line).
+  Now 0 on four outputs: a package diff, the CLI fixture, a lockfile diff with every lockfile
+  rule, and axios's real lockfile (63 results, 63 distinct fingerprints).
+- Lockfile results keep the package's code snippet in `properties`, not as the lockfile line's
+  context.
+
 ## Next
 
-- **M3**: SARIF output, then the GitHub Action (PR comment on a test repo).
+- **M3**: the GitHub Action (PR comment on a test repo).
