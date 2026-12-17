@@ -9,6 +9,8 @@ use crate::model::{
     Capability, Change, Fact, FileStats, Finding, PackageId, Report, Severity, Tier,
 };
 use crate::npm::{self, DepSource, Hook, Manifest};
+use crate::pypi;
+use crate::python;
 use crate::tree::{FileTree, Fnv1a};
 
 /// JS files above this size are not parsed. They are reported as "behavior unknown" when new
@@ -27,11 +29,16 @@ pub struct FileInfo {
     /// an analysis with `parsed: false`.
     pub analysis: Option<JsAnalysis>,
     pub size: u64,
+    /// The native executable format the file's bytes are in, whatever its name says.
+    pub native: Option<&'static str>,
 }
 
 #[derive(Debug, Clone)]
 pub struct PackageAnalysis {
     pub id: PackageId,
+    pub ecosystem: Ecosystem,
+    /// For PyPI: the release's packaging (wheel or sdist), startup files and build backend.
+    pub pypi: Option<pypi::Distribution>,
     pub hooks: Vec<Hook>,
     /// Real files, plus one pseudo-file per install hook command (see [`hook_key`]).
     pub files: BTreeMap<String, FileInfo>,
@@ -41,6 +48,21 @@ pub struct PackageAnalysis {
     pub registry: Option<RegistryInfo>,
     /// Scripts that look like install hooks but don't run: (name, hook, command).
     pub hook_lookalikes: Vec<(String, String, String)>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ecosystem {
+    Npm,
+    Pypi,
+}
+
+impl Ecosystem {
+    pub fn id(self) -> &'static str {
+        match self {
+            Ecosystem::Npm => "npm",
+            Ecosystem::Pypi => "pypi",
+        }
+    }
 }
 
 /// Facts only the registry knows: who published, and how.
@@ -71,75 +93,19 @@ pub fn analyze_npm_with(
     let hook_lookalikes = npm::hook_lookalikes(&manifest);
     let entries = npm::entry_tiers(&manifest, &hooks, tree);
 
-    let unparsed = || JsAnalysis {
-        parsed: false,
-        ..JsAnalysis::default()
-    };
-    let mut analyses: BTreeMap<&str, Option<JsAnalysis>> = tree
-        .iter()
-        .map(|(path, bytes)| {
-            let analysis = js::is_js_path(path).then(|| {
-                if bytes.len() as u64 > MAX_ANALYZED_BYTES {
-                    unparsed()
-                } else {
-                    js::analyze(path, &String::from_utf8_lossy(bytes))
-                }
-            });
-            (path, analysis)
-        })
-        .collect();
-    let oversized: BTreeMap<&str, _> = tree.oversized().collect();
-    for &path in oversized.keys() {
-        analyses.insert(path, js::is_js_path(path).then(unparsed));
-    }
-    let reach = graph::propagate(
+    let mut files = build_files(
+        tree,
         entries
             .into_iter()
             .map(|(path, e)| (path, (e.tier, e.reached_from)))
             .collect(),
-        |path| {
-            analyses
-                .get(path)
-                .and_then(Option::as_ref)
-                .map(|a| {
-                    a.imports
-                        .iter()
-                        .filter_map(|spec| npm::resolve_relative(path, spec, tree))
-                        .collect()
-                })
-                .unwrap_or_default()
+        |path| js::is_js_path(path).then_some(Lang::Js),
+        |path, spec| {
+            npm::resolve_relative(path, spec, tree)
+                .into_iter()
+                .collect()
         },
     );
-
-    let mut files = BTreeMap::new();
-    for (path, analysis) in analyses {
-        let (tier, reached_from, chain) = match reach.get(path) {
-            Some(r) => (
-                r.tier,
-                r.reached_from.iter().cloned().collect(),
-                r.chain.clone(),
-            ),
-            None => (Tier::Call, Vec::new(), Vec::new()),
-        };
-        let (size, hash) = match oversized.get(path) {
-            Some(o) => (o.size, o.hash),
-            None => {
-                let bytes = tree.get(path).unwrap_or_default();
-                (bytes.len() as u64, Fnv1a::hash(bytes))
-            }
-        };
-        files.insert(
-            path.to_string(),
-            FileInfo {
-                hash,
-                tier,
-                reached_from,
-                chain,
-                analysis,
-                size,
-            },
-        );
-    }
     for hook in &hooks {
         files.insert(
             hook_key(&hook.name),
@@ -154,6 +120,7 @@ pub fn analyze_npm_with(
                     ..JsAnalysis::default()
                 }),
                 size: hook.command.len() as u64,
+                native: None,
             },
         );
     }
@@ -162,11 +129,251 @@ pub fn analyze_npm_with(
             name: manifest.name,
             version: manifest.version,
         },
+        ecosystem: Ecosystem::Npm,
+        pypi: None,
         hook_lookalikes,
         hooks,
         files,
         dependencies: manifest.dependencies,
         registry,
+    })
+}
+
+/// Languages turncoat analyzes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Lang {
+    Js,
+    Python,
+    /// A `.pth` file: its `import` lines are Python run on startup.
+    Pth,
+}
+
+fn analyze_source(lang: Lang, path: &str, source: &str) -> JsAnalysis {
+    match lang {
+        Lang::Js => js::analyze(path, source),
+        Lang::Python => python::analyze(source),
+        Lang::Pth => python::pth_code(source)
+            .map(|code| python::analyze(&code))
+            .unwrap_or(JsAnalysis {
+                parsed: true,
+                ..JsAnalysis::default()
+            }),
+    }
+}
+
+/// Analyze every file of `lang_of`'s languages, spread tiers from `entries` along the imports
+/// `resolve` finds, and record each file's hash, size and tier.
+fn build_files<'t>(
+    tree: &'t FileTree,
+    entries: BTreeMap<String, (Tier, BTreeSet<String>)>,
+    lang_of: impl Fn(&str) -> Option<Lang>,
+    resolve: impl Fn(&str, &str) -> Vec<String>,
+) -> BTreeMap<String, FileInfo> {
+    let unparsed = || JsAnalysis {
+        parsed: false,
+        ..JsAnalysis::default()
+    };
+    let mut analyses: BTreeMap<&'t str, Option<JsAnalysis>> = tree
+        .iter()
+        .map(|(path, bytes)| {
+            // Machine code named like source is reported as such, not parsed as source.
+            let lang = lang_of(path).filter(|_| native_format(bytes).is_none());
+            let analysis = lang.map(|lang| {
+                if bytes.len() as u64 > MAX_ANALYZED_BYTES {
+                    unparsed()
+                } else {
+                    analyze_source(lang, path, &String::from_utf8_lossy(bytes))
+                }
+            });
+            (path, analysis)
+        })
+        .collect();
+    let oversized: BTreeMap<&str, _> = tree.oversized().collect();
+    for &path in oversized.keys() {
+        analyses.insert(path, lang_of(path).map(|_| unparsed()));
+    }
+    let reach = graph::propagate(entries, |path| {
+        analyses
+            .get(path)
+            .and_then(Option::as_ref)
+            .map(|a| {
+                let now = a.imports.iter().map(|spec| (spec, false));
+                let later = a.deferred_imports.iter().map(|spec| (spec, true));
+                now.chain(later)
+                    .flat_map(|(spec, deferred)| {
+                        resolve(path, spec).into_iter().map(move |t| (t, deferred))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    });
+
+    let mut files = BTreeMap::new();
+    for (path, analysis) in analyses {
+        let (tier, reached_from, chain) = match reach.get(path) {
+            Some(r) => (
+                r.tier,
+                r.reached_from.iter().cloned().collect(),
+                r.chain.clone(),
+            ),
+            None => (Tier::Call, Vec::new(), Vec::new()),
+        };
+        let (size, hash, native) = match oversized.get(path) {
+            Some(o) => (o.size, o.hash, None),
+            None => {
+                let bytes = tree.get(path).unwrap_or_default();
+                (bytes.len() as u64, Fnv1a::hash(bytes), native_format(bytes))
+            }
+        };
+        files.insert(
+            path.to_string(),
+            FileInfo {
+                hash,
+                tier,
+                reached_from,
+                chain,
+                analysis,
+                size,
+                native,
+            },
+        );
+    }
+    files
+}
+
+/// The native executable format of `bytes`, from its magic number: Windows PE (`MZ` header
+/// pointing at a `PE` signature), ELF or Mach-O.
+pub(crate) fn native_format(bytes: &[u8]) -> Option<&'static str> {
+    let u32_le = |at: usize| {
+        bytes
+            .get(at..at + 4)
+            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    };
+    if bytes.starts_with(b"MZ")
+        && let Some(pe) = u32_le(0x3c)
+        && bytes.get(pe as usize..pe as usize + 4) == Some(b"PE\0\0")
+    {
+        return Some("Windows executable (PE)");
+    }
+    if bytes.starts_with(b"\x7fELF") {
+        return Some("ELF executable");
+    }
+    match u32_le(0) {
+        Some(0xfeed_face | 0xfeed_facf | 0xcefa_edfe | 0xcffa_edfe) => Some("Mach-O executable"),
+        _ => None,
+    }
+}
+
+/// Extensions of files that hold source code or text, never machine code.
+const TEXT_EXTENSIONS: &[&str] = &[
+    "py", "pyw", "pyi", "pth", "js", "mjs", "cjs", "ts", "mts", "cts", "jsx", "tsx", "json", "txt",
+    "md", "rst", "cfg", "ini", "toml", "yaml", "yml", "sh", "bat", "cmd", "ps1", "html", "css",
+    "xml", "csv", "c", "h", "cpp", "rs", "go", "map", "lock",
+];
+
+/// Native executables: one with a source or text file's name (it can only be there to hide),
+/// and executables in a package that had none.
+fn diff_native(old: &PackageAnalysis, new: &PackageAnalysis, out: &mut Vec<Finding>) {
+    let mut added: Vec<(&String, &'static str)> = Vec::new();
+    for (path, info) in &new.files {
+        let Some(format) = info.native else { continue };
+        let prev = old.files.get(path);
+        if prev.is_some_and(|p| p.hash == info.hash) {
+            continue;
+        }
+        let ext = path
+            .rsplit_once('/')
+            .map_or(path.as_str(), |(_, f)| f)
+            .rsplit_once('.')
+            .map(|(_, e)| e.to_ascii_lowercase());
+        if ext.is_some_and(|e| TEXT_EXTENSIONS.contains(&e.as_str())) {
+            out.push(Finding {
+                rule: "file.executable.disguised".into(),
+                severity: Severity::High,
+                change: if prev.is_some() {
+                    Change::Changed
+                } else {
+                    Change::Added
+                },
+                message: format!(
+                    "`{path}` is a {format}, not the source or text file its name says"
+                ),
+                tier: Some(info.tier),
+                file: Some(path.clone()),
+                line: None,
+                snippet: None,
+                reached_from: info.reached_from.clone(),
+                via: via_of(info),
+            });
+        } else if prev.is_none() {
+            added.push((path, format));
+        }
+    }
+    if added.is_empty() || old.files.values().any(|f| f.native.is_some()) {
+        return;
+    }
+    let (first, format) = added[0];
+    let more = match added.len() {
+        1 => String::new(),
+        n => format!(" and {} more", n - 1),
+    };
+    out.push(Finding {
+        rule: "file.executable.added".into(),
+        severity: Severity::Medium,
+        change: Change::Added,
+        message: format!(
+            "The package now ships native executables (`{first}`, a {format}{more}); the old version had none"
+        ),
+        tier: None,
+        file: Some(first.clone()),
+        line: None,
+        snippet: None,
+        reached_from: Vec::new(),
+        via: Vec::new(),
+    });
+}
+
+/// Analyze a Python distribution: a wheel or an sdist, unpacked.
+pub fn analyze_pypi(tree: &FileTree) -> Result<PackageAnalysis, Error> {
+    let dist = pypi::detect(tree)?;
+    let entries = pypi::entry_tiers(&dist, tree);
+    let files = build_files(
+        tree,
+        entries
+            .into_iter()
+            .map(|(path, e)| (path, (e.tier, e.reached_from)))
+            .collect(),
+        |path| {
+            if python::is_python_path(path) {
+                Some(Lang::Python)
+            } else if path.ends_with(".pth") {
+                Some(Lang::Pth)
+            } else {
+                js::is_js_path(path).then_some(Lang::Js)
+            }
+        },
+        |path, spec| {
+            if js::is_js_path(path) {
+                npm::resolve_relative(path, spec, tree)
+                    .into_iter()
+                    .collect()
+            } else {
+                pypi::resolve_import(path, spec, &dist, tree)
+            }
+        },
+    );
+    Ok(PackageAnalysis {
+        id: PackageId {
+            name: dist.name.clone(),
+            version: dist.version.clone(),
+        },
+        ecosystem: Ecosystem::Pypi,
+        dependencies: dist.dependencies.clone(),
+        pypi: Some(dist),
+        hooks: Vec::new(),
+        files,
+        registry: None,
+        hook_lookalikes: Vec::new(),
     })
 }
 
@@ -227,6 +434,7 @@ fn command_facts(command: &str) -> Vec<Fact> {
             column: 1,
             snippet: snippet.clone(),
             binding_site: false,
+            deferred: false,
         })
     };
     for token in
@@ -280,6 +488,7 @@ pub fn diff_npm(old: &PackageAnalysis, new: &PackageAnalysis) -> Report {
     }
     diff_dependencies(old, new, &mut findings);
     diff_registry(old, new, &mut findings);
+    diff_native(old, new, &mut findings);
     let files = diff_files(old, new, &mut findings);
     sort_findings(&mut findings);
     Report {
@@ -288,6 +497,280 @@ pub fn diff_npm(old: &PackageAnalysis, new: &PackageAnalysis) -> Report {
         new: new.id.clone(),
         files,
         findings,
+    }
+}
+
+/// Diff two analyses of the same ecosystem.
+pub fn diff(old: &PackageAnalysis, new: &PackageAnalysis) -> Report {
+    match new.ecosystem {
+        Ecosystem::Npm => diff_npm(old, new),
+        Ecosystem::Pypi => diff_pypi(old, new),
+    }
+}
+
+pub fn diff_pypi(old: &PackageAnalysis, new: &PackageAnalysis) -> Report {
+    let mut findings = Vec::new();
+    diff_pypi_packaging(old, new, &mut findings);
+    diff_pypi_dependencies(old, new, &mut findings);
+    diff_native(old, new, &mut findings);
+    let files = diff_files(old, new, &mut findings);
+    sort_findings(&mut findings);
+    Report {
+        ecosystem: "pypi",
+        old: old.id.clone(),
+        new: new.id.clone(),
+        files,
+        findings,
+    }
+}
+
+fn pypi_finding(
+    rule: &str,
+    severity: Severity,
+    change: Change,
+    message: String,
+    file: &str,
+    snippet: Option<String>,
+) -> Finding {
+    Finding {
+        rule: rule.into(),
+        severity,
+        change,
+        message,
+        tier: Some(Tier::Install),
+        file: Some(file.into()),
+        line: None,
+        snippet,
+        reached_from: Vec::new(),
+        via: Vec::new(),
+    }
+}
+
+/// The new release ships no wheel where the old one did.
+pub fn wheel_dropped() -> Finding {
+    pypi_finding(
+        "pypi.wheel.dropped",
+        Severity::Medium,
+        Change::Removed,
+        "The new version has no wheel, only an sdist: pip builds it on install, running its build code (`setup.py` or the build backend)".into(),
+        "PKG-INFO",
+        None,
+    )
+}
+
+/// Code that runs on every Python start or at build time, and how the release is packaged.
+fn diff_pypi_packaging(old: &PackageAnalysis, new: &PackageAnalysis, out: &mut Vec<Finding>) {
+    let (Some(o), Some(n)) = (&old.pypi, &new.pypi) else {
+        return;
+    };
+    // setuptools puts the version in the name (`x-1.2-py3.12-nspkg.pth`).
+    let unversioned = |pth: &str, version: &str| pth.replacen(&format!("-{version}-"), "-*-", 1);
+    let old_pth: BTreeSet<String> = o
+        .startup_pth
+        .iter()
+        .map(|p| unversioned(p, &o.version))
+        .collect();
+    for pth in &n.startup_pth {
+        if old_pth.contains(&unversioned(pth, &n.version)) {
+            continue;
+        }
+        if n.namespace_pth.contains(pth) {
+            out.push(pypi_finding(
+                "pypi.pth.added",
+                Severity::Low,
+                Change::Added,
+                format!(
+                    "New `.pth` file `{pth}` runs on every Python start, but holds only the namespace-package setup setuptools generates"
+                ),
+                pth,
+                None,
+            ));
+        } else {
+            out.push(pypi_finding(
+                "pypi.pth.added",
+                Severity::High,
+                Change::Added,
+                format!(
+                    "New `.pth` file `{pth}` runs code on every Python start, in every program, once the package is installed"
+                ),
+                pth,
+                None,
+            ));
+        }
+    }
+    for (path, info) in &new.files {
+        if info
+            .reached_from
+            .iter()
+            .any(|r| r == pypi::VIA_SITECUSTOMIZE)
+            && !old
+                .files
+                .get(path)
+                .is_some_and(|f| f.reached_from.iter().any(|r| r == pypi::VIA_SITECUSTOMIZE))
+        {
+            out.push(pypi_finding(
+                "pypi.sitecustomize.added",
+                Severity::High,
+                Change::Added,
+                format!(
+                    "New `{path}`: Python imports it on every start, in every program, once the package is installed"
+                ),
+                path,
+                None,
+            ));
+        }
+    }
+    if let Some(backend) = &n.in_tree_backend
+        && o.in_tree_backend.is_none()
+    {
+        // What the backend does is diffed like any install-time code; this says it now exists.
+        out.push(pypi_finding(
+            "pypi.build-backend.in-tree",
+            Severity::Medium,
+            Change::Added,
+            format!(
+                "Now builds with code shipped in the package (`backend-path`): pip runs `{backend}` when it builds the sdist"
+            ),
+            "pyproject.toml",
+            n.build_backend.clone(),
+        ));
+    } else if n.build_backend != o.build_backend
+        && let (Some(nb), Some(ob)) = (&n.build_backend, &o.build_backend)
+    {
+        out.push(pypi_finding(
+            "pypi.build-backend.changed",
+            Severity::Info,
+            Change::Changed,
+            format!("Build backend changed from `{ob}` to `{nb}`"),
+            "pyproject.toml",
+            Some(nb.clone()),
+        ));
+    }
+    if o.kind != n.kind {
+        out.push(pypi_finding(
+            "pypi.packaging.changed",
+            Severity::Info,
+            Change::Changed,
+            format!(
+                "Compared a {} with a {}: files can differ because of how each is packaged",
+                o.kind.label(),
+                n.kind.label()
+            ),
+            match n.kind {
+                pypi::Kind::Wheel => "METADATA",
+                pypi::Kind::Sdist => "PKG-INFO",
+            },
+            None,
+        ));
+    }
+}
+
+/// New requirements get installed with the package; build requirements when pip builds it.
+fn diff_pypi_dependencies(old: &PackageAnalysis, new: &PackageAnalysis, out: &mut Vec<Finding>) {
+    let meta_file = |field: &str| {
+        if field.starts_with("build-system") || field.starts_with("project.") {
+            "pyproject.toml"
+        } else if new
+            .pypi
+            .as_ref()
+            .is_some_and(|d| d.kind == pypi::Kind::Sdist)
+        {
+            "PKG-INFO"
+        } else {
+            "METADATA"
+        }
+    };
+    for (name, (field, req)) in &new.dependencies {
+        let parsed = pypi::Requirement::parse(req);
+        let url = parsed.as_ref().and_then(|r| r.url.clone());
+        let snippet = Some(format!("{field}: {req}"));
+        match old.dependencies.get(name) {
+            None => {
+                let (rule, severity, message) = if let Some(url) = &url {
+                    (
+                        "pypi.dependency.added-unregistered",
+                        Severity::High,
+                        format!(
+                            "New dependency `{name}` is installed from `{url}`, not from PyPI: its code skipped the index entirely"
+                        ),
+                    )
+                } else if field.starts_with("build-system") {
+                    (
+                        "pypi.build-dependency.added",
+                        Severity::Medium,
+                        format!(
+                            "New build dependency `{name}`: installed and run when pip builds the sdist"
+                        ),
+                    )
+                } else if let Some(extra) = parsed.as_ref().and_then(|r| r.extra.clone()) {
+                    (
+                        "pypi.dependency.added",
+                        Severity::Low,
+                        format!(
+                            "New optional dependency `{name}`: installed only with the `{extra}` extra"
+                        ),
+                    )
+                } else {
+                    (
+                        "pypi.dependency.added",
+                        Severity::Medium,
+                        format!("New dependency `{name}`: installed with the package"),
+                    )
+                };
+                out.push(pypi_finding(
+                    rule,
+                    severity,
+                    Change::Added,
+                    message,
+                    meta_file(field),
+                    snippet,
+                ));
+            }
+            Some((old_field, old_req)) if old_req != req || old_field != field => {
+                let old_url = pypi::Requirement::parse(old_req).and_then(|r| r.url);
+                let was = format!("was {old_field}: {old_req}");
+                let (rule, severity, message) = match (&old_url, &url) {
+                    (None, Some(u)) => (
+                        "pypi.dependency.now-unregistered",
+                        Severity::High,
+                        format!(
+                            "Dependency `{name}` is now installed from `{u}`, not from PyPI ({was})"
+                        ),
+                    ),
+                    (Some(a), Some(b)) if a != b => (
+                        "pypi.dependency.changed",
+                        Severity::Medium,
+                        format!("Dependency `{name}` now installs from a different URL ({was})"),
+                    ),
+                    _ => (
+                        "pypi.dependency.changed",
+                        Severity::Info,
+                        format!("Dependency `{name}` changed ({was})"),
+                    ),
+                };
+                out.push(pypi_finding(
+                    rule,
+                    severity,
+                    Change::Changed,
+                    message,
+                    meta_file(field),
+                    snippet,
+                ));
+            }
+            Some(_) => {}
+        }
+    }
+    for (name, (field, req)) in &old.dependencies {
+        if !new.dependencies.contains_key(name) {
+            out.push(pypi_finding(
+                "pypi.dependency.removed",
+                Severity::Info,
+                Change::Removed,
+                format!("Dependency `{name}` removed"),
+                meta_file(field),
+                Some(format!("{field}: {req}")),
+            ));
+        }
     }
 }
 
@@ -317,6 +800,8 @@ pub fn new_dependency_findings(name: &str, dep: &PackageAnalysis) -> Vec<Finding
             name: dep.id.name.clone(),
             version: "0.0.0".into(),
         },
+        ecosystem: dep.ecosystem,
+        pypi: None,
         hooks: Vec::new(),
         files: BTreeMap::new(),
         dependencies: BTreeMap::new(),
@@ -631,11 +1116,26 @@ fn diff_registry(old: &PackageAnalysis, new: &PackageAnalysis, out: &mut Vec<Fin
 
 type Key = (Capability, String);
 
-fn keys(info: &FileInfo) -> BTreeSet<Key> {
-    info.analysis
-        .iter()
-        .flat_map(|a| a.facts.iter().map(|f| (f.capability, f.api.clone())))
-        .collect()
+/// How automatically a fact's code runs: its file's tier, except that Python code in a function
+/// nothing calls during import runs only on call.
+fn fact_tier(info: &FileInfo, fact: &Fact) -> Tier {
+    if fact.deferred && info.tier == Tier::Import {
+        Tier::Call
+    } else {
+        info.tier
+    }
+}
+
+/// Each behavior in the file, at the most automatic tier it runs at there.
+fn keys(info: &FileInfo) -> BTreeMap<Key, Tier> {
+    let mut out: BTreeMap<Key, Tier> = BTreeMap::new();
+    for f in info.analysis.iter().flat_map(|a| a.facts.iter()) {
+        let tier = fact_tier(info, f);
+        out.entry((f.capability, f.api.clone()))
+            .and_modify(|t| *t = (*t).min(tier))
+            .or_insert(tier);
+    }
+    out
 }
 
 /// The module a behavior is called through (`https` for `https.get`, `axios` for `axios()`), for
@@ -660,15 +1160,15 @@ fn family(capability: Capability, api: &str) -> Option<&str> {
 fn family_index(p: &PackageAnalysis) -> HashMap<(Capability, String), (Tier, String)> {
     let mut idx: HashMap<(Capability, String), (Tier, String)> = HashMap::new();
     for info in p.files.values() {
-        for (capability, api) in keys(info) {
+        for ((capability, api), tier) in keys(info) {
             let Some(module) = family(capability, &api) else {
                 continue;
             };
             let slot = idx
                 .entry((capability, module.to_string()))
-                .or_insert((info.tier, api.clone()));
-            if info.tier < slot.0 || (info.tier == slot.0 && api < slot.1) {
-                *slot = (info.tier, api);
+                .or_insert((tier, api.clone()));
+            if tier < slot.0 || (tier == slot.0 && api < slot.1) {
+                *slot = (tier, api);
             }
         }
     }
@@ -679,10 +1179,10 @@ fn family_index(p: &PackageAnalysis) -> HashMap<(Capability, String), (Tier, Str
 fn package_index(p: &PackageAnalysis) -> HashMap<Key, Tier> {
     let mut idx: HashMap<Key, Tier> = HashMap::new();
     for info in p.files.values() {
-        for key in keys(info) {
+        for (key, tier) in keys(info) {
             idx.entry(key)
-                .and_modify(|t| *t = (*t).min(info.tier))
-                .or_insert(info.tier);
+                .and_modify(|t| *t = (*t).min(tier))
+                .or_insert(tier);
         }
     }
     idx
@@ -725,7 +1225,11 @@ fn diff_files(old: &PackageAnalysis, new: &PackageAnalysis, out: &mut Vec<Findin
                 .is_none_or(|a| a.parsed);
             if was_parsed {
                 out.push(Finding {
-                    rule: "js.unparsed".into(),
+                    rule: if python::is_python_path(path) || path.ends_with(".pth") {
+                        "python.unparsed".into()
+                    } else {
+                        "js.unparsed".into()
+                    },
                     severity: match info.tier {
                         Tier::Install => Severity::High,
                         Tier::Import => Severity::Medium,
@@ -752,30 +1256,29 @@ fn diff_files(old: &PackageAnalysis, new: &PackageAnalysis, out: &mut Vec<Findin
         }
 
         // Behaviors the same file already had at the same or a more automatic tier are not new.
-        let prev_keys: BTreeSet<Key> = prev
-            .filter(|p| p.tier <= info.tier)
-            .map(keys)
-            .unwrap_or_default();
+        let prev_keys: BTreeMap<Key, Tier> = prev.map(keys).unwrap_or_default();
         let mut seen: BTreeSet<Key> = BTreeSet::new();
         let mut facts: Vec<&Fact> = analysis.facts.iter().collect();
-        // Evidence prefers where code is used over where it is imported.
-        facts.sort_by_key(|f| (f.binding_site, f.line, f.column));
+        // The most automatic place first; evidence prefers where code is used over where it is
+        // imported.
+        facts.sort_by_key(|f| (fact_tier(info, f), f.binding_site, f.line, f.column));
         for fact in facts {
+            let tier = fact_tier(info, fact);
             let key: Key = (fact.capability, fact.api.clone());
-            if prev_keys.contains(&key) || !seen.insert(key.clone()) {
+            if prev_keys.get(&key).is_some_and(|t| *t <= tier) || !seen.insert(key.clone()) {
                 continue;
             }
             let same_module = family(fact.capability, &fact.api)
                 .and_then(|m| old_families.get(&(fact.capability, m.to_string())))
-                .filter(|(t, _)| *t <= info.tier);
+                .filter(|(t, _)| *t <= tier);
+            let drop_box = fact.capability == Capability::NetHost && is_drop_box(&fact.api);
             let (change, severity, rule) = match (old_index.get(&key), same_module) {
-                (Some(&t), _) if t <= info.tier => {
-                    (Change::Moved, Severity::Info, "behavior.moved")
-                }
+                (Some(&t), _) if t <= tier => (Change::Moved, Severity::Info, "behavior.moved"),
                 (_, Some(_)) => (Change::Changed, Severity::Info, "behavior.changed"),
+                _ if drop_box => (Change::Added, Severity::High, "behavior.added"),
                 _ => (
                     Change::Added,
-                    severity_for(fact.capability, info.tier),
+                    severity_for(fact.capability, tier),
                     "behavior.added",
                 ),
             };
@@ -785,14 +1288,18 @@ fn diff_files(old: &PackageAnalysis, new: &PackageAnalysis, out: &mut Vec<Findin
                     fact.api,
                     verb(fact.capability)
                 ),
-                _ => message_for(fact, info.tier, change),
+                (Change::Added, _) if drop_box => format!(
+                    "{}; it is a service for receiving requests or tunnelling, a common place to send stolen data",
+                    message_for(fact, tier, change)
+                ),
+                _ => message_for(fact, tier, change),
             };
             out.push(Finding {
                 rule: format!("{rule}.{}", fact.capability),
                 severity,
                 change,
                 message,
-                tier: Some(info.tier),
+                tier: Some(tier),
                 file: Some(display_file.clone()),
                 line: (!is_pseudo(path)).then_some(fact.line),
                 snippet: Some(fact.snippet.clone()),
@@ -807,17 +1314,17 @@ fn diff_files(old: &PackageAnalysis, new: &PackageAnalysis, out: &mut Vec<Findin
             stats.removed += 1;
         }
         let new_keys = new.files.get(path).map(keys).unwrap_or_default();
-        for key in keys(info) {
+        for (key, tier) in keys(info) {
             // A function swapped for another of the same module is reported where it is used.
             let swapped = family(key.0, &key.1)
                 .is_some_and(|m| new_families.contains_key(&(key.0, m.to_string())));
-            if !new_keys.contains(&key) && !new_index.contains_key(&key) && !swapped {
+            if !new_keys.contains_key(&key) && !new_index.contains_key(&key) && !swapped {
                 out.push(Finding {
                     rule: format!("behavior.removed.{}", key.0),
                     severity: Severity::Info,
                     change: Change::Removed,
                     message: format!("No longer {} ({})", verb(key.0), key.1),
-                    tier: Some(info.tier),
+                    tier: Some(tier),
                     file: Some(if is_pseudo(path) {
                         "package.json".into()
                     } else {
@@ -847,6 +1354,57 @@ fn via_of(info: &FileInfo) -> Vec<String> {
 /// Newly obfuscated code is HIGH even when nothing calls it automatically: legitimate updates
 /// almost never start shipping obfuscator output (0 of 904 clean updates in the eval), and
 /// browser payloads are often loaded from a bundle no entry point reaches (`@coveops/abi`).
+/// Services that collect whatever is sent to them, or tunnel to the sender's own machine:
+/// request catchers, out-of-band testing servers, tunnels, anonymous file drops. Legitimate
+/// libraries rarely gain one; malware uses them to receive stolen data.
+const DROP_BOXES: &[&str] = &[
+    "webhook.site",
+    "requestbin.com",
+    "requestbin.net",
+    "requestcatcher.com",
+    "pipedream.net",
+    "hookbin.com",
+    "beeceptor.com",
+    "mockbin.org",
+    "interact.sh",
+    "interactsh.com",
+    "oast.fun",
+    "oast.live",
+    "oast.me",
+    "oast.online",
+    "oast.pro",
+    "oast.site",
+    "oastify.com",
+    "burpcollaborator.net",
+    "canarytokens.com",
+    "dnslog.cn",
+    "ceye.io",
+    "ngrok.io",
+    "ngrok.app",
+    "ngrok-free.app",
+    "ngrok-free.dev",
+    "trycloudflare.com",
+    "serveo.net",
+    "localhost.run",
+    "loca.lt",
+    "transfer.sh",
+    "bashupload.com",
+    "file.io",
+    "temp.sh",
+    "pastebin.com",
+    "paste.ee",
+    "hastebin.com",
+];
+
+/// Whether `host` is one of [`DROP_BOXES`] or a subdomain of one.
+fn is_drop_box(host: &str) -> bool {
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    let host = host.split(':').next().unwrap_or(&host);
+    DROP_BOXES
+        .iter()
+        .any(|d| host == *d || host.strip_suffix(d).is_some_and(|rest| rest.ends_with('.')))
+}
+
 pub fn severity_for(cap: Capability, tier: Tier) -> Severity {
     match (tier, cap) {
         (Tier::Install, Capability::NetHost) => Severity::High,
@@ -1056,6 +1614,108 @@ mod tests {
             &[("index.js", "require('child_process').exec('ls')")],
         );
         assert!(new_dependency_findings("p", &plain).is_empty());
+    }
+
+    fn pypi_pkg(version: &str, files: &[(&str, &[u8])]) -> PackageAnalysis {
+        let mut tree = FileTree::new();
+        tree.insert(
+            "PKG-INFO",
+            format!("Metadata-Version: 2.1\nName: p\nVersion: {version}\n"),
+        );
+        for (path, bytes) in files {
+            tree.insert(*path, bytes.to_vec());
+        }
+        analyze_pypi(&tree).unwrap()
+    }
+
+    fn pe() -> Vec<u8> {
+        let mut b = vec![0u8; 0x80];
+        b[..2].copy_from_slice(b"MZ");
+        b[0x3c] = 0x40;
+        b[0x40..0x44].copy_from_slice(b"PE\0\0");
+        b
+    }
+
+    #[test]
+    fn native_formats() {
+        assert_eq!(native_format(&pe()), Some("Windows executable (PE)"));
+        assert_eq!(native_format(b"\x7fELF\x02\x01"), Some("ELF executable"));
+        assert_eq!(
+            native_format(&[0xcf, 0xfa, 0xed, 0xfe, 7]),
+            Some("Mach-O executable")
+        );
+        // Text that merely starts with "MZ" is not a PE.
+        assert_eq!(native_format(b"MZ is a postcode area in the text"), None);
+        assert_eq!(native_format(b"import os"), None);
+    }
+
+    #[test]
+    fn executables_disguised_and_first_shipped() {
+        let old = pypi_pkg(
+            "1.0",
+            &[("p/__init__.py", b"x = 1"), ("p/_build.py", b"y = 2")],
+        );
+        let pe = pe();
+        let elf = b"\x7fELF\x02\x01\x01".to_vec();
+        let new = pypi_pkg(
+            "1.1",
+            &[
+                ("p/__init__.py", b"x = 1"),
+                ("p/_build.py", &pe),
+                ("p/bin/tool-linux.sckit", &elf),
+                ("p/bin/tool-mac.sckit", &elf),
+            ],
+        );
+        let r = diff(&old, &new);
+        assert_eq!(
+            rules(&r),
+            vec![
+                "HIGH file.executable.disguised",
+                "MEDIUM file.executable.added"
+            ]
+        );
+        assert!(
+            r.findings[1].message.contains("and 1 more"),
+            "{}",
+            r.findings[1].message
+        );
+        // A package that already shipped executables gains nothing new from another.
+        let r = diff(
+            &new,
+            &pypi_pkg(
+                "1.2",
+                &[("p/bin/other", &elf), ("p/bin/tool-mac.sckit", &elf)],
+            ),
+        );
+        assert!(
+            rules(&r).iter().all(|r| !r.contains("executable")),
+            "{:?}",
+            rules(&r)
+        );
+    }
+
+    #[test]
+    fn drop_box_hosts() {
+        assert!(is_drop_box("webhook.site"));
+        assert!(is_drop_box("abc.oast.fun"));
+        assert!(is_drop_box("x.ngrok-free.app:443"));
+        assert!(!is_drop_box("notwebhook.site"));
+        assert!(!is_drop_box("github.com"));
+        let old = pypi_pkg("1.0", &[("p/__init__.py", b"x = 1")]);
+        let new = pypi_pkg(
+            "1.1",
+            &[
+                ("p/__init__.py", b"x = 1"),
+                (
+                    "p/util.py",
+                    b"def f():\n    u = 'https://webhook.site/abc'\n",
+                ),
+            ],
+        );
+        assert_eq!(
+            rules(&diff(&old, &new)),
+            vec!["HIGH behavior.added.net.host"]
+        );
     }
 
     #[test]
