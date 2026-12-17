@@ -310,9 +310,25 @@ side read with `git show`). npm `package-lock.json` v2/v3; v1 (npm 6) is refused
   (cold cache). Caught one false alarm before commit: npm rewrites old `sha1-` integrity entries
   as `sha512-` for the same contents, which a string comparison read as new contents; integrity
   values are now compared per algorithm.
-- Found, not fixed (core diff, not lockfile mode): `ws` 8.2.3 to 8.17.1 is HIGH because it
-  switched from `https.get` to `https.request`. Behaviors are keyed by exact API, so swapping
-  one request function of the same module for another reads as new.
+- Found while testing: `ws` 8.2.3 to 8.17.1 was HIGH because it switched from `https.get` to
+  `https.request`. Behaviors were keyed by exact API, so swapping one function of a module for
+  another read as new.
+
+### Same-module swaps are not new behavior
+
+A network, process or dynamic-code call through a module the package already used for that
+capability, at the same or a more automatic tier, is now an INFO `behavior.changed` note
+("Now calls https.request where the old version called https.get") instead of an addition.
+Reusing the exact old function was already silent, so this opens no new route. Global names
+(`fetch`, `eval`), hosts, and computed access (`cp[name]`) still match exactly.
+
+- Re-run: malware unchanged at **1,348 / 1,368 at HIGH**; one sample moved CRITICAL to HIGH
+  (`@asyncapi/cli` 4.1.3, still caught by its new `preinstall` hook). 157 findings became
+  notes: 149 call-time `child_process`/`http` swaps in samples caught by other findings, and 8
+  install-time `child_process` swaps in 7 samples whose clean versions already ran processes
+  from a `postinstall` script (`@asyncapi/cli`, `@automagik/genie`, `cmux-agent-mcp`; checked on
+  the registry). Clean updates: **14 / 902 (1.6%)** at HIGH, from 16 (`napi-postinstall` and
+  `@uipath/maestro-tool`, both `child_process` swaps). `ws` 8.2.3 to 8.17.1: INFO.
 
 ## Next
 
