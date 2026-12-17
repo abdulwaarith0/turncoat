@@ -19,10 +19,10 @@ synthetic one with the name and version.
 - packages: 1816
 - analyzed: 1805
 - skipped: 11
-- **install view, HIGH or above: 1355/1805 (75.1%)**
-- install view, MEDIUM or above: 1355/1805 (75.1%)
+- **install view, HIGH or above: 1365/1805 (75.6%)**
+- install view, MEDIUM or above: 1365/1805 (75.6%)
 - import view, HIGH or above: 259/1805 (14.3%)
-- either view, HIGH or above: 1532/1805 (84.9%)
+- either view, HIGH or above: 1542/1805 (85.4%)
 
 Skipped, by reason:
 
@@ -34,9 +34,9 @@ Analyzed, by file kind: sdist 1654, wheel 151
 
 | Year | Packages | Install HIGH+ | Either HIGH+ |
 |---|---|---|---|
-| 2022 | 250 | 69 (27.6%) | 114 (45.6%) |
+| 2022 | 250 | 78 (31.2%) | 123 (49.2%) |
 | 2023 | 962 | 876 (91.1%) | 919 (95.5%) |
-| 2024 | 389 | 298 (76.6%) | 356 (91.5%) |
+| 2024 | 389 | 299 (76.9%) | 357 (91.8%) |
 | 2025 | 121 | 70 (57.9%) | 84 (69.4%) |
 | 2026 | 83 | 42 (50.6%) | 59 (71.1%) |
 
@@ -50,6 +50,7 @@ Analyzed, by file kind: sdist 1654, wheel 151
 | `behavior.added.code.dynamic` | 226 |
 | `behavior.added.net.send` | 119 |
 | `behavior.added.code.obfuscated` | 113 |
+| `behavior.added.pkg.install` | 11 |
 | `behavior.added.exec.dropped` | 8 |
 
 ## What fired, import view (HIGH+, once per package)
@@ -66,9 +67,9 @@ Analyzed, by file kind: sdist 1654, wheel 151
 
 ## Missed in both views
 
-273 packages. Their highest finding in either view:
+263 packages. Their highest finding in either view:
 
-- nothing: 267
+- nothing: 257
 - medium: 6
 
 ## False alarms on clean packages
@@ -84,8 +85,9 @@ The latest release of each of the 500 most downloaded PyPI projects
 | Rule, install view (HIGH+, once per package) | Packages |
 |---|---|
 | `pypi.pth.added` | 2 |
-| `behavior.added.exec.process` | 1 |
 | `behavior.added.net.outbound` | 1 |
+| `behavior.added.pkg.install` | 1 |
+| `behavior.added.exec.process` | 1 |
 | `behavior.added.code.dynamic` | 1 |
 
 | Rule, import view (HIGH+, once per package) | Packages |
