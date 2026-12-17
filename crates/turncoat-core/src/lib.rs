@@ -176,6 +176,46 @@ pub fn diff(old: &Source, new: &Source, options: &Options) -> Result<Report, Err
     Ok(report)
 }
 
+/// What one package runs as it arrives, as if it were a new dependency (see
+/// [`diff::pypi_arrival_findings`] and [`diff::npm_arrival_findings`]): to vet a package before
+/// adding it. For a PyPI release the project's age counts: one first published less than
+/// [`diff::YOUNG_DEPENDENCY_DAYS`] days ago (or of unknown age, such as a local file) keeps
+/// full severity. The report's old version is empty.
+pub fn inspect(source: &Source, options: &Options) -> Result<Report, Error> {
+    let registry = fetch::Registry::new(options.cache.clone(), options.offline);
+    let index = pypi_index::Index::new(options.cache.clone(), options.offline);
+    let package = load(source, &registry, &index, None)?;
+    let findings = match package.ecosystem {
+        diff::Ecosystem::Npm => diff::npm_arrival_findings(&package),
+        diff::Ecosystem::Pypi => {
+            let age = match source {
+                Source::Pypi(spec) => index
+                    .project(&spec.spec.name)
+                    .ok()
+                    .and_then(|p| p.first_upload_day())
+                    .map(|first| today() - first),
+                _ => None,
+            };
+            diff::pypi_arrival_findings(&package, age)
+        }
+    };
+    let mut findings = findings;
+    diff::sort_findings(&mut findings);
+    Ok(Report {
+        ecosystem: package.ecosystem.id(),
+        old: model::PackageId {
+            name: package.id.name.clone(),
+            version: String::new(),
+        },
+        new: package.id.clone(),
+        files: model::FileStats {
+            added: package.files.len(),
+            ..Default::default()
+        },
+        findings,
+    })
+}
+
 /// Diff two npm package versions from any mix of sources (see [`diff`]).
 pub fn diff_npm(old: &Source, new: &Source, options: &Options) -> Result<Report, Error> {
     diff(old, new, options)
