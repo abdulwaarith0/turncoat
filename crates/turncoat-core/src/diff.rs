@@ -1412,7 +1412,7 @@ pub fn severity_for(cap: Capability, tier: Tier) -> Severity {
         (Tier::Import, Capability::NetHost) => Severity::Medium,
         (Tier::Import, _) => Severity::High,
         (Tier::Call, Capability::NetHost) => Severity::Info,
-        (Tier::Call, Capability::CodeObfuscated) => Severity::High,
+        (Tier::Call, Capability::CodeObfuscated | Capability::ExecDropped) => Severity::High,
         (Tier::Call, _) => Severity::Medium,
     }
 }
@@ -1425,6 +1425,7 @@ fn verb(cap: Capability) -> &'static str {
         Capability::CodeDynamic => "runs dynamically built code",
         Capability::CodeObfuscated => "hides what it does",
         Capability::NetSend => "sends data to a hardcoded host",
+        Capability::ExecDropped => "starts a file it made executable",
     }
 }
 
@@ -1928,6 +1929,10 @@ mod tests {
         );
         assert_eq!(
             severity_for(Capability::CodeObfuscated, Tier::Call),
+            Severity::High
+        );
+        assert_eq!(
+            severity_for(Capability::ExecDropped, Tier::Call),
             Severity::High
         );
         assert_eq!(
