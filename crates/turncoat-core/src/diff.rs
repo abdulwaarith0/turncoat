@@ -844,6 +844,25 @@ pub fn sort_findings(findings: &mut [Finding]) {
 /// HIGH at most; CRITICAL stays for a package's own code turning on install. A new native
 /// build (a known helper command, or `binding.gyp`) is MEDIUM.
 pub fn new_dependency_findings(name: &str, dep: &PackageAnalysis) -> Vec<Finding> {
+    let label = if name == dep.id.name {
+        format!("`{name}@{}`", dep.id.version)
+    } else {
+        format!("`{name}` (`{}@{}`)", dep.id.name, dep.id.version)
+    };
+    npm_arrival_findings(dep)
+        .into_iter()
+        .map(|mut f| {
+            f.rule = format!("dependency.{}", f.rule);
+            f.message = format!("In new dependency {label}: {}", f.message);
+            f.file = f.file.map(|file| format!("node_modules/{name}/{file}"));
+            f
+        })
+        .collect()
+}
+
+/// What an npm package runs as it is installed, for a package that wasn't there before (see
+/// [`new_dependency_findings`]): its install hooks and the code they reach, HIGH at most.
+pub fn npm_arrival_findings(dep: &PackageAnalysis) -> Vec<Finding> {
     let empty = PackageAnalysis {
         id: PackageId {
             name: dep.id.name.clone(),
@@ -856,11 +875,6 @@ pub fn new_dependency_findings(name: &str, dep: &PackageAnalysis) -> Vec<Finding
         dependencies: BTreeMap::new(),
         registry: None,
         hook_lookalikes: Vec::new(),
-    };
-    let label = if name == dep.id.name {
-        format!("`{name}@{}`", dep.id.version)
-    } else {
-        format!("`{name}` (`{}@{}`)", dep.id.name, dep.id.version)
     };
     let native_build = |f: &Finding| {
         f.rule == "npm.install-hook.added"
@@ -881,9 +895,6 @@ pub fn new_dependency_findings(name: &str, dep: &PackageAnalysis) -> Vec<Finding
             } else {
                 f.severity.min(Severity::High)
             };
-            f.rule = format!("dependency.{}", f.rule);
-            f.message = format!("In new dependency {label}: {}", f.message);
-            f.file = f.file.map(|file| format!("node_modules/{name}/{file}"));
             f
         })
         .collect()
@@ -909,6 +920,28 @@ pub const YOUNG_DEPENDENCY_DAYS: i64 = 90;
 /// pywin32 all ship `.pth` files) is MEDIUM at most, unless it hides code, sends data to a
 /// hardcoded host, starts a file it made executable, or contacts a drop box.
 pub fn new_pypi_dependency_findings(dep: &PackageAnalysis, age_days: Option<i64>) -> Vec<Finding> {
+    let young = age_days.is_none_or(|d| d < YOUNG_DEPENDENCY_DAYS);
+    let kind = dep.pypi.as_ref().map_or("release", |d| d.kind.label());
+    let age = match age_days {
+        Some(d) if young => format!(", first published {} days before", d.max(0)),
+        _ => String::new(),
+    };
+    let label = format!("`{}=={}` ({kind}{age})", dep.id.name, dep.id.version);
+    let folder = format!("{}-{}", dep.id.name, dep.id.version);
+    pypi_arrival_findings(dep, age_days)
+        .into_iter()
+        .map(|mut f| {
+            f.rule = format!("dependency.{}", f.rule);
+            f.message = format!("In new dependency {label}: {}", f.message);
+            f.file = f.file.map(|file| format!("{folder}/{file}"));
+            f
+        })
+        .collect()
+}
+
+/// What a PyPI release runs as it arrives, for a project that wasn't installed before (see
+/// [`new_pypi_dependency_findings`] for what counts and how `age_days` caps severity).
+pub fn pypi_arrival_findings(dep: &PackageAnalysis, age_days: Option<i64>) -> Vec<Finding> {
     let empty = PackageAnalysis {
         id: PackageId {
             name: dep.id.name.clone(),
@@ -931,13 +964,6 @@ pub fn new_pypi_dependency_findings(dep: &PackageAnalysis, age_days: Option<i64>
         hook_lookalikes: Vec::new(),
     };
     let young = age_days.is_none_or(|d| d < YOUNG_DEPENDENCY_DAYS);
-    let kind = dep.pypi.as_ref().map_or("release", |d| d.kind.label());
-    let age = match age_days {
-        Some(d) if young => format!(", first published {} days before", d.max(0)),
-        _ => String::new(),
-    };
-    let label = format!("`{}=={}` ({kind}{age})", dep.id.name, dep.id.version);
-    let folder = format!("{}-{}", dep.id.name, dep.id.version);
     let drop_box = |f: &Finding| f.message.ends_with(DROP_BOX_NOTE);
     let strong = |f: &Finding| {
         drop_box(f)
@@ -967,9 +993,6 @@ pub fn new_pypi_dependency_findings(dep: &PackageAnalysis, age_days: Option<i64>
                 Severity::Medium
             };
             f.severity = f.severity.min(cap);
-            f.rule = format!("dependency.{}", f.rule);
-            f.message = format!("In new dependency {label}: {}", f.message);
-            f.file = f.file.map(|file| format!("{folder}/{file}"));
             f
         })
         .collect();
