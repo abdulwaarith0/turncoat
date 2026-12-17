@@ -2,7 +2,8 @@
 //!
 //! * Quiet: real releases of popular projects (`eval/benign-pypi.txt`) must not produce findings
 //!   above their allowed severity.
-//! * Visible: known build-time code in a real sdist must still be seen.
+//! * Visible: known build-time code in a real sdist must still be seen, and so must what a new
+//!   dependency runs on every Python start.
 
 use std::path::PathBuf;
 
@@ -15,7 +16,7 @@ fn options() -> Options {
     Options {
         cache: default_cache_dir(),
         offline: false,
-        new_dependencies: false,
+        new_dependencies: true,
     }
 }
 
@@ -86,5 +87,56 @@ fn in_tree_build_backend_is_visible() {
         f.message.contains("packaging/_pyyaml_pep517.py"),
         "{}",
         f.message
+    );
+}
+
+#[test]
+#[ignore = "network"]
+fn new_dependencies_are_inspected() {
+    // A local package whose new version starts requiring coverage (whose wheel ships
+    // `a1_coverage.pth`) and a name no one has registered.
+    let root = std::env::temp_dir().join(format!("turncoat-newdeps-{}", std::process::id()));
+    let write = |version: &str, requires: &[&str]| {
+        let dir = root.join(version);
+        let meta = dir.join(format!("p-{version}.dist-info"));
+        std::fs::create_dir_all(&meta).unwrap();
+        std::fs::create_dir_all(dir.join("p")).unwrap();
+        std::fs::write(dir.join("p/__init__.py"), "").unwrap();
+        let mut text = format!("Metadata-Version: 2.1\nName: p\nVersion: {version}\n");
+        for r in requires {
+            text.push_str(&format!("Requires-Dist: {r}\n"));
+        }
+        std::fs::write(meta.join("METADATA"), text).unwrap();
+        dir
+    };
+    let old = write("1.0", &[]);
+    let new = write(
+        "1.1",
+        &["coverage==7.18.0", "turncoat-regression-absent-7f3c9a1e"],
+    );
+    let report = diff(&Source::Dir(old), &Source::Dir(new), &options()).unwrap();
+    std::fs::remove_dir_all(&root).ok();
+    let got: Vec<String> = report
+        .findings
+        .iter()
+        .filter(|f| f.rule != "pypi.dependency.added")
+        .map(|f| {
+            format!(
+                "{} {} {}",
+                f.severity,
+                f.rule,
+                f.file.as_deref().unwrap_or("-")
+            )
+        })
+        .collect();
+    assert_eq!(
+        got,
+        [
+            "HIGH pypi.dependency.missing METADATA",
+            // coverage is long established: MEDIUM, not HIGH.
+            "MEDIUM dependency.pypi.pth.added coverage-7.18.0/a1_coverage.pth",
+        ],
+        "{:#?}",
+        report.findings
     );
 }
