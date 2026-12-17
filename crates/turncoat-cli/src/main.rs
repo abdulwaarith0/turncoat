@@ -1,11 +1,11 @@
 use std::io::IsTerminal;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use owo_colors::OwoColorize;
 use turncoat_core::fetch::{Spec, default_cache_dir, parse_range};
-use turncoat_core::model::{Change, Finding, Report, Severity};
+use turncoat_core::model::{Change, Finding, LockPackage, LockReport, Report, Severity};
 use turncoat_core::{Options, Source};
 
 /// A behavior changelog for every dependency update.
@@ -20,6 +20,8 @@ struct Cli {
 enum Command {
     /// Show what the new version of a package does that the old one didn't.
     Diff(DiffArgs),
+    /// Diff every package that changed between two npm lockfiles (package-lock.json v2/v3).
+    Lock(LockArgs),
 }
 
 #[derive(clap::Args)]
@@ -30,6 +32,32 @@ struct DiffArgs {
     new: Option<String>,
     #[arg(long, value_enum, default_value_t = Ecosystem::Npm)]
     ecosystem: Ecosystem,
+    /// Don't download and inspect the dependencies the new version adds.
+    #[arg(long)]
+    no_new_deps: bool,
+    #[command(flatten)]
+    common: Common,
+}
+
+#[derive(clap::Args)]
+struct LockArgs {
+    /// The old lockfile; with --base, the lockfile to check (default: package-lock.json).
+    old: Option<PathBuf>,
+    /// The new lockfile.
+    new: Option<PathBuf>,
+    /// Compare the lockfile with its copy at this git ref (e.g. `main`, `origin/main`, `HEAD~1`).
+    #[arg(long, value_name = "REF")]
+    base: Option<String>,
+    /// Packages inspected at a time.
+    #[arg(long, default_value_t = 8, value_parser = clap::value_parser!(u16).range(1..=64))]
+    jobs: u16,
+    #[command(flatten)]
+    common: Common,
+}
+
+/// Options shared by every command.
+#[derive(clap::Args)]
+struct Common {
     #[arg(long, value_enum, default_value_t = Format::Terminal)]
     format: Format,
     /// Hide findings below this severity (info, low, medium, high, critical).
@@ -41,15 +69,37 @@ struct DiffArgs {
     /// Use only the download cache; never touch the network.
     #[arg(long)]
     offline: bool,
-    /// Don't download and inspect the dependencies the new version adds.
-    #[arg(long)]
-    no_new_deps: bool,
     /// Download cache directory (default: $TURNCOAT_CACHE or the platform cache dir).
     #[arg(long)]
     cache_dir: Option<PathBuf>,
     /// Disable colored output (also honors NO_COLOR).
     #[arg(long)]
     no_color: bool,
+}
+
+impl Common {
+    fn color(&self) -> bool {
+        !self.no_color && std::env::var_os("NO_COLOR").is_none() && std::io::stdout().is_terminal()
+    }
+
+    fn cache(&self) -> Option<PathBuf> {
+        self.cache_dir.clone().or_else(default_cache_dir)
+    }
+
+    /// Exit status: 1 if any finding is at or above `--fail-on`. Every finding counts,
+    /// including removals: a dropped provenance attestation is HIGH.
+    fn exit<'a>(&self, mut findings: impl Iterator<Item = &'a Finding>) -> ExitCode {
+        if findings.any(|f| f.severity >= self.fail_on) {
+            ExitCode::from(1)
+        } else {
+            ExitCode::SUCCESS
+        }
+    }
+}
+
+fn fail(e: impl std::fmt::Display) -> ExitCode {
+    eprintln!("turncoat: {e}");
+    ExitCode::from(2)
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -96,20 +146,19 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     match cli.command {
         Command::Diff(args) => run_diff(args),
+        Command::Lock(args) => run_lock(args),
     }
 }
 
 fn run_diff(args: DiffArgs) -> ExitCode {
     let (old, new) = match sources(&args.old, args.new.as_deref()) {
         Ok(s) => s,
-        Err(e) => {
-            eprintln!("turncoat: {e}");
-            return ExitCode::from(2);
-        }
+        Err(e) => return fail(e),
     };
+    let common = &args.common;
     let options = Options {
-        cache: args.cache_dir.clone().or_else(default_cache_dir),
-        offline: args.offline,
+        cache: common.cache(),
+        offline: common.offline,
         new_dependencies: !args.no_new_deps,
     };
     let report = match args.ecosystem {
@@ -117,33 +166,96 @@ fn run_diff(args: DiffArgs) -> ExitCode {
     };
     let report = match report {
         Ok(r) => r,
-        Err(e) => {
-            eprintln!("turncoat: {e}");
-            return ExitCode::from(2);
-        }
+        Err(e) => return fail(e),
     };
-    match args.format {
+    match common.format {
         Format::Json => match serde_json::to_string_pretty(&report) {
             Ok(s) => println!("{s}"),
-            Err(e) => {
-                eprintln!("turncoat: {e}");
-                return ExitCode::from(2);
-            }
+            Err(e) => return fail(e),
         },
-        Format::Markdown => print!("{}", render_markdown(&report, args.min_severity)),
-        Format::Terminal => {
-            let color = !args.no_color
-                && std::env::var_os("NO_COLOR").is_none()
-                && std::io::stdout().is_terminal();
-            print!("{}", render(&report, args.min_severity, color));
+        Format::Markdown => print!("{}", render_markdown(&report, common.min_severity)),
+        Format::Terminal => print!("{}", render(&report, common.min_severity, common.color())),
+    }
+    common.exit(report.findings.iter())
+}
+
+fn run_lock(args: LockArgs) -> ExitCode {
+    let read = |path: &Path| std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()));
+    let loaded = match (&args.base, &args.old, &args.new) {
+        (Some(base), lockfile, None) => {
+            let path = lockfile
+                .clone()
+                .unwrap_or_else(|| PathBuf::from("package-lock.json"));
+            git_show(base, &path).and_then(|old| Ok((old, read(&path)?, path)))
         }
+        (None, Some(old), Some(new)) => read(old).and_then(|o| Ok((o, read(new)?, new.clone()))),
+        (Some(_), _, Some(_)) => Err("with --base, give at most one lockfile".to_string()),
+        (None, _, _) => {
+            Err("give two lockfiles, or --base <REF> to compare with a git ref".to_string())
+        }
+    };
+    let (old, new, path) = match loaded {
+        Ok(l) => l,
+        Err(e) => return fail(e),
+    };
+    let common = &args.common;
+    let options = Options {
+        cache: common.cache(),
+        offline: common.offline,
+        new_dependencies: false,
+    };
+    let label = path.to_string_lossy().replace('\\', "/");
+    let report = match turncoat_core::diff_npm_lockfiles(
+        &old,
+        &new,
+        &label,
+        &options,
+        usize::from(args.jobs),
+    ) {
+        Ok(r) => r,
+        Err(e) => return fail(e),
+    };
+    match common.format {
+        Format::Json => match serde_json::to_string_pretty(&report) {
+            Ok(s) => println!("{s}"),
+            Err(e) => return fail(e),
+        },
+        Format::Markdown => print!("{}", render_lock_markdown(&report, common.min_severity)),
+        Format::Terminal => print!(
+            "{}",
+            render_lock(&report, common.min_severity, common.color())
+        ),
     }
-    // Every finding counts, including removals: a dropped provenance attestation is HIGH.
-    if report.findings.iter().any(|f| f.severity >= args.fail_on) {
-        ExitCode::from(1)
-    } else {
-        ExitCode::SUCCESS
+    common.exit(report.findings())
+}
+
+/// The lockfile's contents at a git ref, read with `git show` from the lockfile's directory.
+fn git_show(base: &str, path: &Path) -> Result<Vec<u8>, String> {
+    if base.starts_with('-') || base.contains(':') {
+        return Err(format!("`{base}` is not a git ref"));
     }
+    let dir = path
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let file = path
+        .file_name()
+        .ok_or_else(|| format!("{} is not a file", path.display()))?
+        .to_string_lossy();
+    let out = std::process::Command::new("git")
+        .arg("show")
+        .arg(format!("{base}:./{file}"))
+        .current_dir(dir)
+        .output()
+        .map_err(|e| format!("running git: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "git show {base}:{}: {}",
+            path.display(),
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    Ok(out.stdout)
 }
 
 fn paint(sev: Severity, text: &str, color: bool) -> String {
@@ -179,18 +291,62 @@ fn render(report: &Report, min: Severity, color: bool) -> String {
         Some(s) => paint(s, s.label(), color),
         None => paint(Severity::Info, "NO NEW BEHAVIOR", color),
     };
-    let title = format!(
-        "{} {} -> {}",
-        report.new.name, report.old.version, report.new.version
+    let title = bold(
+        &format!(
+            "{} {} -> {}",
+            report.new.name, report.old.version, report.new.version
+        ),
+        color,
     );
-    let title = if color {
-        title.bold().to_string()
-    } else {
-        title
-    };
     out.push_str(&format!("{title}   {verdict}\n\n"));
+    out.push_str(&render_findings(&shown, color));
 
-    for f in &shown {
+    let added = report
+        .findings
+        .iter()
+        .filter(|f| f.change == Change::Added)
+        .count();
+    let removed = report
+        .findings
+        .iter()
+        .filter(|f| f.change == Change::Removed)
+        .count();
+    if !shown.is_empty() {
+        out.push('\n');
+    }
+    out.push_str(&format!(
+        "  {added} new {}, {removed} removed. Files: {} added, {} changed, {} removed.\n",
+        if added == 1 { "behavior" } else { "behaviors" },
+        report.files.added,
+        report.files.changed,
+        report.files.removed
+    ));
+    out.push_str(&hidden_note(hidden, color));
+    out
+}
+
+fn bold(text: &str, color: bool) -> String {
+    if color {
+        text.bold().to_string()
+    } else {
+        text.to_string()
+    }
+}
+
+fn hidden_note(hidden: usize, color: bool) -> String {
+    if hidden == 0 {
+        return String::new();
+    }
+    dim(
+        &format!("  {hidden} lower-severity findings hidden (use --min-severity info)\n"),
+        color,
+    )
+}
+
+/// One block per finding: severity, message, location and evidence.
+fn render_findings(findings: &[&Finding], color: bool) -> String {
+    let mut out = String::new();
+    for f in findings {
         let tier = f.tier.map(|t| format!("[{t}] ")).unwrap_or_default();
         out.push_str(&format!(
             "  {:<8}  {} {}{}\n",
@@ -224,33 +380,79 @@ fn render(report: &Report, min: Severity, color: bool) -> String {
             out.push_str(&format!("            > {snippet}\n"));
         }
     }
+    out
+}
 
-    let added = report
-        .findings
-        .iter()
-        .filter(|f| f.change == Change::Added)
-        .count();
-    let removed = report
-        .findings
-        .iter()
-        .filter(|f| f.change == Change::Removed)
-        .count();
-    if !shown.is_empty() {
-        out.push('\n');
+/// `name old -> new`, `name 1.0.0 (new)`, `name 1.0.0 (removed)`, plus `[dev]`.
+fn package_title(p: &LockPackage) -> String {
+    let versions = match (&p.old, &p.new) {
+        (Some(o), Some(n)) if o == n => format!("{n} (same version, new contents)"),
+        (Some(o), Some(n)) => format!("{o} -> {n}"),
+        (None, Some(n)) => format!("{n} (new)"),
+        (Some(o), None) => format!("{o} (removed)"),
+        (None, None) => String::new(),
+    };
+    let dev = if p.dev { " [dev]" } else { "" };
+    format!("{} {versions}{dev}", p.name)
+}
+
+fn lock_summary(report: &LockReport) -> String {
+    let count = |c: Change| report.packages.iter().filter(|p| p.change == c).count();
+    let n = report.packages.len();
+    format!(
+        "{n} {} changed: {} updated, {} added, {} removed",
+        if n == 1 { "package" } else { "packages" },
+        count(Change::Changed),
+        count(Change::Added),
+        count(Change::Removed)
+    )
+}
+
+fn render_lock(report: &LockReport, min: Severity, color: bool) -> String {
+    let verdict = match report.max_severity().filter(|&s| s >= min) {
+        Some(s) => paint(s, s.label(), color),
+        None => paint(Severity::Info, "NO NEW BEHAVIOR", color),
+    };
+    let mut out = format!(
+        "{}   {verdict}\n  {}\n",
+        bold(&report.lockfile, color),
+        lock_summary(report)
+    );
+    let mut quiet = Vec::new();
+    let mut removed = Vec::new();
+    let mut hidden = 0;
+    for p in &report.packages {
+        let shown: Vec<&Finding> = p.findings.iter().filter(|f| f.severity >= min).collect();
+        hidden += p.findings.len() - shown.len();
+        if shown.is_empty() {
+            if p.change == Change::Removed {
+                removed.push(package_title(p));
+            } else {
+                quiet.push(package_title(p));
+            }
+            continue;
+        }
+        let sev = p.max_severity().unwrap_or(Severity::Info);
+        out.push_str(&format!(
+            "\n{}   {}\n",
+            bold(&package_title(p), color),
+            paint(sev, sev.label(), color)
+        ));
+        out.push_str(&render_findings(&shown, color));
     }
-    out.push_str(&format!(
-        "  {added} new {}, {removed} removed. Files: {} added, {} changed, {} removed.\n",
-        if added == 1 { "behavior" } else { "behaviors" },
-        report.files.added,
-        report.files.changed,
-        report.files.removed
-    ));
-    if hidden > 0 {
-        out.push_str(&dim(
-            &format!("  {hidden} lower-severity findings hidden (use --min-severity info)\n"),
-            color,
+    if !quiet.is_empty() {
+        out.push_str(&format!(
+            "\n  No new behavior: {}\n",
+            dim(&quiet.join(", "), color)
         ));
     }
+    if !removed.is_empty() {
+        out.push_str(&format!(
+            "  No longer installed: {}\n",
+            dim(&removed.join(", "), color)
+        ));
+    }
+    out.push_str(&hidden_note(hidden, color));
     out
 }
 
@@ -279,8 +481,15 @@ fn render_markdown(report: &Report, min: Severity) -> String {
         out.push_str("No new behavior at or above the reporting threshold.\n");
         return out;
     }
-    out.push_str("| Severity | Change | Tier | Finding | Where |\n|---|---|---|---|---|\n");
-    for f in &shown {
+    out.push_str(&markdown_findings(&shown));
+    out
+}
+
+/// A findings table, then the evidence in a collapsed section.
+fn markdown_findings(shown: &[&Finding]) -> String {
+    let mut out =
+        String::from("| Severity | Change | Tier | Finding | Where |\n|---|---|---|---|---|\n");
+    for f in shown {
         let mut place = f.file.clone().unwrap_or_default();
         if let Some(line) = f.line {
             place.push_str(&format!(":{line}"));
@@ -316,6 +525,43 @@ fn render_markdown(report: &Report, min: Severity) -> String {
             ));
         }
         out.push_str("</details>\n");
+    }
+    out
+}
+
+/// GitHub-flavored Markdown for a lockfile diff: one section per package with findings.
+fn render_lock_markdown(report: &LockReport, min: Severity) -> String {
+    let verdict = report
+        .max_severity()
+        .filter(|&s| s >= min)
+        .map(|s| s.label())
+        .unwrap_or("NO NEW BEHAVIOR");
+    let mut out = format!(
+        "### turncoat: `{}` \u{2014} **{verdict}**\n\n{}.\n",
+        cell(&report.lockfile),
+        lock_summary(report)
+    );
+    let mut quiet = Vec::new();
+    for p in &report.packages {
+        let shown: Vec<&Finding> = p.findings.iter().filter(|f| f.severity >= min).collect();
+        if shown.is_empty() {
+            quiet.push(format!("`{}`", cell(&package_title(p))));
+            continue;
+        }
+        let sev = p.max_severity().unwrap_or(Severity::Info);
+        out.push_str(&format!(
+            "\n#### `{}` \u{2014} {}\n\n",
+            cell(&package_title(p)),
+            sev.label()
+        ));
+        out.push_str(&markdown_findings(&shown));
+    }
+    if !quiet.is_empty() {
+        out.push_str(&format!(
+            "\n<details><summary>{} with nothing at or above the threshold</summary>\n\n{}\n\n</details>\n",
+            quiet.len(),
+            quiet.join(", ")
+        ));
     }
     out
 }
