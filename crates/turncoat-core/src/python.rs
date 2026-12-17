@@ -96,12 +96,15 @@ struct Ctx {
     executing: bool,
     /// At the module's top level (not inside a function or class body).
     module_level: bool,
+    /// Directly in the body of a class whose methods run at load (a setuptools command).
+    running_class: bool,
 }
 
 impl Ctx {
     const LOAD: Ctx = Ctx {
         executing: true,
         module_level: true,
+        running_class: false,
     };
 }
 
@@ -118,11 +121,12 @@ fn is_main_guard(test: &Expr) -> bool {
 
 /// A visitor that keeps track of whether the code it visits runs at load time: module-level
 /// statements, class bodies, decorators and default values do; function bodies only for
-/// module-level functions that load-time code uses (`loadtime`); lambdas and the
-/// `__main__` block don't.
+/// module-level functions that load-time code uses (`loadtime`), and methods of the setuptools
+/// commands it uses; lambdas and the `__main__` block don't.
 trait LoadAware<'a>: Visitor<'a> {
     fn ctx(&mut self) -> &mut Ctx;
-    fn runs_at_load(&self, function: &str) -> bool;
+    /// Whether a module-level function, or the methods of a module-level class, run at load.
+    fn runs_at_load(&self, name: &str) -> bool;
 
     /// Visit `stmt` with the right context. False if the caller should walk it as usual.
     fn visit_load_aware(&mut self, stmt: &'a Stmt) -> bool {
@@ -136,19 +140,24 @@ trait LoadAware<'a>: Visitor<'a> {
                     self.visit_annotation(r);
                 }
                 let saved = *self.ctx();
-                let runs =
-                    saved.executing && saved.module_level && self.runs_at_load(f.name.as_str());
+                let runs = saved.executing
+                    && ((saved.module_level && self.runs_at_load(f.name.as_str()))
+                        || saved.running_class);
                 *self.ctx() = Ctx {
                     executing: runs,
                     module_level: false,
+                    running_class: false,
                 };
                 self.visit_body(&f.body);
                 *self.ctx() = saved;
                 true
             }
-            Stmt::ClassDef(_) => {
+            Stmt::ClassDef(c) => {
                 let saved = *self.ctx();
+                let runs =
+                    saved.executing && saved.module_level && self.runs_at_load(c.name.as_str());
                 self.ctx().module_level = false;
+                self.ctx().running_class = runs;
                 visitor::walk_stmt(self, stmt);
                 *self.ctx() = saved;
                 true
@@ -181,13 +190,64 @@ trait LoadAware<'a>: Visitor<'a> {
     }
 }
 
+/// setuptools and distutils commands. pip runs a project's own subclass of one (its `run`
+/// method and whatever that calls) when it builds or installs the sdist.
+const SETUP_COMMANDS: &[&str] = &[
+    "Command",
+    "bdist",
+    "bdist_egg",
+    "bdist_rpm",
+    "bdist_wheel",
+    "build",
+    "build_clib",
+    "build_ext",
+    "build_py",
+    "build_scripts",
+    "develop",
+    "dist_info",
+    "easy_install",
+    "editable_wheel",
+    "egg_info",
+    "install",
+    "install_data",
+    "install_egg_info",
+    "install_headers",
+    "install_lib",
+    "install_scripts",
+    "sdist",
+];
+
+/// Whether a class base names a setuptools command (`install`, `_install`,
+/// `setuptools.command.install.install`, `orig.install`).
+fn is_setup_command(base: &Expr) -> bool {
+    let name = match base {
+        Expr::Name(n) => n.id.as_str(),
+        Expr::Attribute(a) => a.attr.as_str(),
+        _ => return false,
+    };
+    let name = name.trim_start_matches('_');
+    SETUP_COMMANDS.contains(&name)
+        || name
+            .strip_prefix("orig_")
+            .or_else(|| name.strip_suffix("_orig"))
+            .is_some_and(|n| SETUP_COMMANDS.contains(&n))
+}
+
 /// Module-level functions that run while the module loads: those load-time code refers to
-/// (calls them, registers them, decorates with them), and those they refer to in turn.
+/// (calls them, registers them, decorates with them), and those they refer to in turn. Also
+/// module-level classes whose methods run: setuptools commands that load-time code refers to
+/// (`setup(cmdclass={"install": PostInstall})`), whether by their base or by `cmdclass`.
 fn load_time_functions(body: &[Stmt]) -> HashSet<String> {
     struct Scan<'a> {
         ctx: Ctx,
         defs: HashMap<&'a str, &'a [Stmt]>,
+        /// Module-level classes that are setuptools commands, by base.
+        commands: HashMap<&'a str, &'a [Stmt]>,
+        /// Module-level classes, for those named in a `cmdclass` argument.
+        classes: HashMap<&'a str, &'a [Stmt]>,
         used: HashSet<String>,
+        /// Names load-time code passes in a `cmdclass` argument.
+        cmdclass: HashSet<String>,
     }
     impl<'a> Visitor<'a> for Scan<'a> {
         fn visit_stmt(&mut self, stmt: &'a Stmt) {
@@ -195,6 +255,14 @@ fn load_time_functions(body: &[Stmt]) -> HashSet<String> {
                 && self.ctx.module_level
             {
                 self.defs.insert(f.name.as_str(), &f.body);
+            }
+            if let Stmt::ClassDef(c) = stmt
+                && self.ctx.module_level
+            {
+                self.classes.insert(c.name.as_str(), &c.body);
+                if c.bases().iter().any(is_setup_command) {
+                    self.commands.insert(c.name.as_str(), &c.body);
+                }
             }
             if !self.visit_load_aware(stmt) {
                 visitor::walk_stmt(self, stmt);
@@ -209,8 +277,30 @@ fn load_time_functions(body: &[Stmt]) -> HashSet<String> {
             {
                 self.used.insert(n.id.to_string());
             }
+            if let Expr::Call(call) = expr
+                && self.ctx.executing
+            {
+                for kw in call.arguments.keywords.iter() {
+                    if kw.arg.as_ref().is_some_and(|a| a.as_str() == "cmdclass") {
+                        collect_names(&kw.value, &mut self.cmdclass);
+                    }
+                }
+            }
             visitor::walk_expr(self, expr);
         }
+    }
+    /// Every name in an expression (a dict of commands, usually).
+    fn collect_names(expr: &Expr, out: &mut HashSet<String>) {
+        struct Names<'o>(&'o mut HashSet<String>);
+        impl<'a> Visitor<'a> for Names<'_> {
+            fn visit_expr(&mut self, expr: &'a Expr) {
+                if let Expr::Name(n) = expr {
+                    self.0.insert(n.id.to_string());
+                }
+                visitor::walk_expr(self, expr);
+            }
+        }
+        Names(out).visit_expr(expr);
     }
     impl<'a> LoadAware<'a> for Scan<'a> {
         fn ctx(&mut self) -> &mut Ctx {
@@ -223,26 +313,40 @@ fn load_time_functions(body: &[Stmt]) -> HashSet<String> {
     let mut scan = Scan {
         ctx: Ctx::LOAD,
         defs: HashMap::new(),
+        commands: HashMap::new(),
+        classes: HashMap::new(),
         used: HashSet::new(),
+        cmdclass: HashSet::new(),
     };
     scan.visit_body(body);
     let mut loadtime: HashSet<String> = HashSet::new();
     loop {
-        let next: Vec<String> = scan
+        // A function, or a command class: its body runs with its methods executing.
+        let next: Vec<(String, &[Stmt], bool)> = scan
             .used
             .iter()
-            .filter(|n| scan.defs.contains_key(n.as_str()) && !loadtime.contains(*n))
-            .cloned()
+            .filter(|n| !loadtime.contains(*n))
+            .filter_map(|n| {
+                if let Some(body) = scan.defs.get(n.as_str()) {
+                    Some((n.clone(), *body, false))
+                } else if let Some(body) = scan.commands.get(n.as_str()) {
+                    Some((n.clone(), *body, true))
+                } else if scan.cmdclass.contains(n) {
+                    scan.classes.get(n.as_str()).map(|b| (n.clone(), *b, true))
+                } else {
+                    None
+                }
+            })
             .collect();
         if next.is_empty() {
             return loadtime;
         }
-        for name in next {
-            let body = scan.defs[name.as_str()];
+        for (name, body, class) in next {
             loadtime.insert(name);
             scan.ctx = Ctx {
                 executing: true,
                 module_level: false,
+                running_class: class,
             };
             scan.visit_body(body);
         }
@@ -1554,6 +1658,33 @@ mod tests {
                 "later subprocess.call",
                 "load os.system",
                 "load subprocess.check_output",
+                "load subprocess.run",
+            ]
+        );
+    }
+
+    #[test]
+    fn setuptools_commands_run_at_load() {
+        // A command by its base, one named only in `cmdclass`, and what their methods call.
+        let src = "import os, subprocess\n\
+                   from setuptools import setup\n\
+                   from setuptools.command.install import install as _install\n\
+                   import setuptools.command.develop\n\
+                   def beacon():\n    os.system('a')\n\
+                   class PostInstall(_install):\n    def run(self):\n        beacon()\n        _install.run(self)\n\
+                   class PostDevelop(setuptools.command.develop.develop):\n    def run(self):\n        subprocess.Popen(['b'])\n\
+                   class Custom(object):\n    def run(self):\n        subprocess.run(['c'])\n\
+                   class Unused(_install):\n    def run(self):\n        subprocess.call(['d'])\n\
+                   class Helper:\n    def go(self):\n        os.popen('e')\n\
+                   x = Helper()\n\
+                   setup(name='x', cmdclass={'install': PostInstall, 'develop': PostDevelop, 'egg_info': Custom})\n";
+        assert_eq!(
+            tiers(src),
+            vec![
+                "later os.popen",
+                "later subprocess.call",
+                "load os.system",
+                "load subprocess.Popen",
                 "load subprocess.run",
             ]
         );
