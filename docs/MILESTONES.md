@@ -632,6 +632,35 @@ Median `inspect` time on the samples: 7 ms offline.
 Checks added: unit tests for setuptools commands and DNS lookups, a `setup-cmdclass` fixture
 (a post-install command that starts a process), and a CLI test for `inspect`.
 
+### What the remaining first-release misses are, and `pkg.install`
+
+After v0.0.2, a structure-only probe sorted the 273 packages still missed in both views (it
+reads names, imports and call names, never prints sample text):
+
+| Misses | What they are | Done |
+|---|---|---|
+| 145 | no finding at MEDIUM or above at any tier: mostly tiny or partial samples (35 are a short `setup.py` alone; none depends on a package the dataset lists as malicious) | nothing to see in the copy |
+| 80 | the payload is in functions only a caller runs (T2, MEDIUM) | by design |
+| 16 | install other packages from code: `pip.main`, `pip._internal.main`, setuptools' `fetch_build_eggs` | **new capability `pkg.install`** |
+| 8 | the payload is in a console-script entry point's function | left as call-time, like npm's `bin` |
+| 9 | Windows APIs (`win32com` `Dispatch`, mostly harmless `ctypes` plumbing) | not modeled |
+
+`pkg.install`: running pip or `fetch_build_eggs` from code installs packages that aren't in the
+package, chosen when it runs. Severity follows the tier like the other capabilities (CRITICAL
+at install, HIGH on import, MEDIUM on call). Console scripts stay call-time on purpose: npm
+treats `bin` that way, and making them earlier would raise every CLI update in normal diffs.
+
+| | Malware, install view HIGH+ | Either view | Clean, install view | Clean updates (diff) |
+|---|---|---|---|---|
+| Before | 1355/1805 (75.1%) | 1532 (84.9%) | 2/489 | 0/489 HIGH |
+| After | **1365/1805 (75.6%)** | **1542 (85.4%)** | 2/489 | 0/489 HIGH |
+
+The 10 caught are typosquats (`beautifulsup4`, `djangoo`, `urlllib`, `python-dateuti`, ...)
+whose setup.py installs the real payload. On clean packages the rule fires only inside
+setuptools itself, which calls `fetch_build_eggs` and is reached through its `.pth` file: no
+severity changes (setuptools is already HIGH under `--strict` for that `.pth`, and MEDIUM as a
+new dependency of psycopg2 2.9.13). PyPI compromised releases stay 28/28.
+
 ### Release v0.0.2
 
 Tagged from `07b2cbc` after CI passed on it: all five platform builds passed their smoke tests
@@ -642,6 +671,5 @@ to `@v0.0.2`.
 
 ## Next
 
-- First-release malware still missed: installs that pull in another package
-  (`fetch_build_eggs`, `pip` run from setup.py) and console-script entry points, which run the
-  moment the user types the command.
+- First-release malware: the misses left are call-time payloads, partial samples and Windows
+  APIs (see above); a `win32com` `Dispatch` of `WScript.Shell` would be the next rule to try.
