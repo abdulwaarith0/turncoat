@@ -6,8 +6,8 @@ Give turncoat two versions of a package. It tells you what the new version *does
 one didn't (network calls, new processes, dynamically built code, new install hooks), *when*
 that code runs, and the exact lines as evidence. It never executes the code it analyzes.
 
-> Status: pre-alpha (milestone M1). npm only. See [docs/DESIGN.md](docs/DESIGN.md) for the
-> plan and [docs/MILESTONES.md](docs/MILESTONES.md) for what has been verified so far.
+> Status: pre-alpha. npm and PyPI. See [docs/DESIGN.md](docs/DESIGN.md) for the plan and
+> [docs/MILESTONES.md](docs/MILESTONES.md) for what has been verified so far.
 
 ## Why
 
@@ -36,8 +36,8 @@ kv-cache 2.0.0 -> 2.0.1   CRITICAL
 
 (From the inert test fixture in `crates/turncoat-core/tests/fixtures/npm/preinstall-dropper`.)
 
-Tiers say how automatically code runs: **T0** on install/build, **T1** on import, **T2** only
-when called.
+Tiers say how automatically code runs: **T0** on install/build (and, for Python, on every
+interpreter start through a `.pth` file), **T1** on import, **T2** only when called.
 
 ## Install
 
@@ -54,9 +54,16 @@ are attached to each [release](https://github.com/abdulwaarith0/turncoat/release
 turncoat diff npm:axios@1.7.9..1.8.4
 turncoat diff npm:axios@1.7.9 npm:axios@1.8.4
 
-# Unpacked package directories, or a mix:
+# Two PyPI releases (files checked against PyPI's sha256). turncoat compares the same kind of
+# file for both: a pure-Python wheel when both have one, else the sdist. Force one with
+# #wheel or #sdist:
+turncoat diff pypi:requests@2.32.2..2.32.3
+turncoat diff pypi:pyyaml@6.0.1..6.0.2#sdist
+
+# Unpacked package directories, archives (.tgz, .tar.gz, .whl, .zip), or a mix:
 turncoat diff ./old-dir ./new-dir
 turncoat diff npm:left-pad@1.3.0 ./my-patched-left-pad
+turncoat diff pypi:requests@2.32.3 ./requests-2.32.3-py3-none-any.whl
 
 # Every package that changed between two npm lockfiles (package-lock.json v2/v3):
 turncoat lock old/package-lock.json new/package-lock.json
@@ -96,6 +103,22 @@ What it checks today (npm):
   is checked for what it runs on install, and the lockfile itself is checked: an `integrity`
   that differs from what the registry serves, a version whose `integrity` changed without a
   version change, and pinned versions the registry no longer serves (removed or taken down)
+
+What it checks today (PyPI):
+
+- code that runs without being imported: new `.pth` files (Python runs their `import` lines on
+  every start), `sitecustomize`/`usercustomize` shipped in a wheel, and in an sdist the
+  `setup.py` and any in-tree build backend that pip runs to build it
+- the same network, process, dynamic-code and data-sending checks as npm, in Python
+  (`subprocess`, `os.system`, `urllib`, `requests`, `httpx`, `socket`, `exec`/`eval` of decoded
+  data, `__import__` of computed names, PyArmor), followed through import aliases and the
+  package's import graph; code in a function nothing calls while the module loads counts as
+  run-on-call, not run-on-import
+- a release that drops its wheel (pip then builds the sdist, running its build code), a new
+  in-tree build backend, and new dependencies, build requirements and direct URL requirements
+- on both: machine code (PE, ELF, Mach-O) behind a source file's name, a package that starts
+  shipping executables, and new references to request catchers, tunnels and paste sites
+  (`webhook.site`, `*.oast.fun`, `ngrok`) that malware uses to collect stolen data
 
 ## GitHub Action
 
