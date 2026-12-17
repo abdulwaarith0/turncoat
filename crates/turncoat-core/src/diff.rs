@@ -638,6 +638,43 @@ fn keys(info: &FileInfo) -> BTreeSet<Key> {
         .collect()
 }
 
+/// The module a behavior is called through (`https` for `https.get`, `axios` for `axios()`), for
+/// network, process and dynamic-code behaviors. A package that already used a module for a
+/// capability gains nothing new by calling another function of it (`https.get` to
+/// `https.request`): it could have kept the old one and stayed just as quiet. Global names
+/// (`fetch`, `eval`), hosts and computed access (`cp[name]`, which hides the function) have none.
+fn family(capability: Capability, api: &str) -> Option<&str> {
+    if !matches!(
+        capability,
+        Capability::NetOutbound | Capability::ExecProcess | Capability::CodeDynamic
+    ) || api.contains('<')
+    {
+        return None;
+    }
+    api.strip_suffix("()")
+        .or_else(|| api.rsplit_once('.').map(|(module, _)| module))
+}
+
+/// Most automatic tier at which each module family appears in the package, with one of its
+/// behaviors there as an example.
+fn family_index(p: &PackageAnalysis) -> HashMap<(Capability, String), (Tier, String)> {
+    let mut idx: HashMap<(Capability, String), (Tier, String)> = HashMap::new();
+    for info in p.files.values() {
+        for (capability, api) in keys(info) {
+            let Some(module) = family(capability, &api) else {
+                continue;
+            };
+            let slot = idx
+                .entry((capability, module.to_string()))
+                .or_insert((info.tier, api.clone()));
+            if info.tier < slot.0 || (info.tier == slot.0 && api < slot.1) {
+                *slot = (info.tier, api);
+            }
+        }
+    }
+    idx
+}
+
 /// Most automatic tier at which each behavior appears anywhere in the package.
 fn package_index(p: &PackageAnalysis) -> HashMap<Key, Tier> {
     let mut idx: HashMap<Key, Tier> = HashMap::new();
@@ -655,6 +692,8 @@ fn diff_files(old: &PackageAnalysis, new: &PackageAnalysis, out: &mut Vec<Findin
     let mut stats = FileStats::default();
     let old_index = package_index(old);
     let new_index = package_index(new);
+    let old_families = family_index(old);
+    let new_families = family_index(new);
     let is_pseudo = |p: &str| p.starts_with("package.json (");
 
     for (path, info) in &new.files {
@@ -726,19 +765,33 @@ fn diff_files(old: &PackageAnalysis, new: &PackageAnalysis, out: &mut Vec<Findin
             if prev_keys.contains(&key) || !seen.insert(key.clone()) {
                 continue;
             }
-            let (change, severity, rule) = match old_index.get(&key) {
-                Some(&t) if t <= info.tier => (Change::Moved, Severity::Info, "behavior.moved"),
+            let same_module = family(fact.capability, &fact.api)
+                .and_then(|m| old_families.get(&(fact.capability, m.to_string())))
+                .filter(|(t, _)| *t <= info.tier);
+            let (change, severity, rule) = match (old_index.get(&key), same_module) {
+                (Some(&t), _) if t <= info.tier => {
+                    (Change::Moved, Severity::Info, "behavior.moved")
+                }
+                (_, Some(_)) => (Change::Changed, Severity::Info, "behavior.changed"),
                 _ => (
                     Change::Added,
                     severity_for(fact.capability, info.tier),
                     "behavior.added",
                 ),
             };
+            let message = match (change, same_module) {
+                (Change::Changed, Some((_, before))) => format!(
+                    "Now calls {} where the old version called {before}; it already {}",
+                    fact.api,
+                    verb(fact.capability)
+                ),
+                _ => message_for(fact, info.tier, change),
+            };
             out.push(Finding {
                 rule: format!("{rule}.{}", fact.capability),
                 severity,
                 change,
-                message: message_for(fact, info.tier, change),
+                message,
                 tier: Some(info.tier),
                 file: Some(display_file.clone()),
                 line: (!is_pseudo(path)).then_some(fact.line),
@@ -755,7 +808,10 @@ fn diff_files(old: &PackageAnalysis, new: &PackageAnalysis, out: &mut Vec<Findin
         }
         let new_keys = new.files.get(path).map(keys).unwrap_or_default();
         for key in keys(info) {
-            if !new_keys.contains(&key) && !new_index.contains_key(&key) {
+            // A function swapped for another of the same module is reported where it is used.
+            let swapped = family(key.0, &key.1)
+                .is_some_and(|m| new_families.contains_key(&(key.0, m.to_string())));
+            if !new_keys.contains(&key) && !new_index.contains_key(&key) && !swapped {
                 out.push(Finding {
                     rule: format!("behavior.removed.{}", key.0),
                     severity: Severity::Info,
@@ -1123,6 +1179,81 @@ mod tests {
         // A local directory has no registry facts: nothing to compare.
         let r = diff_npm(&pkg(m, None), &pkg(m, None));
         assert!(r.findings.is_empty());
+    }
+
+    #[test]
+    fn same_module_swaps_are_not_new() {
+        let analyze = |src: &str| {
+            let mut tree = FileTree::new();
+            tree.insert(
+                "package.json",
+                br#"{"name": "w", "version": "1.0.0"}"#.to_vec(),
+            );
+            tree.insert("index.js", src.as_bytes().to_vec());
+            analyze_npm(&tree).unwrap()
+        };
+        let summary = |old: &str, new: &str| -> Vec<String> {
+            diff_npm(&analyze(old), &analyze(new))
+                .findings
+                .iter()
+                .map(|f| format!("{} {} {}", f.severity.label(), f.rule, f.message))
+                .collect()
+        };
+        // ws 8.2.3 -> 8.17.1: `https.get` became `https.request`.
+        assert_eq!(
+            summary(
+                "const https = require('https'); https.get(u);",
+                "const https = require('https'); https.request(u);"
+            ),
+            [
+                "INFO behavior.changed.net.outbound Now calls https.request where the old version \
+              called https.get; it already makes network requests"
+            ]
+        );
+        // Another module, a global, or computed access is still new.
+        let new_module = summary(
+            "const https = require('https'); https.get(u);",
+            "const http = require('http'); http.get(u);",
+        );
+        assert!(
+            new_module[0].starts_with("HIGH behavior.added.net.outbound"),
+            "{new_module:?}"
+        );
+        let computed = summary(
+            "const cp = require('child_process'); cp.exec(c);",
+            "const cp = require('child_process'); cp[name](c);",
+        );
+        assert!(
+            computed[0].starts_with("HIGH behavior.added.exec.process"),
+            "{computed:?}"
+        );
+        let global = summary(
+            "const https = require('https'); https.get(u);",
+            "const https = require('https'); https.get(u); fetch(u);",
+        );
+        assert!(
+            global[0].starts_with("HIGH behavior.added.net.outbound"),
+            "{global:?}"
+        );
+        // Only when the module was already used at the same or a more automatic tier.
+        let mut tree = FileTree::new();
+        tree.insert(
+            "package.json",
+            br#"{"name": "w", "version": "1.0.0", "main": "index.js"}"#.to_vec(),
+        );
+        tree.insert("index.js", b"module.exports = 1;".to_vec());
+        tree.insert("lib.js", b"require('https').get(u);".to_vec());
+        let old = analyze_npm(&tree).unwrap();
+        tree.insert("index.js", b"require('https').request(u);".to_vec());
+        let new = analyze_npm(&tree).unwrap();
+        let r = diff_npm(&old, &new);
+        assert!(
+            r.findings
+                .iter()
+                .any(|f| f.rule == "behavior.added.net.outbound" && f.severity == Severity::High),
+            "{:#?}",
+            r.findings
+        );
     }
 
     #[test]
