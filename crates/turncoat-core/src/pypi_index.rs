@@ -7,7 +7,9 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
+use std::str::FromStr;
 
+use pep440_rs::{Version, VersionSpecifiers};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
@@ -31,6 +33,8 @@ pub struct ReleaseFile {
     pub size: u64,
     #[serde(default)]
     pub yanked: bool,
+    #[serde(default)]
+    pub upload_time_iso_8601: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -118,6 +122,21 @@ impl Release {
     }
 }
 
+impl Release {
+    /// The day its first file was uploaded, in days since 1970-01-01.
+    pub fn upload_day(&self) -> Option<i64> {
+        first_day(&self.files)
+    }
+
+    /// The file pip most likely installs from this release: a wheel (pure, else for the
+    /// most common platform), else the sdist, which pip builds.
+    pub fn installed(&self) -> Option<&ReleaseFile> {
+        self.pure_wheel()
+            .or_else(|| self.platform_wheel())
+            .or_else(|| self.sdist())
+    }
+}
+
 /// The files to compare for two releases: the same kind for both when possible, so packaging
 /// differences don't show up as code changes.
 pub fn choose<'a>(
@@ -138,6 +157,84 @@ pub fn choose<'a>(
 pub struct Project {
     pub name: String,
     pub releases: BTreeMap<String, Vec<ReleaseFile>>,
+}
+
+/// Days since 1970-01-01 of an ISO 8601 time (`2024-03-01T12:34:56.789Z`).
+pub fn iso_day(s: &str) -> Option<i64> {
+    let date = s.get(..10)?;
+    let mut parts = date.split('-');
+    let (y, m, d): (i64, i64, i64) = (
+        parts.next()?.parse().ok()?,
+        parts.next()?.parse().ok()?,
+        parts.next()?.parse().ok()?,
+    );
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+        return None;
+    }
+    // Howard Hinnant's days_from_civil.
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    Some(era * 146_097 + doe - 719_468)
+}
+
+fn first_day(files: &[ReleaseFile]) -> Option<i64> {
+    files
+        .iter()
+        .filter_map(|f| f.upload_time_iso_8601.as_deref().and_then(iso_day))
+        .min()
+}
+
+impl Project {
+    /// The day the project's first file was uploaded, in days since 1970-01-01.
+    pub fn first_upload_day(&self) -> Option<i64> {
+        self.releases.values().filter_map(|f| first_day(f)).min()
+    }
+
+    /// The release pip would install for `specifier` (PEP 440, `>=2,<3`; empty for any): the
+    /// highest matching version with files that aren't yanked. Pre-releases count only when the
+    /// specifier names one or no final release matches; yanked releases only when nothing else
+    /// does (an exact pin). `Err` if the specifier doesn't parse.
+    pub fn resolve(&self, specifier: &str) -> Result<Option<Release>, String> {
+        let specs = VersionSpecifiers::from_str(specifier).map_err(|e| e.to_string())?;
+        let pick = |allow_yanked: bool| {
+            let matching: Vec<(Version, &String)> = self
+                .releases
+                .iter()
+                .filter(|(_, files)| {
+                    files
+                        .iter()
+                        .any(|f| f.kind().is_some() && (allow_yanked || !f.yanked))
+                })
+                .filter_map(|(raw, _)| Version::from_str(raw).ok().map(|v| (v, raw)))
+                .filter(|(v, _)| specs.contains(v))
+                .collect();
+            let allow_pre = specs.iter().any(|s| s.any_prerelease())
+                || matching.iter().all(|(v, _)| v.any_prerelease());
+            matching
+                .into_iter()
+                .filter(|(v, _)| allow_pre || !v.any_prerelease())
+                .max_by(|a, b| a.0.cmp(&b.0))
+                .map(|(_, raw)| raw.clone())
+        };
+        let Some(version) = pick(false).or_else(|| pick(true)) else {
+            return Ok(None);
+        };
+        let files = &self.releases[&version];
+        let unyanked: Vec<ReleaseFile> = files.iter().filter(|f| !f.yanked).cloned().collect();
+        Ok(Some(Release {
+            name: self.name.clone(),
+            version,
+            files: if unyanked.is_empty() {
+                files.clone()
+            } else {
+                unyanked
+            },
+        }))
+    }
 }
 
 #[derive(Deserialize)]
@@ -414,6 +511,7 @@ mod tests {
             digests: Digests::default(),
             size: 0,
             yanked: false,
+            upload_time_iso_8601: None,
         }
     }
 
@@ -448,6 +546,59 @@ mod tests {
             "x-3-cp312-cp312-manylinux_2_17_x86_64.whl"
         );
         assert!(!sdist_only.has_wheel());
+    }
+
+    #[test]
+    fn resolves_like_pip() {
+        let wheel = |v: &str, yanked: bool| ReleaseFile {
+            yanked,
+            ..file(&format!("x-{v}-py3-none-any.whl"), "bdist_wheel")
+        };
+        let mut p = Project {
+            name: "x".into(),
+            releases: BTreeMap::new(),
+        };
+        for (v, yanked) in [
+            ("1.0", false),
+            ("1.10", false),
+            ("1.9", false),
+            ("2.0", true),
+            ("2.1rc1", false),
+            ("3.0.dev0", false),
+        ] {
+            p.releases.insert(v.into(), vec![wheel(v, yanked)]);
+        }
+        p.releases.insert("4.0".into(), Vec::new());
+        p.releases
+            .insert("not-a-version".into(), vec![wheel("9", false)]);
+        let got = |spec: &str| p.resolve(spec).unwrap().map(|r| r.version);
+        // Highest by PEP 440, not as text; no yanked, empty or pre-release versions.
+        assert_eq!(got("").as_deref(), Some("1.10"));
+        assert_eq!(got(">=1.0,<1.10").as_deref(), Some("1.9"));
+        assert_eq!(got("~=1.9").as_deref(), Some("1.10"));
+        // An exact pin to a yanked release still gets it; a pre-release when asked for or
+        // when nothing else matches.
+        assert_eq!(got("==2.0").as_deref(), Some("2.0"));
+        assert_eq!(got(">=2.1rc1").as_deref(), Some("3.0.dev0"));
+        assert_eq!(got(">2.0").as_deref(), Some("3.0.dev0"));
+        assert_eq!(got(">=5"), None);
+        assert!(p.resolve(">=>1").is_err());
+        assert_eq!(iso_day("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(iso_day("2024-03-01T12:34:56.789012Z"), Some(19_783));
+        assert_eq!(iso_day("2024-13-01"), None);
+        p.releases.get_mut("1.0").unwrap()[0].upload_time_iso_8601 =
+            Some("2020-01-02T00:00:00Z".into());
+        p.releases.get_mut("1.9").unwrap()[0].upload_time_iso_8601 =
+            Some("2019-12-31T23:00:00Z".into());
+        assert_eq!(p.first_upload_day(), iso_day("2019-12-31"));
+        let r = release(&[
+            ("x-3.tar.gz", "sdist"),
+            ("x-3-cp312-cp312-manylinux_2_17_x86_64.whl", "bdist_wheel"),
+        ]);
+        assert_eq!(
+            r.installed().unwrap().filename,
+            "x-3-cp312-cp312-manylinux_2_17_x86_64.whl"
+        );
     }
 
     #[test]
