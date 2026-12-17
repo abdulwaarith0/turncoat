@@ -8,6 +8,8 @@ use turncoat_core::fetch::{Spec, default_cache_dir, parse_range};
 use turncoat_core::model::{Change, Finding, LockPackage, LockReport, Report, Severity};
 use turncoat_core::{Options, Source};
 
+mod sarif;
+
 /// A behavior changelog for every dependency update.
 #[derive(Parser)]
 #[command(name = "turncoat", version, about)]
@@ -112,6 +114,8 @@ enum Format {
     Terminal,
     Json,
     Markdown,
+    /// SARIF 2.1.0, for GitHub code scanning.
+    Sarif,
 }
 
 fn parse_severity(s: &str) -> Result<Severity, String> {
@@ -174,6 +178,12 @@ fn run_diff(args: DiffArgs) -> ExitCode {
             Err(e) => return fail(e),
         },
         Format::Markdown => print!("{}", render_markdown(&report, common.min_severity)),
+        Format::Sarif => {
+            match serde_json::to_string_pretty(&sarif::report(&report, common.min_severity)) {
+                Ok(s) => println!("{s}"),
+                Err(e) => return fail(e),
+            }
+        }
         Format::Terminal => print!("{}", render(&report, common.min_severity, common.color())),
     }
     common.exit(report.findings.iter())
@@ -221,6 +231,14 @@ fn run_lock(args: LockArgs) -> ExitCode {
             Err(e) => return fail(e),
         },
         Format::Markdown => print!("{}", render_lock_markdown(&report, common.min_severity)),
+        Format::Sarif => {
+            let doc =
+                sarif::lock_report(&report, common.min_severity, &String::from_utf8_lossy(&new));
+            match serde_json::to_string_pretty(&doc) {
+                Ok(s) => println!("{s}"),
+                Err(e) => return fail(e),
+            }
+        }
         Format::Terminal => print!(
             "{}",
             render_lock(&report, common.min_severity, common.color())
