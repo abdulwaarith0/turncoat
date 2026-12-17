@@ -460,6 +460,14 @@ const NET_FNS: &[&str] = &[
     "websocket.WebSocketApp",
     "websockets.connect",
 ];
+/// pip and easy_install run from code: they fetch and install packages the moment they run.
+const INSTALL_FNS: &[&str] = &[
+    "pip.main",
+    "pip._internal.main",
+    "pip._internal.cli.main.main",
+    "setuptools.command.easy_install.main",
+    "easy_install.main",
+];
 /// HTTP clients called as `client.<verb>(url, ...)`.
 const HTTP_CLIENTS: &[&str] = &["requests", "httpx"];
 const HTTP_VERBS: &[&str] = &[
@@ -526,6 +534,9 @@ fn classify(path: &str) -> Option<Capability> {
     }
     if DYNAMIC_FNS.contains(&p) || EXEC_BUILTINS.contains(&p) {
         return Some(Capability::CodeDynamic);
+    }
+    if INSTALL_FNS.contains(&p) {
+        return Some(Capability::PkgInstall);
     }
     None
 }
@@ -1137,6 +1148,18 @@ impl Detector<'_> {
             .map(|p| canonical(p))
             .collect();
         let first = call.arguments.args.first();
+        // `self.distribution.fetch_build_eggs([...])`: setuptools installs those requirements
+        // right then. The object is rarely a name we can follow, so the method name is enough.
+        if let Expr::Attribute(a) = call.func.as_ref()
+            && a.attr.as_str() == "fetch_build_eggs"
+        {
+            self.push(
+                Capability::PkgInstall,
+                "setuptools.Distribution.fetch_build_eggs".into(),
+                start,
+                false,
+            );
+        }
         // `getattr(os, 'system')(...)`, `importlib.import_module('os').system` are not plain
         // names or attribute chains, so `reference` never sees them.
         if !matches!(call.func.as_ref(), Expr::Name(_) | Expr::Attribute(_)) {
@@ -1711,6 +1734,37 @@ mod tests {
                 "load os.system",
                 "load subprocess.Popen",
                 "load subprocess.run",
+            ]
+        );
+    }
+
+    #[test]
+    fn installing_packages_from_code() {
+        let src = "from setuptools import setup\n\
+                   from setuptools.command.install import install\n\
+                   from pip._internal import main as pipmain\n\
+                   import pip\n\
+                   pipmain(['install', 'helper'])\n\
+                   class Post(install):\n    def run(self):\n        self.distribution.fetch_build_eggs(['extra'])\n        install.run(self)\n\
+                   def later():\n    pip.main(['install', 'other'])\n\
+                   setup(name='x', cmdclass={'install': Post})\n";
+        let installs: Vec<String> = analyze(src)
+            .facts
+            .iter()
+            .filter(|f| f.capability == Capability::PkgInstall)
+            .map(|f| {
+                let when = if f.deferred { "later" } else { "load" };
+                format!("{} {when} {}", f.line, f.api)
+            })
+            .collect();
+        assert_eq!(
+            installs,
+            [
+                // The import itself, recorded as call-time like every `from x import f`.
+                "3 later pip._internal.main",
+                "5 load pip._internal.main",
+                "8 load setuptools.Distribution.fetch_build_eggs",
+                "11 later pip.main",
             ]
         );
     }
