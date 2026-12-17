@@ -105,6 +105,15 @@ impl FileTree {
         self.files.contains_key(path) || self.oversized.contains_key(path)
     }
 
+    /// Whether any loaded file lies under `dir/`.
+    pub fn has_dir(&self, dir: &str) -> bool {
+        let prefix = format!("{dir}/");
+        self.files
+            .range(prefix.clone()..)
+            .next()
+            .is_some_and(|(k, _)| k.starts_with(&prefix))
+    }
+
     pub fn paths(&self) -> impl Iterator<Item = &str> {
         self.files.keys().map(String::as_str)
     }
