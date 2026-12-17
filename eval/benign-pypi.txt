@@ -1,0 +1,42 @@
+# Real PyPI releases that must stay quiet (no finding at or above the allowed severity).
+# Format: <name>@<old>..<new>[#wheel|#sdist] [max-allowed-severity]  (default: medium)
+# Picked 2026-12-17 from the top-500 false-alarm run (eval/run.sh pypi-benign): the latest
+# two stable releases, compared the way turncoat picks by default (pure wheel, else sdist).
+# Any entry allowed above medium must say why.
+
+requests@2.34.1..2.34.2
+urllib3@2.8.0..2.8.1
+certifi@2026.10.23..2026.11.20
+idna@3.21..3.22
+charset-normalizer@3.5.2..3.5.3
+setuptools@84.2.0..84.2.1
+packaging@26.3..26.4
+numpy@2.5.4..2.5.5
+boto3@1.45.1..1.45.2
+pyyaml@6.0.4..6.0.5
+six@1.16.0..1.17.0
+python-dateutil@3.0.0..4.0.0
+typing-extensions@4.15.0..4.16.0
+click@8.5.0..8.5.1
+flask@3.1.2..3.1.3
+django@6.1.3..6.1.4
+jinja2@3.1.5..3.1.6
+markupsafe@3.0.3..3.0.4
+attrs@25.4.0..26.1.0
+pydantic@2.14.3..2.14.4
+cryptography@51.0.0..51.0.1
+pip@26.3..26.3.1
+wheel@0.47.0..0.48.0
+s3transfer@0.19.3..0.19.4
+pytz@2026.5..2026.6
+protobuf@7.36.2..7.37.0
+rsa@4.9..4.9.1
+networkx@3.6.1..3.7
+black@26.10.1..26.12.0
+psycopg2@2.9.12..2.9.13
+
+# Were false alarms in the first top-500 run:
+# project_urls in setup() and __copyright__ read as hosts at install time
+future@0.18.3..1.0.0
+# setuptools namespace-package .pth, with the version in its file name
+google-cloud-aiplatform@2.12.0..2.13.0
