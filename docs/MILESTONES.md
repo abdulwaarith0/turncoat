@@ -367,7 +367,29 @@ Acceptance, on the private test repo `abdulwaarith0/turncoat-action-test`, PR #1
 - `hashFiles()` can't see files outside the workspace (the action's source), so the cache key
   is computed in a step.
 
+## Prebuilt binaries (done 2026-12-17)
+
+`.github/workflows/release.yml` runs on a `v<version>` tag (it refuses a tag that doesn't match
+the workspace version): builds `turncoat` for x86_64 and aarch64 Linux (musl, static), aarch64
+and x86_64 macOS and x86_64 Windows, runs each binary on its own platform (version, an offline
+package diff and an offline lockfile diff, each expected to report findings), packages it with
+LICENSE and README, and publishes a release with `SHA256SUMS`. Tags `v0.0.*` and tags with a
+`-` are marked pre-release.
+
+- First release: `v0.0.1` (pre-release), all five smoke tests passed. Checked again locally:
+  checksums match; the Windows binary runs a diff; the Linux x86_64 binary runs on Alpine and on
+  Debian (no musl loader present), so it is fully static.
+- The action uses the release binary when pinned to a tag (`@v0.0.1`) and builds from source
+  otherwise. Checked locally with a real tag (downloaded, checksum OK, binary ran) and a missing
+  one (falls back). On the test repo, pinned to `@v0.0.1`: the release is not readable from
+  another repository while turncoat is private, so it fell back to building, as designed; the
+  download path takes effect once the repository is public.
+- Fixed on the way: the source hash for the build cache used `sha256sum`, which macOS runners
+  don't have.
+- Cost while private: each release job takes about 7 minutes; with macOS billed at 10x and
+  Windows at 2x, a release is about 190 of the 2,000 free monthly minutes. Public repositories
+  are not billed.
+
 ## Next
 
-- Prebuilt binaries (GitHub releases) so the action skips the first 3-minute build.
 - M4: PyPI.
