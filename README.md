@@ -65,10 +65,12 @@ turncoat diff ./old-dir ./new-dir
 turncoat diff npm:left-pad@1.3.0 ./my-patched-left-pad
 turncoat diff pypi:requests@2.32.3 ./requests-2.32.3-py3-none-any.whl
 
-# Every package that changed between two npm lockfiles (package-lock.json v2/v3):
+# Every package that changed between two lockfiles: npm (package-lock.json v2/v3) or Python
+# (uv.lock, poetry.lock, requirements.txt pinned with hashes), recognized by their contents:
 turncoat lock old/package-lock.json new/package-lock.json
 turncoat lock --base main                      # package-lock.json vs its copy on `main`
 turncoat lock --base origin/main app/package-lock.json
+turncoat lock --base main uv.lock
 
 Options:
   --format terminal|json|markdown|sarif
@@ -116,6 +118,11 @@ What it checks today (PyPI):
   run-on-call, not run-on-import
 - a release that drops its wheel (pip then builds the sdist, running its build code), a new
   in-tree build backend, and new dependencies, build requirements and direct URL requirements
+- in lockfile mode (`uv.lock`, `poetry.lock`, `requirements.txt` with `--hash`): every updated
+  package gets the full diff above between its two PyPI releases, every newly installed one is
+  checked like a new dependency, and the pinned sha256 digests are checked: a version whose
+  digests changed, a file whose digest differs from what PyPI serves, and pinned releases PyPI
+  no longer serves. Packages from git, URLs, paths or other indexes are listed, not inspected
 - dependencies the new version adds: turncoat picks the release pip would install (PEP 440,
   skipping yanked and pre-releases), downloads it (sha256-checked) and reports what it runs
   without being imported (`.pth` files, `sitecustomize`, an sdist's `setup.py`), one level deep.
@@ -130,8 +137,10 @@ What it checks today (PyPI):
 
 ## GitHub Action
 
-Checks every pull request that changes `package-lock.json`, posts the report as one comment
-(updated in place on later pushes) and in the job summary, and fails the check at `fail-on`:
+Checks every pull request that changes the lockfile (`package-lock.json` by default; `uv.lock`,
+`poetry.lock` and hashed requirements files need a release after v0.0.1), posts the report as
+one comment (updated in place on later pushes) and in the job summary, and fails the check at
+`fail-on`:
 
 ```yaml
 name: turncoat
