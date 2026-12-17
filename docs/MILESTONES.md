@@ -632,6 +632,14 @@ Median `inspect` time on the samples: 7 ms offline.
 Checks added: unit tests for setuptools commands and DNS lookups, a `setup-cmdclass` fixture
 (a post-install command that starts a process), and a CLI test for `inspect`.
 
+### Release v0.0.2
+
+Tagged from `07b2cbc` after CI passed on it: all five platform builds passed their smoke tests
+and the pre-release is published with `SHA256SUMS`. Checked again locally: the downloaded
+Windows binary matches its checksum, reports `turncoat 0.0.2`, diffs the offline `uv.lock`
+pair and inspects the `setup-cmdclass` fixture as HIGH. The README's action example is pinned
+to `@v0.0.2`.
+
 ## Next
 
 - First-release malware still missed: installs that pull in another package
