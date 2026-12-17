@@ -10,3 +10,5 @@
 /eval/results/benign.jsonl
 /eval/results/results-pypi.jsonl
 /eval/results/benign-pypi.jsonl
+/eval/results/results-intent.jsonl
+/eval/results/benign-intent.jsonl
