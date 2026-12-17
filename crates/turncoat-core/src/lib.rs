@@ -185,7 +185,15 @@ pub fn diff(old: &Source, new: &Source, options: &Options) -> Result<Report, Err
 pub fn inspect(source: &Source, options: &Options, strict: bool) -> Result<Report, Error> {
     let registry = fetch::Registry::new(options.cache.clone(), options.offline);
     let index = pypi_index::Index::new(options.cache.clone(), options.offline);
-    let package = load(source, &registry, &index, None)?;
+    // The file pip would install: any wheel before the sdist (`#sdist` still picks the sdist).
+    let kind = match source {
+        Source::Pypi(spec) if spec.kind.is_none() => index
+            .release(&spec.spec)?
+            .installed()
+            .and_then(|f| f.kind()),
+        _ => None,
+    };
+    let package = load(source, &registry, &index, kind)?;
     let findings = match package.ecosystem {
         diff::Ecosystem::Npm => diff::npm_arrival_findings(&package),
         diff::Ecosystem::Pypi => {
