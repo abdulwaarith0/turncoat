@@ -36,6 +36,11 @@ struct InspectArgs {
     /// A package directory or archive (npm `.tgz`, wheel, sdist), `npm:name@version` or
     /// `pypi:name@version`.
     package: String,
+    /// Full severity for every PyPI project. By default one first published 90 or more days
+    /// ago is MEDIUM at most, unless it hides code, sends data out or starts a file it made
+    /// executable.
+    #[arg(long)]
+    strict: bool,
     #[command(flatten)]
     common: Common,
 }
@@ -190,7 +195,7 @@ fn run_inspect(args: InspectArgs) -> ExitCode {
         offline: common.offline,
         new_dependencies: false,
     };
-    let report = match turncoat_core::inspect(&source, &options) {
+    let report = match turncoat_core::inspect(&source, &options, args.strict) {
         Ok(r) => r,
         Err(e) => return fail(e),
     };
