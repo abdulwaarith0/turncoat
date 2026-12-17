@@ -1,0 +1,173 @@
+name: turncoat
+description: >-
+  A behavior changelog for dependency updates: diffs every package a pull request changes in
+  package-lock.json and reports what the new versions do that the old ones didn't.
+branding:
+  icon: shield
+  color: red
+
+inputs:
+  lockfile:
+    description: Path to the npm lockfile, relative to the repository root.
+    default: package-lock.json
+  base:
+    description: >-
+      Git ref or commit to compare with. Default: the pull request's base commit, or the
+      previous commit on a push.
+    default: ''
+  fail-on:
+    description: 'Fail the check when a finding is at or above this severity: info, low, medium, high, critical, or none.'
+    default: high
+  min-severity:
+    description: Leave findings below this severity out of the report.
+    default: low
+  comment:
+    description: 'Post the report as a pull request comment, updated in place on later runs (needs `pull-requests: write`).'
+    default: 'true'
+  sarif-file:
+    description: Also write SARIF to this path (for github/codeql-action/upload-sarif).
+    default: ''
+  github-token:
+    description: Token used to comment.
+    default: ${{ github.token }}
+
+outputs:
+  max-severity:
+    description: Highest severity found (empty when nothing was found or the lockfile did not change).
+    value: ${{ steps.run.outputs.max-severity }}
+  changed:
+    description: '"true" when the lockfile changed and turncoat ran.'
+    value: ${{ steps.run.outputs.changed }}
+
+runs:
+  using: composite
+  steps:
+    # hashFiles() only sees the workspace, and the action's source is outside it.
+    - name: Fingerprint the turncoat source
+      id: source
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      run: |
+        hash=$(find Cargo.toml Cargo.lock crates -type f \( -name '*.rs' -o -name Cargo.toml -o -name Cargo.lock \) \
+          -not -path '*/tests/*' | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -c1-16)
+        echo "hash=$hash" >> "$GITHUB_OUTPUT"
+
+    - name: Cache the turncoat build
+      uses: actions/cache@v4
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          ${{ github.action_path }}/target
+        key: turncoat-${{ runner.os }}-${{ steps.source.outputs.hash }}
+        restore-keys: turncoat-${{ runner.os }}-
+
+    - name: Build turncoat
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      run: |
+        rustup toolchain install stable --profile minimal --no-self-update >/dev/null
+        cargo +stable build --release --locked --bin turncoat
+        echo "TURNCOAT_BIN=$PWD/target/release/turncoat" >> "$GITHUB_ENV"
+
+    - name: Diff the lockfile
+      id: run
+      shell: bash
+      env:
+        LOCKFILE: ${{ inputs.lockfile }}
+        BASE: ${{ inputs.base || github.event.pull_request.base.sha || github.event.before }}
+        FAIL_ON: ${{ inputs.fail-on }}
+        MIN_SEVERITY: ${{ inputs.min-severity }}
+        SARIF_FILE: ${{ inputs.sarif-file }}
+      run: |
+        set -euo pipefail
+        if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
+          echo "::notice::turncoat: no base commit to compare with; skipping."
+          echo "changed=false" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        if [ ! -f "$LOCKFILE" ]; then
+          echo "::error::turncoat: $LOCKFILE not found (set the lockfile input)."
+          exit 2
+        fi
+        # actions/checkout fetches one commit; the base is needed to read the old lockfile.
+        git fetch --no-tags --depth=1 origin "$BASE" 2>/dev/null || true
+        base_commit=$(git rev-parse --verify --quiet "$BASE^{commit}" || git rev-parse --verify --quiet FETCH_HEAD || true)
+        if [ -z "$base_commit" ]; then
+          echo "::error::turncoat: could not fetch $BASE."
+          exit 2
+        fi
+        if git diff --quiet "$base_commit" -- "$LOCKFILE"; then
+          echo "turncoat: $LOCKFILE did not change; nothing to check."
+          echo "changed=false" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        echo "changed=true" >> "$GITHUB_OUTPUT"
+
+        fail_on="$FAIL_ON"
+        [ "$fail_on" = "none" ] && fail_on=critical
+        report="$RUNNER_TEMP/turncoat-report.md"
+        json="$RUNNER_TEMP/turncoat-report.json"
+        status=0
+        "$TURNCOAT_BIN" lock --base "$base_commit" "$LOCKFILE" --format json \
+          --min-severity info --fail-on critical > "$json" || status=$?
+        if [ "$status" -ge 2 ]; then
+          echo "::error::turncoat failed (exit $status)."
+          exit "$status"
+        fi
+        # The same diff again is served from the download cache.
+        status=0
+        "$TURNCOAT_BIN" lock --base "$base_commit" "$LOCKFILE" --format markdown \
+          --min-severity "$MIN_SEVERITY" --fail-on "$fail_on" > "$report" || status=$?
+        [ "$FAIL_ON" = "none" ] && status=0
+        if [ -n "$SARIF_FILE" ]; then
+          "$TURNCOAT_BIN" lock --base "$base_commit" "$LOCKFILE" --format sarif \
+            --min-severity "$MIN_SEVERITY" > "$SARIF_FILE" || [ $? -eq 1 ]
+        fi
+
+        max=$(python3 -c 'import json,sys; s=[f["severity"] for p in json.load(open(sys.argv[1]))["packages"] for f in p["findings"]]; o=["info","low","medium","high","critical"]; print(max(s,key=o.index) if s else "")' "$json")
+        echo "max-severity=$max" >> "$GITHUB_OUTPUT"
+        echo "status=$status" >> "$GITHUB_OUTPUT"
+        echo "report=$report" >> "$GITHUB_OUTPUT"
+        cat "$report" >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Comment on the pull request
+      if: steps.run.outputs.changed == 'true' && inputs.comment == 'true' && github.event.pull_request.number
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        PR: ${{ github.event.pull_request.number }}
+        REPORT: ${{ steps.run.outputs.report }}
+      run: |
+        set -euo pipefail
+        marker='<!-- turncoat-report -->'
+        body="$RUNNER_TEMP/turncoat-comment.md"
+        {
+          echo "$marker"
+          # Comments are limited to 65,536 characters.
+          head -c 60000 "$REPORT"
+          if [ "$(wc -c < "$REPORT")" -gt 60000 ]; then
+            printf '\n\n_Report truncated; the full report is in the job summary._\n'
+          fi
+        } > "$body"
+        existing=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate \
+          --jq ".[] | select(.body | startswith(\"$marker\")) | .id" | head -n 1)
+        payload="$RUNNER_TEMP/turncoat-comment.json"
+        python3 -c 'import json,sys; json.dump({"body": open(sys.argv[1]).read()}, open(sys.argv[2], "w"))' "$body" "$payload"
+        if [ -n "$existing" ]; then
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$existing" --input "$payload" >/dev/null \
+            || echo "::warning::turncoat: could not update the comment (token without pull-requests: write?)"
+        else
+          gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --input "$payload" >/dev/null \
+            || echo "::warning::turncoat: could not comment (token without pull-requests: write?)"
+        fi
+
+    - name: Fail on findings
+      if: steps.run.outputs.status == '1'
+      shell: bash
+      env:
+        MAX: ${{ steps.run.outputs.max-severity }}
+        FAIL_ON: ${{ inputs.fail-on }}
+      run: |
+        echo "::error::turncoat: findings at or above ${FAIL_ON} (highest: ${MAX}). See the report."
+        exit 1
