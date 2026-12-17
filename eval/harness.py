@@ -156,7 +156,11 @@ def list_samples():
 
 
 def pick_baseline(sample, malicious_versions):
-    """Highest registry version below the sample's that isn't itself known-malicious."""
+    """The version a user would upgrade from: the highest earlier registry version that isn't
+    known-malicious. For a stable release that is the previous stable release (`^` ranges skip
+    prereleases, so users are not on `1.2.3-alpha.0` when `1.2.3` comes out); prereleases are
+    used only for a prerelease sample or when no earlier stable version exists. npm's
+    `0.0.1-security` placeholders never count: they mean the package was removed as malware."""
     doc = packument(sample["name"])
     if "__error" in doc:
         return None, f"registry HTTP {doc['__error']}"
@@ -166,12 +170,14 @@ def pick_baseline(sample, malicious_versions):
     candidates = []
     for v in doc.get("versions", {}):
         k = semver_key(v)
-        if k is None or k >= target or v in malicious_versions:
+        if k is None or k >= target or v in malicious_versions or v.startswith("0.0.1-security"):
             continue
         candidates.append((k, v))
     if not candidates:
         return None, "no earlier clean version on the registry"
-    return max(candidates)[1], None
+    stable = [c for c in candidates if c[0][3] == (1,)]
+    sample_is_stable = target[3] == (1,)
+    return max(stable if sample_is_stable and stable else candidates)[1], None
 
 
 def cmd_fetch():
@@ -592,8 +598,10 @@ def cmd_report():
     lines = ["# turncoat evaluation: npm compromised packages", ""]
     lines += [
         "Dataset: DataDog/malicious-software-packages-dataset, `samples/npm/compromised_lib`",
-        "(hijacked versions of real packages). Each sample is diffed against the highest earlier",
-        "version on the registry that the dataset doesn't list as malicious. A sample counts as",
+        "(hijacked versions of real packages). Each sample is diffed against the version a user",
+        "would upgrade from: the previous stable release on the registry (prereleases only for a",
+        "prerelease sample or when no stable one exists) that the dataset doesn't list as",
+        "malicious; npm's `0.0.1-security` placeholders never count. A sample counts as",
         "detected when turncoat reports a finding at or above the threshold; HIGH is the default",
         "`--fail-on`, so it is the headline number.",
         "",
