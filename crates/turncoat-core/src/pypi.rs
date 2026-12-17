@@ -616,6 +616,8 @@ pub struct Requirement {
     pub extra: Option<String>,
     /// `name @ <url>`: installed from that URL, not from the index.
     pub url: Option<String>,
+    /// The version specifiers (`>=2.0,<3`), without parentheses or spaces; empty for any.
+    pub specifier: String,
 }
 
 impl Requirement {
@@ -636,6 +638,22 @@ impl Requirement {
             .split_once('@')
             .map(|(_, u)| u.trim().to_string())
             .filter(|u| !u.is_empty());
+        // `name [extras] (>=1.0, <2)`: what follows the name and extras, until any marker.
+        let rest = spec.get(end..).unwrap_or("").trim_start();
+        let rest = match rest.strip_prefix('[') {
+            Some(r) => r.split_once(']').map_or("", |(_, after)| after),
+            None => rest,
+        };
+        let rest = rest.trim();
+        let specifier = if url.is_some() {
+            String::new()
+        } else {
+            rest.trim_start_matches('(')
+                .trim_end_matches(')')
+                .chars()
+                .filter(|c| !c.is_whitespace())
+                .collect()
+        };
         let extra = marker.and_then(|m| {
             let i = m.find("extra")?;
             let rest = m[i + 5..].trim_start().strip_prefix("==")?.trim_start();
@@ -643,7 +661,12 @@ impl Requirement {
             let rest = &rest[1..];
             Some(rest[..rest.find(quote)?].to_string())
         });
-        Some(Requirement { name, extra, url })
+        Some(Requirement {
+            name,
+            extra,
+            url,
+            specifier,
+        })
     }
 }
 
@@ -710,9 +733,14 @@ mod tests {
         assert_eq!(r.name, "requests");
         assert_eq!(r.extra.as_deref(), Some("net"));
         assert_eq!(r.url, None);
+        assert_eq!(r.specifier, ">=2.0");
+        let r = Requirement::parse("six>=1.5, <2 ; python_version < '3'").unwrap();
+        assert_eq!(r.specifier, ">=1.5,<2");
+        assert_eq!(Requirement::parse("idna").unwrap().specifier, "");
         let r = Requirement::parse("evil_pkg @ git+https://example.invalid/x.git").unwrap();
         assert_eq!(r.name, "evil-pkg");
         assert_eq!(r.url.as_deref(), Some("git+https://example.invalid/x.git"));
+        assert_eq!(r.specifier, "");
         assert_eq!(normalize_name("Zope.Interface__x"), "zope-interface-x");
         assert!(Requirement::parse("; nothing").is_none());
     }
