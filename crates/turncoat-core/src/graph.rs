@@ -19,12 +19,15 @@ pub struct Reach {
 
 /// Breadth-first from every entry. A file is revisited only when it gains a more automatic
 /// tier or a new entry point, so this terminates on cyclic imports.
+///
+/// `edges` gives each file's imports, each flagged when it is deferred (made inside a function
+/// that doesn't run at load time): a deferred import from import-time code runs only on call.
 pub fn propagate<F>(
     entries: BTreeMap<String, (Tier, BTreeSet<String>)>,
     edges: F,
 ) -> BTreeMap<String, Reach>
 where
-    F: Fn(&str) -> Vec<String>,
+    F: Fn(&str) -> Vec<(String, bool)>,
 {
     let mut reach: BTreeMap<String, Reach> = BTreeMap::new();
     let mut queue: VecDeque<String> = VecDeque::new();
@@ -45,8 +48,12 @@ where
     queue.extend(ordered);
 
     while let Some(path) = queue.pop_front() {
-        let current = reach[&path].clone();
-        for target in edges(&path) {
+        let base = reach[&path].clone();
+        for (target, deferred) in edges(&path) {
+            let mut current = base.clone();
+            if deferred && current.tier == Tier::Import {
+                current.tier = Tier::Call;
+            }
             let mut chain = current.chain.clone();
             chain.push(target.clone());
             match reach.get_mut(&target) {
@@ -93,12 +100,12 @@ mod tests {
             .collect()
     }
 
-    fn graph<'a>(edges: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Vec<String> + 'a {
+    fn graph<'a>(edges: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Vec<(String, bool)> + 'a {
         move |from| {
             edges
                 .iter()
                 .filter(|(a, _)| *a == from)
-                .map(|(_, b)| b.to_string())
+                .map(|(_, b)| (b.to_string(), false))
                 .collect()
         }
     }
