@@ -43,7 +43,8 @@ jobs:
       - uses: actions/cache@v6
         with:
           path: .turncoat-cache
-          key: turncoat-npm-${{ hashFiles('eval/benign-npm.txt') }}
+          key: turncoat-${{ hashFiles('eval/benign-npm.txt', 'eval/benign-pypi.txt') }}
       - run: cargo test --release --locked -p turncoat-core --test regression_npm -- --ignored
+      - run: cargo test --release --locked -p turncoat-core --test regression_pypi -- --ignored
       - run: cargo test --release --locked -p turncoat-core --lib fetch -- --ignored
       - run: cargo test --release --locked -p turncoat-cli -- --ignored
