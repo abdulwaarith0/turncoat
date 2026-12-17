@@ -26,6 +26,18 @@ enum Command {
     /// Diff every package that changed between two lockfiles: npm (package-lock.json v2/v3) or
     /// Python (uv.lock, poetry.lock, requirements.txt pinned with hashes).
     Lock(LockArgs),
+    /// Show what one package runs as it arrives (on install, build or every Python start), as
+    /// a new dependency: to vet a package before adding it.
+    Inspect(InspectArgs),
+}
+
+#[derive(clap::Args)]
+struct InspectArgs {
+    /// A package directory or archive (npm `.tgz`, wheel, sdist), `npm:name@version` or
+    /// `pypi:name@version`.
+    package: String,
+    #[command(flatten)]
+    common: Common,
 }
 
 #[derive(clap::Args)]
@@ -163,7 +175,26 @@ fn main() -> ExitCode {
     match cli.command {
         Command::Diff(args) => run_diff(args),
         Command::Lock(args) => run_lock(args),
+        Command::Inspect(args) => run_inspect(args),
     }
+}
+
+fn run_inspect(args: InspectArgs) -> ExitCode {
+    let source = match parse_source(&args.package) {
+        Ok(s) => s,
+        Err(e) => return fail(e),
+    };
+    let common = &args.common;
+    let options = Options {
+        cache: common.cache(),
+        offline: common.offline,
+        new_dependencies: false,
+    };
+    let report = match turncoat_core::inspect(&source, &options) {
+        Ok(r) => r,
+        Err(e) => return fail(e),
+    };
+    print_report(&report, common)
 }
 
 fn run_diff(args: DiffArgs) -> ExitCode {
@@ -182,19 +213,38 @@ fn run_diff(args: DiffArgs) -> ExitCode {
         Ok(r) => r,
         Err(e) => return fail(e),
     };
+    print_report(&report, common)
+}
+
+/// `name old -> new`, or `name version (as a new package)` for `inspect`.
+fn versions(report: &Report) -> String {
+    if report.old.version.is_empty() {
+        format!(
+            "{} {} (as a new package)",
+            report.new.name, report.new.version
+        )
+    } else {
+        format!(
+            "{} {} -> {}",
+            report.new.name, report.old.version, report.new.version
+        )
+    }
+}
+
+fn print_report(report: &Report, common: &Common) -> ExitCode {
     match common.format {
         Format::Json => match serde_json::to_string_pretty(&report) {
             Ok(s) => println!("{s}"),
             Err(e) => return fail(e),
         },
-        Format::Markdown => print!("{}", render_markdown(&report, common.min_severity)),
+        Format::Markdown => print!("{}", render_markdown(report, common.min_severity)),
         Format::Sarif => {
-            match serde_json::to_string_pretty(&sarif::report(&report, common.min_severity)) {
+            match serde_json::to_string_pretty(&sarif::report(report, common.min_severity)) {
                 Ok(s) => println!("{s}"),
                 Err(e) => return fail(e),
             }
         }
-        Format::Terminal => print!("{}", render(&report, common.min_severity, common.color())),
+        Format::Terminal => print!("{}", render(report, common.min_severity, common.color())),
     }
     common.exit(report.findings.iter())
 }
@@ -323,13 +373,7 @@ fn render(report: &Report, min: Severity, color: bool) -> String {
         Some(s) => paint(s, s.label(), color),
         None => paint(Severity::Info, "NO NEW BEHAVIOR", color),
     };
-    let title = bold(
-        &format!(
-            "{} {} -> {}",
-            report.new.name, report.old.version, report.new.version
-        ),
-        color,
-    );
+    let title = bold(&versions(report), color);
     out.push_str(&format!("{title}   {verdict}\n\n"));
     out.push_str(&render_findings(&shown, color));
 
@@ -505,9 +549,14 @@ fn render_markdown(report: &Report, min: Severity) -> String {
         .filter(|&s| s >= min)
         .map(|s| s.label())
         .unwrap_or("NO NEW BEHAVIOR");
+    let versions = if report.old.version.is_empty() {
+        format!("{} (as a new package)", report.new.version)
+    } else {
+        format!("{} \u{2192} {}", report.old.version, report.new.version)
+    };
     let mut out = format!(
-        "### turncoat: `{}` {} \u{2192} {} \u{2014} **{verdict}**\n\n",
-        report.new.name, report.old.version, report.new.version
+        "### turncoat: `{}` {versions} \u{2014} **{verdict}**\n\n",
+        report.new.name
     );
     if shown.is_empty() {
         out.push_str("No new behavior at or above the reporting threshold.\n");
