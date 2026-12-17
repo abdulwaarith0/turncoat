@@ -24,7 +24,10 @@ use ruff_python_ast::{
 use ruff_python_parser::parse_unchecked_source;
 use ruff_text_size::Ranged;
 
-use crate::js::{JsAnalysis, LineIndex, SCHEMES, extract_hosts, padding_fact};
+use crate::js::{
+    EXEC_MODE_NAMES, JsAnalysis, LineIndex, SCHEMES, chmod_command_sets_exec, extract_hosts,
+    padding_fact,
+};
 use crate::model::{Capability, Fact};
 
 pub const API_DECODED_EXEC: &str = "runs code decoded at runtime";
@@ -50,6 +53,7 @@ pub fn analyze(source: &str) -> JsAnalysis {
         loop_literals: HashMap::new(),
     };
     binder.visit_body(&module.body);
+    let droppers = dropper_calls(&module.body, &binder.names, source);
     let mut detector = Detector {
         source,
         lines: &lines,
@@ -64,6 +68,7 @@ pub fn analyze(source: &str) -> JsAnalysis {
         statement_starts: HashSet::new(),
         docstrings: HashSet::new(),
         pyarmor: None,
+        droppers,
     };
     detector.note_docstring(&module.body);
     detector.visit_body(&module.body);
@@ -670,6 +675,260 @@ fn string_value(expr: &Expr) -> Option<String> {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Droppers: a file made executable, then started
+// ---------------------------------------------------------------------------------------------
+
+/// Start offsets of process calls that start a file the same function made executable:
+/// `os.chmod(path, 0o755)` then `subprocess.Popen([path, ...])`, following plain assignments
+/// (`cmd = [path, '-o', ...]`). Each function body is one scope; the module body is another.
+fn dropper_calls(
+    body: &[Stmt],
+    names: &HashMap<String, BTreeSet<String>>,
+    source: &str,
+) -> HashSet<u32> {
+    let mut walk = ScopeWalk {
+        names,
+        source,
+        scopes: vec![Scope::default()],
+        found: HashSet::new(),
+    };
+    walk.visit_body(body);
+    let top = walk.scopes.pop().unwrap_or_default();
+    walk.close(top);
+    walk.found
+}
+
+#[derive(Default)]
+struct Scope {
+    /// What each `chmod` with an execute bit was applied to (see `mentions`).
+    chmodded: HashSet<String>,
+    /// `target = value`: the targets and what the value mentions.
+    assigns: Vec<(Vec<String>, HashSet<String>)>,
+    /// Process calls: start offset and what their command mentions.
+    execs: Vec<(u32, HashSet<String>)>,
+}
+
+struct ScopeWalk<'n, 's> {
+    names: &'n HashMap<String, BTreeSet<String>>,
+    source: &'s str,
+    scopes: Vec<Scope>,
+    found: HashSet<u32>,
+}
+
+impl ScopeWalk<'_, '_> {
+    fn scope(&mut self) -> &mut Scope {
+        self.scopes.last_mut().expect("a scope is always open")
+    }
+
+    /// Which process calls start something made executable in this scope.
+    fn close(&mut self, scope: Scope) {
+        if scope.chmodded.is_empty() {
+            return;
+        }
+        let mut tainted = scope.chmodded;
+        loop {
+            let before = tainted.len();
+            for (targets, value) in &scope.assigns {
+                if !value.is_disjoint(&tainted) {
+                    tainted.extend(targets.iter().cloned());
+                }
+            }
+            if tainted.len() == before {
+                break;
+            }
+        }
+        for (start, command) in &scope.execs {
+            if !command.is_disjoint(&tainted) {
+                self.found.insert(*start);
+            }
+        }
+    }
+
+    fn call(&mut self, call: &ExprCall) {
+        let funcs: Vec<String> = static_path(&call.func, self.names)
+            .iter()
+            .map(|p| canonical(p))
+            .collect();
+        let args = &call.arguments;
+        if funcs
+            .iter()
+            .any(|f| matches!(f.as_str(), "os.chmod" | "os.lchmod" | "os.fchmod"))
+        {
+            if let [target, mode, ..] = args.args.as_ref()
+                && self.executable_mode(mode)
+            {
+                let m = mentions(target, self.names);
+                self.scope().chmodded.extend(m);
+            }
+            return;
+        }
+        // `Path(p).chmod(0o755)`, `exe.chmod(exe.stat().st_mode | stat.S_IEXEC)`, and
+        // `sftp.chmod(path, 0o755)`-style methods that take the path first.
+        if let Expr::Attribute(a) = call.func.as_ref()
+            && a.attr.as_str() == "chmod"
+        {
+            let (target, mode) = match args.args.as_ref() {
+                [mode] => (a.value.as_ref(), mode),
+                [target, mode, ..] => (target, mode),
+                [] => return,
+            };
+            if self.executable_mode(mode) {
+                let m = mentions(target, self.names);
+                self.scope().chmodded.extend(m);
+            }
+            return;
+        }
+        if !funcs
+            .iter()
+            .any(|f| classify(f) == Some(Capability::ExecProcess))
+        {
+            return;
+        }
+        let text = &self.source[args.range().start().to_usize()..args.range().end().to_usize()];
+        // `subprocess.run(['chmod', '+x', p])`, `os.system(f'chmod 755 {p}')`
+        if text.contains("chmod") {
+            if chmod_command_sets_exec(text) {
+                let mut m = HashSet::new();
+                for a in &args.args {
+                    m.extend(mentions(a, self.names));
+                }
+                self.scope().chmodded.extend(m);
+            }
+            return;
+        }
+        let mut command = HashSet::new();
+        for a in &args.args {
+            command.extend(mentions(a, self.names));
+        }
+        for k in &args.keywords {
+            if k.arg
+                .as_ref()
+                .is_none_or(|a| matches!(a.as_str(), "args" | "executable" | "path" | "file"))
+            {
+                command.extend(mentions(&k.value, self.names));
+            }
+        }
+        let start = call.range().start().to_u32();
+        self.scope().execs.push((start, command));
+    }
+
+    /// `0o755`, `493`, `stat.S_IEXEC | ...`: a mode that sets an execute bit.
+    fn executable_mode(&self, mode: &Expr) -> bool {
+        match mode {
+            Expr::NumberLiteral(n) => match &n.value {
+                ruff_python_ast::Number::Int(i) => i.as_i64().is_some_and(|v| v & 0o111 != 0),
+                _ => false,
+            },
+            Expr::BinOp(b) => self.executable_mode(&b.left) || self.executable_mode(&b.right),
+            Expr::Name(_) | Expr::Attribute(_) => {
+                let text =
+                    &self.source[mode.range().start().to_usize()..mode.range().end().to_usize()];
+                EXEC_MODE_NAMES.iter().any(|n| text.ends_with(n))
+            }
+            _ => false,
+        }
+    }
+}
+
+/// The variables an expression reads, as names (`path`) or attribute chains (`self.path`), and
+/// its string literals. Names bound to modules or imported functions (`os`, `join`) and the
+/// functions it calls are not variables.
+fn mentions(expr: &Expr, names: &HashMap<String, BTreeSet<String>>) -> HashSet<String> {
+    struct Find<'n> {
+        names: &'n HashMap<String, BTreeSet<String>>,
+        out: HashSet<String>,
+    }
+    fn chain(expr: &Expr) -> Option<(String, &str)> {
+        match expr {
+            Expr::Name(n) => Some((n.id.to_string(), n.id.as_str())),
+            Expr::Attribute(a) => {
+                chain(&a.value).map(|(text, root)| (format!("{text}.{}", a.attr.as_str()), root))
+            }
+            _ => None,
+        }
+    }
+    impl<'a> Visitor<'a> for Find<'_> {
+        fn visit_expr(&mut self, expr: &'a Expr) {
+            match expr {
+                Expr::Name(_) | Expr::Attribute(_) => {
+                    if let Some((text, root)) = chain(expr) {
+                        if !self.names.contains_key(root) {
+                            self.out.insert(text);
+                        }
+                        return;
+                    }
+                }
+                Expr::Call(c) => {
+                    // `p.with_suffix('')` reads `p`; `os.path.join(d, x)` reads `d` and `x`.
+                    if let Expr::Attribute(a) = c.func.as_ref() {
+                        self.visit_expr(&a.value);
+                    } else if !matches!(c.func.as_ref(), Expr::Name(_)) {
+                        self.visit_expr(&c.func);
+                    }
+                    for a in &c.arguments.args {
+                        self.visit_expr(a);
+                    }
+                    for k in &c.arguments.keywords {
+                        self.visit_expr(&k.value);
+                    }
+                    return;
+                }
+                Expr::StringLiteral(s) => {
+                    self.out.insert(format!("{:?}", s.value.to_str()));
+                }
+                _ => {}
+            }
+            visitor::walk_expr(self, expr);
+        }
+    }
+    let mut f = Find {
+        names,
+        out: HashSet::new(),
+    };
+    f.visit_expr(expr);
+    f.out
+}
+
+impl<'a> Visitor<'a> for ScopeWalk<'_, '_> {
+    fn visit_stmt(&mut self, stmt: &'a Stmt) {
+        match stmt {
+            Stmt::FunctionDef(f) => {
+                self.scopes.push(Scope::default());
+                self.visit_body(&f.body);
+                let scope = self.scopes.pop().unwrap_or_default();
+                self.close(scope);
+                return;
+            }
+            Stmt::Assign(it) => {
+                let value = mentions(&it.value, self.names);
+                let targets = it
+                    .targets
+                    .iter()
+                    .flat_map(|t| mentions(t, self.names))
+                    .collect();
+                self.scope().assigns.push((targets, value));
+            }
+            Stmt::AnnAssign(it) => {
+                if let Some(v) = &it.value {
+                    let value = mentions(v, self.names);
+                    let targets = mentions(&it.target, self.names).into_iter().collect();
+                    self.scope().assigns.push((targets, value));
+                }
+            }
+            _ => {}
+        }
+        visitor::walk_stmt(self, stmt);
+    }
+
+    fn visit_expr(&mut self, expr: &'a Expr) {
+        if let Expr::Call(call) = expr {
+            self.call(call);
+        }
+        visitor::walk_expr(self, expr);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
 // Pass 2: facts
 // ---------------------------------------------------------------------------------------------
 
@@ -690,6 +949,8 @@ struct Detector<'s> {
     /// Start offsets of docstrings, whose URLs are documentation, not hosts the code uses.
     docstrings: HashSet<u32>,
     pyarmor: Option<Fact>,
+    /// Process calls that start a file made executable just before (`dropper_calls`).
+    droppers: HashSet<u32>,
 }
 
 impl Detector<'_> {
@@ -796,6 +1057,13 @@ impl Detector<'_> {
         }
         if let Some(host) = self.data_sent_to_literal_host(call, &funcs) {
             self.push(Capability::NetSend, host, start, false);
+        }
+        if self.droppers.contains(&start)
+            && let Some(func) = funcs
+                .iter()
+                .find(|f| classify(f) == Some(Capability::ExecProcess))
+        {
+            self.push(Capability::ExecDropped, func.clone(), start, false);
         }
     }
 
@@ -1294,6 +1562,60 @@ mod tests {
             a.deferred_imports.iter().collect::<Vec<_>>(),
             vec![".", ".c", "b"]
         );
+    }
+
+    fn dropped(src: &str) -> Vec<String> {
+        analyze(src)
+            .facts
+            .iter()
+            .filter(|f| f.capability == Capability::ExecDropped)
+            .map(|f| format!("{} {} {}", f.line, f.api, f.deferred))
+            .collect()
+    }
+
+    #[test]
+    fn starts_a_file_it_made_executable() {
+        // Made executable, then started through a command list built from it.
+        let src = "import os, subprocess\n\
+                   def safe_run(path):\n    \
+                   os.chmod(path, 0o770)\n    \
+                   command = [path, '-o', 'pool.example.invalid:8080']\n    \
+                   subprocess.Popen(command, stdin=subprocess.DEVNULL)\n";
+        assert_eq!(dropped(src), ["5 subprocess.Popen true"]);
+
+        // pathlib and stat names, at load time.
+        let src = "import stat, subprocess\nfrom pathlib import Path\n\
+                   exe = Path('/tmp') / 'helper'\n\
+                   exe.chmod(exe.stat().st_mode | stat.S_IEXEC)\n\
+                   subprocess.run([str(exe), '--quiet'])\n";
+        assert_eq!(dropped(src), ["5 subprocess.run false"]);
+
+        // `chmod` run as a command, with a flag before the mode.
+        let src = "import os, subprocess as sp\n\
+                   def go(d):\n    \
+                   sp.check_call(['chmod', '-R', '755', d])\n    \
+                   os.system(d + '/run')\n\
+                   def go2(exe):\n    \
+                   os.system(f'chmod +x {exe}')\n    \
+                   sp.Popen(exe)\n";
+        assert_eq!(
+            dropped(src),
+            ["4 os.system true", "7 subprocess.Popen true"]
+        );
+
+        // No execute bit, another function, another file: nothing.
+        let src = "import os, subprocess\n\
+                   def a(path):\n    \
+                   os.chmod(path, 0o644)\n    \
+                   subprocess.run([path])\n\
+                   def b(path):\n    \
+                   os.chmod(path, 0o755)\n\
+                   def c(path):\n    \
+                   subprocess.run([path])\n\
+                   def d(path):\n    \
+                   os.chmod(path, 0o755)\n    \
+                   subprocess.run(['git', 'status'], cwd=path)\n";
+        assert!(dropped(src).is_empty(), "{:?}", dropped(src));
     }
 
     #[test]
