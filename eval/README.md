@@ -7,7 +7,9 @@ Two suites:
 - **Malware recall** (this folder's `harness.py`): every *compromised* npm package version in
   [DataDog/malicious-software-packages-dataset](https://github.com/DataDog/malicious-software-packages-dataset)
   (`samples/npm/compromised_lib`: hijacked releases of real packages), diffed against the
-  highest earlier registry version that the dataset doesn't list as malicious. Results go to
+  previous stable registry release (prereleases only for a prerelease sample or when no stable
+  one exists) that the dataset doesn't list as malicious; npm's `0.0.1-security` takedown
+  placeholders never count. Results go to
   `eval/results/RESULTS.md`.
 
 ## Safety rules
