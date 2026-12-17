@@ -91,6 +91,37 @@ What it checks today (npm):
   that differs from what the registry serves, a version whose `integrity` changed without a
   version change, and pinned versions the registry no longer serves (removed or taken down)
 
+## GitHub Action
+
+Checks every pull request that changes `package-lock.json`, posts the report as one comment
+(updated in place on later pushes) and in the job summary, and fails the check at `fail-on`:
+
+```yaml
+name: turncoat
+on: pull_request
+
+permissions:
+  contents: read
+  pull-requests: write   # for the comment
+
+jobs:
+  turncoat:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: abdulwaarith0/turncoat@main
+        with:
+          lockfile: package-lock.json   # default
+          fail-on: high                 # default; `none` never fails
+          # min-severity: low           # leave lower findings out of the report
+          # sarif-file: turncoat.sarif  # also write SARIF for github/codeql-action/upload-sarif
+```
+
+Outputs: `changed` (`true` when the lockfile changed) and `max-severity`. The action builds
+turncoat from source on first use (about 3 minutes) and caches the build, including when the
+check fails; later runs take seconds. Pull requests from forks get a read-only token, so the
+comment is skipped with a warning; the job summary and the check still work.
+
 ## License
 
 Apache-2.0
