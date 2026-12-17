@@ -237,6 +237,61 @@ impl Project {
     }
 }
 
+/// Who published a file, as its PEP 740 attestation says: a trusted publisher, which is a CI
+/// identity (a GitHub or GitLab workflow, a Google Cloud service account), not an account.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Publisher {
+    /// `GitHub`, `GitLab`, `Google Cloud`, ...
+    pub kind: String,
+    /// The repository, or the service account.
+    pub identity: String,
+    /// The workflow file, if any.
+    pub workflow: String,
+    /// The CI environment, if any.
+    pub environment: String,
+}
+
+impl std::fmt::Display for Publisher {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} `{}`", self.kind, self.identity)?;
+        if !self.workflow.is_empty() {
+            write!(f, ", workflow `{}`", self.workflow)?;
+        }
+        if !self.environment.is_empty() {
+            write!(f, ", environment `{}`", self.environment)?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Deserialize)]
+struct ProvenanceJson {
+    #[serde(default)]
+    attestation_bundles: Vec<Bundle>,
+}
+
+#[derive(Deserialize)]
+struct Bundle {
+    #[serde(default)]
+    publisher: serde_json::Map<String, serde_json::Value>,
+}
+
+fn publisher_of(p: &serde_json::Map<String, serde_json::Value>) -> Option<Publisher> {
+    let text = |keys: &[&str]| {
+        keys.iter()
+            .find_map(|k| p.get(*k).and_then(|v| v.as_str()))
+            .unwrap_or("")
+            .to_string()
+    };
+    let kind = text(&["kind"]);
+    (!kind.is_empty()).then(|| Publisher {
+        kind,
+        identity: text(&["repository", "project", "email"]),
+        workflow: text(&["workflow", "workflow_filepath"]),
+        environment: text(&["environment"]),
+    })
+}
+
 #[derive(Deserialize)]
 struct ReleaseJson {
     info: Info,
@@ -442,6 +497,58 @@ impl Index {
         })
     }
 
+    /// The trusted publisher that attested `file` (PEP 740), as PyPI's integrity API reports
+    /// it after verifying the attestation at upload; `None` if the file has no attestation.
+    /// Cached: attestations are uploaded with their file and never change.
+    pub fn provenance(
+        &self,
+        release: &Release,
+        file: &ReleaseFile,
+    ) -> Result<Option<Publisher>, Error> {
+        let name = normalize_name(&release.name);
+        let safe = |s: &str| {
+            !s.is_empty()
+                && !s.starts_with('.')
+                && s.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '+' | '!'))
+        };
+        if !safe(&release.version) || !safe(&file.filename) {
+            return Err(Error::BadSpec(format!(
+                "unexpected file name `{}`",
+                file.filename
+            )));
+        }
+        let url = format!(
+            "{}/integrity/{name}/{}/{}/provenance",
+            self.base, release.version, file.filename
+        );
+        let cache = self.cache_path(&[
+            "provenance",
+            &name,
+            &release.version,
+            &format!("{}.json", file.filename),
+        ]);
+        let what = format!("an attestation for {}", file.filename);
+        let bytes = match self.json(&url, cache.clone(), false, &what) {
+            Ok(b) => b,
+            // No attestation: remember that, so offline runs know it too.
+            Err(Error::BadSpec(m)) if m.ends_with("is not on PyPI") => {
+                if let Some(path) = &cache {
+                    write_atomic(path, b"{}");
+                }
+                return Ok(None);
+            }
+            Err(e) => return Err(e),
+        };
+        let json: ProvenanceJson = serde_json::from_slice(&bytes).map_err(|e| {
+            Error::BadManifest(format!("PyPI provenance for {}: {e}", file.filename))
+        })?;
+        Ok(json
+            .attestation_bundles
+            .iter()
+            .find_map(|b| publisher_of(&b.publisher)))
+    }
+
     /// The verified bytes of a release file.
     pub fn download(&self, file: &ReleaseFile) -> Result<Vec<u8>, Error> {
         let expected = file
@@ -599,6 +706,27 @@ mod tests {
             r.installed().unwrap().filename,
             "x-3-cp312-cp312-manylinux_2_17_x86_64.whl"
         );
+    }
+
+    #[test]
+    fn provenance_publishers() {
+        let json = r#"{"version":1,"attestation_bundles":[{"publisher":{"claims":null,"environment":"","kind":"GitHub","repository":"pypa/sampleproject","workflow":"release.yml"},"attestations":[]}]}"#;
+        let p: ProvenanceJson = serde_json::from_str(json).unwrap();
+        let publisher = publisher_of(&p.attestation_bundles[0].publisher).unwrap();
+        assert_eq!(
+            publisher.to_string(),
+            "GitHub `pypa/sampleproject`, workflow `release.yml`"
+        );
+        let gitlab = r#"{"attestation_bundles":[{"publisher":{"kind":"GitLab","repository":"g/p","workflow_filepath":".gitlab-ci.yml","environment":"release"}}]}"#;
+        let p: ProvenanceJson = serde_json::from_str(gitlab).unwrap();
+        assert_eq!(
+            publisher_of(&p.attestation_bundles[0].publisher)
+                .unwrap()
+                .to_string(),
+            "GitLab `g/p`, workflow `.gitlab-ci.yml`, environment `release`"
+        );
+        let none: ProvenanceJson = serde_json::from_str("{}").unwrap();
+        assert!(none.attestation_bundles.is_empty());
     }
 
     #[test]
