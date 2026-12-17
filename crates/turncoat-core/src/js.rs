@@ -672,6 +672,10 @@ fn dropper_calls(
     if !source.contains("chmod") {
         return Vec::new();
     }
+    let chmods: Vec<u32> = source
+        .match_indices("chmod")
+        .map(|(i, _)| i as u32)
+        .collect();
     let mut scan = DropScan {
         source,
         names,
@@ -679,6 +683,7 @@ fn dropper_calls(
         named,
         scopes: vec![DropScope::default()],
         found: Vec::new(),
+        chmods,
     };
     scan.visit_program(program);
     let top = scan.scopes.pop().unwrap_or_default();
@@ -700,11 +705,24 @@ struct DropScan<'s, 'm> {
     named: &'m HashMap<Key, (String, String)>,
     scopes: Vec<DropScope>,
     found: Vec<(Span, String)>,
+    /// Where `chmod` occurs in the source, in order.
+    chmods: Vec<u32>,
 }
 
 impl DropScan<'_, '_> {
     fn scope(&mut self) -> &mut DropScope {
         self.scopes.last_mut().expect("a scope is always open")
+    }
+
+    /// Open a function's scope if `chmod` occurs in its text. A function without it can't make
+    /// a file executable, and neither can a function inside it, so there is nothing to walk.
+    fn open(&mut self, span: Span) -> bool {
+        let first = self.chmods.partition_point(|&at| at < span.start);
+        let active = self.chmods.get(first).is_some_and(|&at| at < span.end);
+        if active {
+            self.scopes.push(DropScope::default());
+        }
+        active
     }
 
     fn close(&mut self, scope: DropScope) {
@@ -844,14 +862,18 @@ impl DropScan<'_, '_> {
 
 impl<'a> Visit<'a> for DropScan<'_, '_> {
     fn visit_function(&mut self, it: &oxc_ast::ast::Function<'a>, flags: oxc_semantic::ScopeFlags) {
-        self.scopes.push(DropScope::default());
+        if !self.open(it.span) {
+            return;
+        }
         walk::walk_function(self, it, flags);
         let scope = self.scopes.pop().unwrap_or_default();
         self.close(scope);
     }
 
     fn visit_arrow_function_expression(&mut self, it: &oxc_ast::ast::ArrowFunctionExpression<'a>) {
-        self.scopes.push(DropScope::default());
+        if !self.open(it.span) {
+            return;
+        }
         walk::walk_arrow_function_expression(self, it);
         let scope = self.scopes.pop().unwrap_or_default();
         self.close(scope);
@@ -901,6 +923,14 @@ struct Mentions<'s, 'm> {
 }
 
 impl<'a> Visit<'a> for Mentions<'_, '_> {
+    // A function or class is code, not a value the path flows through. Not looking inside also
+    // keeps the scan linear: a bundle wraps whole modules in functions passed as values.
+    fn visit_function(&mut self, _: &oxc_ast::ast::Function<'a>, _: oxc_semantic::ScopeFlags) {}
+
+    fn visit_arrow_function_expression(&mut self, _: &oxc_ast::ast::ArrowFunctionExpression<'a>) {}
+
+    fn visit_class(&mut self, _: &oxc_ast::ast::Class<'a>) {}
+
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         let key = self.names.reference(it);
         if !self.modules.contains_key(&key) && !self.named.contains_key(&key) {
