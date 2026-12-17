@@ -122,6 +122,9 @@ fn analyze_as(source: &str, source_type: SourceType) -> Option<JsAnalysis> {
         }
     }
     detector.visit_program(&ret.program);
+    for (span, api) in dropper_calls(&ret.program, source, names, &binder.modules, &binder.named) {
+        detector.push(Capability::ExecDropped, api, span);
+    }
     let Detector {
         mut facts, imports, ..
     } = detector;
@@ -618,6 +621,320 @@ fn literal_expression(expr: &Expression<'_>) -> Option<String> {
             .and_then(|c| c.as_str())
             .map(str::to_string),
         _ => None,
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Droppers: a file made executable, then started
+// ---------------------------------------------------------------------------------------------
+
+/// Mode bit names that let someone run a file (`stat.S_IXUSR`, `fs.constants.S_IXUSR`).
+pub(crate) const EXEC_MODE_NAMES: &[&str] = &[
+    "S_IEXEC", "S_IXUSR", "S_IXGRP", "S_IXOTH", "S_IRWXU", "S_IRWXG", "S_IRWXO",
+];
+
+/// A `chmod` mode written as text (`755`, `+x`, `u+rwx`) that sets an execute bit.
+pub(crate) fn text_mode_executable(mode: &str) -> bool {
+    let octal = !mode.is_empty() && mode.chars().all(|c| c.is_digit(8));
+    if octal {
+        return mode
+            .chars()
+            .any(|c| c.to_digit(8).is_some_and(|d| d % 2 == 1));
+    }
+    mode.contains(['+', '='])
+        && mode.chars().all(|c| "ugoarwxXst+-=,".contains(c))
+        && mode.contains(['x', 'X'])
+}
+
+/// A shell command, as the source text of a process call's arguments, that runs `chmod` with
+/// an execute bit (`chmod +x f`, `chmod -R 755 d`).
+pub(crate) fn chmod_command_sets_exec(text: &str) -> bool {
+    let Some((_, rest)) = text.split_once("chmod") else {
+        return false;
+    };
+    rest.split(|c: char| !(c.is_ascii_alphanumeric() || "+-=".contains(c)))
+        .find(|w| !w.is_empty() && !w.starts_with('-'))
+        .is_some_and(text_mode_executable)
+}
+
+/// Process calls that start a file the same function made executable:
+/// `fs.chmodSync(p, 0o755)` then `spawn(p, [...])`, following plain assignments. Each
+/// function is one scope; the top level is another. Returns each call's span and API.
+fn dropper_calls(
+    program: &oxc_ast::ast::Program<'_>,
+    source: &str,
+    names: Names<'_>,
+    modules: &ModuleBindings,
+    named: &HashMap<Key, (String, String)>,
+) -> Vec<(Span, String)> {
+    let mut scan = DropScan {
+        source,
+        names,
+        modules,
+        named,
+        scopes: vec![DropScope::default()],
+        found: Vec::new(),
+    };
+    scan.visit_program(program);
+    let top = scan.scopes.pop().unwrap_or_default();
+    scan.close(top);
+    scan.found
+}
+
+#[derive(Default)]
+struct DropScope {
+    chmodded: HashSet<String>,
+    assigns: Vec<(Vec<String>, HashSet<String>)>,
+    execs: Vec<(Span, String, HashSet<String>)>,
+}
+
+struct DropScan<'s, 'm> {
+    source: &'s str,
+    names: Names<'s>,
+    modules: &'m ModuleBindings,
+    named: &'m HashMap<Key, (String, String)>,
+    scopes: Vec<DropScope>,
+    found: Vec<(Span, String)>,
+}
+
+impl DropScan<'_, '_> {
+    fn scope(&mut self) -> &mut DropScope {
+        self.scopes.last_mut().expect("a scope is always open")
+    }
+
+    fn close(&mut self, scope: DropScope) {
+        if scope.chmodded.is_empty() {
+            return;
+        }
+        let mut tainted = scope.chmodded;
+        loop {
+            let before = tainted.len();
+            for (targets, value) in &scope.assigns {
+                if !value.is_disjoint(&tainted) {
+                    tainted.extend(targets.iter().cloned());
+                }
+            }
+            if tainted.len() == before {
+                break;
+            }
+        }
+        for (span, api, command) in scope.execs {
+            if !command.is_disjoint(&tainted) {
+                self.found.push((span, api));
+            }
+        }
+    }
+
+    /// The process-starting API a callee names (`child_process.spawn`), if any.
+    fn exec_api(&self, callee: &Expression<'_>) -> Option<String> {
+        let exec = |module: &str, export: &str| {
+            classify(module, export)
+                .filter(|(cap, _)| *cap == Capability::ExecProcess)
+                .map(|(_, api)| api)
+        };
+        match callee.without_parentheses() {
+            Expression::Identifier(id) => {
+                let key = self.names.reference(id);
+                if let Some((m, e)) = self.named.get(&key) {
+                    return exec(m, e);
+                }
+                self.modules
+                    .get(&key)?
+                    .iter()
+                    .find_map(|m| exec(m, "default"))
+            }
+            Expression::StaticMemberExpression(m) => {
+                let prop = m.property.name.as_str();
+                match m.object.without_parentheses() {
+                    Expression::Identifier(o) => self
+                        .modules
+                        .get(&self.names.reference(o))?
+                        .iter()
+                        .find_map(|module| exec(module, prop)),
+                    other => exec(&require_literal(other)?, prop),
+                }
+            }
+            Expression::SequenceExpression(seq) => self.exec_api(seq.expressions.last()?),
+            _ => None,
+        }
+    }
+
+    /// `0o755`, `'755'`, `fs.constants.S_IXUSR | ...`: a mode that sets an execute bit.
+    fn executable_mode(mode: &Expression<'_>) -> bool {
+        match mode.without_parentheses() {
+            Expression::NumericLiteral(n) => (n.value as u64) & 0o111 != 0,
+            Expression::BinaryExpression(b) => {
+                Self::executable_mode(&b.left) || Self::executable_mode(&b.right)
+            }
+            Expression::StaticMemberExpression(m) => {
+                EXEC_MODE_NAMES.contains(&m.property.name.as_str())
+            }
+            Expression::Identifier(id) => EXEC_MODE_NAMES.contains(&id.name.as_str()),
+            other => literal_expression(other).is_some_and(|t| text_mode_executable(&t)),
+        }
+    }
+
+    fn mentions(&self, expr: &Expression<'_>) -> HashSet<String> {
+        let mut m = Mentions {
+            names: self.names,
+            modules: self.modules,
+            named: self.named,
+            out: HashSet::new(),
+        };
+        m.visit_expression(expr);
+        m.out
+    }
+
+    fn call(&mut self, call: &CallExpression<'_>) {
+        let args: Vec<&Expression<'_>> = call
+            .arguments
+            .iter()
+            .filter_map(|a| a.as_expression())
+            .collect();
+        let method = match call.callee.without_parentheses() {
+            Expression::Identifier(id) => Some(id.name.as_str()),
+            Expression::StaticMemberExpression(m) => Some(m.property.name.as_str()),
+            _ => None,
+        };
+        // `fs.chmodSync(p, 0o755)`, `fsp.chmod(p, '755')`, shelljs `chmod('+x', p)`.
+        if matches!(method, Some("chmod" | "chmodSync")) {
+            if let [first, second, ..] = args.as_slice() {
+                let (target, mode) = match literal_expression(first) {
+                    Some(t) if text_mode_executable(&t) => (*second, *first),
+                    _ => (*first, *second),
+                };
+                if Self::executable_mode(mode) {
+                    let m = self.mentions(target);
+                    self.scope().chmodded.extend(m);
+                }
+            }
+            return;
+        }
+        let Some(api) = self.exec_api(&call.callee) else {
+            return;
+        };
+        let mut command = HashSet::new();
+        for a in &args {
+            command.extend(self.mentions(a));
+        }
+        if let (Some(first), Some(last)) = (call.arguments.first(), call.arguments.last()) {
+            let text = &self.source[first.span().start as usize..last.span().end as usize];
+            // `execSync('chmod +x ' + p)`
+            if chmod_command_sets_exec(text) {
+                self.scope().chmodded.extend(command);
+                return;
+            }
+        }
+        self.scope().execs.push((call.span, api, command));
+    }
+
+    fn assign(&mut self, targets: Vec<String>, value: &Expression<'_>) {
+        if targets.is_empty() {
+            return;
+        }
+        let value = self.mentions(value);
+        self.scope().assigns.push((targets, value));
+    }
+}
+
+impl<'a> Visit<'a> for DropScan<'_, '_> {
+    fn visit_function(&mut self, it: &oxc_ast::ast::Function<'a>, flags: oxc_semantic::ScopeFlags) {
+        self.scopes.push(DropScope::default());
+        walk::walk_function(self, it, flags);
+        let scope = self.scopes.pop().unwrap_or_default();
+        self.close(scope);
+    }
+
+    fn visit_arrow_function_expression(&mut self, it: &oxc_ast::ast::ArrowFunctionExpression<'a>) {
+        self.scopes.push(DropScope::default());
+        walk::walk_arrow_function_expression(self, it);
+        let scope = self.scopes.pop().unwrap_or_default();
+        self.close(scope);
+    }
+
+    fn visit_variable_declarator(&mut self, it: &VariableDeclarator<'a>) {
+        if let (BindingPattern::BindingIdentifier(id), Some(init)) = (&it.id, &it.init) {
+            self.assign(vec![id.name.to_string()], init);
+        }
+        walk::walk_variable_declarator(self, it);
+    }
+
+    fn visit_assignment_expression(&mut self, it: &AssignmentExpression<'a>) {
+        let target = match &it.left {
+            AssignmentTarget::AssignmentTargetIdentifier(id) => Some(id.name.to_string()),
+            AssignmentTarget::StaticMemberExpression(m) => member_chain(m),
+            _ => None,
+        };
+        self.assign(target.into_iter().collect(), &it.right);
+        walk::walk_assignment_expression(self, it);
+    }
+
+    fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
+        self.call(it);
+        walk::walk_call_expression(self, it);
+    }
+}
+
+/// `p`, `this.bin`, `opts.dir.path`: a chain of names, as text.
+fn member_chain(m: &StaticMemberExpression<'_>) -> Option<String> {
+    let base = match m.object.without_parentheses() {
+        Expression::Identifier(id) => id.name.to_string(),
+        Expression::ThisExpression(_) => "this".to_string(),
+        Expression::StaticMemberExpression(inner) => member_chain(inner)?,
+        _ => return None,
+    };
+    Some(format!("{base}.{}", m.property.name.as_str()))
+}
+
+/// The variables an expression reads (names and member chains) and its string literals.
+/// Names bound to modules and the functions it calls are not variables.
+struct Mentions<'s, 'm> {
+    names: Names<'s>,
+    modules: &'m ModuleBindings,
+    named: &'m HashMap<Key, (String, String)>,
+    out: HashSet<String>,
+}
+
+impl<'a> Visit<'a> for Mentions<'_, '_> {
+    fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
+        let key = self.names.reference(it);
+        if !self.modules.contains_key(&key) && !self.named.contains_key(&key) {
+            self.out.insert(it.name.to_string());
+        }
+    }
+
+    fn visit_static_member_expression(&mut self, it: &StaticMemberExpression<'a>) {
+        match member_chain(it) {
+            Some(chain) => {
+                let root_is_module = match it.object.without_parentheses() {
+                    Expression::Identifier(id) => {
+                        self.modules.contains_key(&self.names.reference(id))
+                    }
+                    _ => false,
+                };
+                if !root_is_module {
+                    self.out.insert(chain);
+                }
+            }
+            None => walk::walk_static_member_expression(self, it),
+        }
+    }
+
+    fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
+        match it.callee.without_parentheses() {
+            Expression::Identifier(_) => {}
+            Expression::StaticMemberExpression(m) => self.visit_expression(&m.object),
+            other => self.visit_expression(other),
+        }
+        for a in &it.arguments {
+            self.visit_argument(a);
+        }
+    }
+
+    fn visit_string_literal(&mut self, it: &StringLiteral<'a>) {
+        if let Some(v) = it.value.as_str() {
+            self.out.insert(format!("{v:?}"));
+        }
     }
 }
 
@@ -1281,6 +1598,60 @@ mod tests {
                 "net.outbound fetch",
             ]
         );
+    }
+
+    fn dropped(src: &str) -> Vec<String> {
+        analyze("index.js", src)
+            .facts
+            .into_iter()
+            .filter(|f| f.capability == Capability::ExecDropped)
+            .map(|f| format!("{} {}", f.line, f.api))
+            .collect()
+    }
+
+    #[test]
+    fn starts_a_file_it_made_executable() {
+        let src = r#"const fs = require('fs');
+const { spawn } = require('child_process');
+const path = require('path');
+function run(dir) {
+  const bin = path.join(dir, 'helper');
+  fs.chmodSync(bin, 0o755);
+  const child = spawn(bin, ['-o', 'pool.example.invalid:3333'], { detached: true });
+  child.unref();
+}
+async function viaShell(p) {
+  require('child_process').execSync(`chmod +x ${p}`);
+  const cmd = p + ' --quiet';
+  require('child_process').exec(cmd);
+}
+"#;
+        assert_eq!(
+            dropped(src),
+            ["7 child_process.spawn", "13 child_process.exec"]
+        );
+
+        // String modes, `fs.constants` bits and `this` chains.
+        let src = r#"import { chmod } from 'fs/promises';
+import cp from 'child_process';
+class Runner {
+  async start() {
+    await chmod(this.bin, '755');
+    cp.execFile(this.bin);
+  }
+}
+"#;
+        assert_eq!(dropped(src), ["6 child_process.execFile"]);
+
+        // No execute bit, another function, an unrelated command: nothing.
+        let src = r#"const fs = require('fs');
+const cp = require('child_process');
+function a(p) { fs.chmodSync(p, 0o644); cp.spawn(p); }
+function b(p) { fs.chmodSync(p, 0o755); }
+function c(p) { cp.spawn(p); }
+function d(p) { fs.chmodSync(p, 0o755); cp.execSync('git status'); }
+"#;
+        assert!(dropped(src).is_empty(), "{:?}", dropped(src));
     }
 
     #[test]
