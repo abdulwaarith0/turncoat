@@ -14,8 +14,8 @@ detected when turncoat reports a finding at or above the threshold.
 - samples: 29
 - analyzed: 28
 - skipped: 1
-- **detected at HIGH or above: 25/28 (89.3%)**
-- detected at MEDIUM or above: 26/28 (92.9%)
+- **detected at HIGH or above: 28/28 (100.0%)**
+- detected at MEDIUM or above: 28/28 (100.0%)
 
 Skipped, by reason:
 
@@ -25,8 +25,8 @@ Skipped, by reason:
 
 | Package | Version | Baseline | File | Max | Top findings |
 |---|---|---|---|---|---|
-| `ultralytics` | 8.3.41 | 8.3.40 | wheel (undoubled 238 paths) | info | none |
-| `ultralytics` | 8.3.42 | 8.3.40 | wheel (undoubled 238 paths) | info | none |
+| `ultralytics` | 8.3.41 | 8.3.40 | wheel (undoubled 238 paths) | high | high behavior.added.exec.dropped |
+| `ultralytics` | 8.3.42 | 8.3.40 | wheel (undoubled 238 paths) | high | high behavior.added.exec.dropped |
 | `ultralytics` | 8.3.45 | 8.3.44 | wheel (undoubled 238 paths) | high | high behavior.added.exec.process; high behavior.added.net.host |
 | `ultralytics` | 8.3.46 | 8.3.44 | wheel (undoubled 238 paths) | high | high behavior.added.exec.process |
 | `num2words` | 0.5.15 | 0.5.14 | wheel (undoubled 69 paths) | high | high file.executable.disguised |
@@ -53,7 +53,7 @@ Skipped, by reason:
 | `gpsea` | 0.9.14 | 0.9.13 | wheel | high | high pypi.pth.added; high behavior.added.net.host; medium behavior.added.code.dynamic |
 | `ppkt2synergy` | 0.1.1 | 0.1.0 | wheel | high | high pypi.pth.added; high behavior.added.net.host; medium behavior.added.code.dynamic |
 | `pyphetools` | 0.9.120 | 0.9.119 | wheel | high | high pypi.pth.added; high behavior.added.net.host; medium behavior.added.code.dynamic |
-| `memoryos` | 2.0.34 | 2.0.33 | wheel | medium | medium file.executable.added; medium behavior.added.net.outbound |
+| `memoryos` | 2.0.34 | 2.0.33 | wheel | high | high behavior.added.exec.dropped; medium file.executable.added; medium behavior.added.net.outbound |
 
 ## What fired on detected samples (HIGH+, once per sample)
 
@@ -64,6 +64,7 @@ Skipped, by reason:
 | `behavior.added.net.host` | 7 |
 | `behavior.added.net.outbound` | 5 |
 | `behavior.added.code.obfuscated` | 4 |
+| `behavior.added.exec.dropped` | 3 |
 | `behavior.added.code.dynamic` | 2 |
 | `file.executable.disguised` | 2 |
 
@@ -82,4 +83,4 @@ Not analyzed, by reason:
 - 1: turncoat: limit exceeded: torch-2.14.1-cp314-cp314t-manylinux_2_28_x86_64.whl is 528 MiB, over the 256 MiB download limit
 - 1: turncoat: limit exceeded: pyspark-4.2.1.tar.gz is 429 MiB, over the 256 MiB download limit
 
-Timing: median 414 ms per diff (offline, release build).
+Timing: median 378 ms per diff (offline, release build).
