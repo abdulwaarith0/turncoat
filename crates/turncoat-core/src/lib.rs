@@ -107,6 +107,10 @@ pub const MAX_NEW_DEPENDENCIES: usize = 25;
 /// (`package.json` for npm; a wheel's METADATA, `PKG-INFO`, `setup.py` or `pyproject.toml` for
 /// PyPI).
 pub fn diff(old: &Source, new: &Source, options: &Options) -> Result<Report, Error> {
+    diff::remembering(|| diff_sources(old, new, options))
+}
+
+fn diff_sources(old: &Source, new: &Source, options: &Options) -> Result<Report, Error> {
     let new_source = new;
     let registry = fetch::Registry::new(options.cache.clone(), options.offline);
     let index = pypi_index::Index::new(options.cache.clone(), options.offline);
@@ -158,6 +162,19 @@ pub fn diff(old: &Source, new: &Source, options: &Options) -> Result<Report, Err
             old.ecosystem.id(),
             new.ecosystem.id()
         )));
+    }
+    // A crate published by another account than the last version: has it published this
+    // crate before?
+    let publisher =
+        |a: &diff::PackageAnalysis| a.registry.as_ref().and_then(|r| r.publisher.clone());
+    let mut new = new;
+    if let Source::Crates(spec) = new_source
+        && let (Some(op), Some(np)) = (publisher(&old), publisher(&new))
+        && op != np
+        && let Ok(earlier) = crates.earlier_publishers(spec)
+        && let Some(info) = new.registry.as_mut()
+    {
+        info.earlier_publishers = Some(earlier);
     }
     let mut report = diff::diff(&old, &new);
     report.findings.extend(extra);
