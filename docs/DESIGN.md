@@ -97,10 +97,19 @@ from "some file somewhere mentions a URL". Call-graph precision is a later impro
 attack was a *new dependency* (`proc-macro1`, a typosquat of `proc-macro2`) with a malicious
 `build.rs`. So a new dependency triggers: (a) a typosquat check against popular names,
 (b) recursive analysis of that dependency as a "diff against nothing", (c) a T0 check on it.
-Only what a new dependency runs on its own arrival is listed (install hooks, `setup.py`, `.pth`
-files, build scripts, proc-macros, startup code), not its call-time code: every library calls
-something, and listing it all would bury the signal. A look-alike whose payload runs on call
-(rustdecimal, 2022) is caught by its name and age instead.
+Mostly, what a new dependency runs on its own arrival is listed (install hooks, `setup.py`,
+`.pth` files, build scripts, proc-macros, startup code), not its call-time code: every library
+calls something, and listing it all would bury the signal. For crates, three call-time cases
+are listed too:
+- Code that sends program data to a hardcoded host, runs a file it wrote, or hides what it
+  does (faster_log, 2025, posted wallet keys from its log packer). An established crate
+  sending to a host its own manifest names (bugsnag to `notify.bugsnag.com`) is MEDIUM, as an
+  API client's would be. The manifest is the publisher's claim, so a young crate gets no such
+  allowance.
+- A dependency that the crate's own startup code (`#[ctor]`) calls. Its library code then runs
+  whenever a program using the crate starts, and is checked as startup code (uniswap-utils
+  calling evm-units, 2025).
+- A look-alike whose payload runs on call (rustdecimal, 2022) is caught by its name and age.
 
 ## 6. Capabilities (facts)
 
