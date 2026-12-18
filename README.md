@@ -135,7 +135,8 @@ What it checks today (PyPI):
   `setup.py` and any in-tree build backend that pip runs to build it
 - the same network, process, dynamic-code and data-sending checks as npm, in Python
   (`subprocess`, `os.system`, `urllib`, `requests`, `httpx`, `socket`, `exec`/`eval` of decoded
-  data, `__import__` of computed names, PyArmor), followed through import aliases and the
+  data, `__import__` of computed names, PyArmor, a builtin fetched by evaluating its name:
+  `e = eval("eval")`), followed through import aliases and the
   package's import graph; code in a function nothing calls while the module loads counts as
   run-on-call, not run-on-import
 - a release that drops its wheel (pip then builds the sdist, running its build code), a new
@@ -152,7 +153,9 @@ What it checks today (PyPI):
 - dependencies the new version adds: turncoat picks the release pip would install (PEP 440,
   skipping yanked and pre-releases), downloads it (sha256-checked) and reports what it runs
   without being imported (`.pth` files, `sitecustomize`, an sdist's `setup.py`), one level deep,
-  plus the same import-time and call-time code as for npm. A project first published less than
+  plus import-time and call-time code that sends data to a hardcoded host, starts a file it
+  wrote or hides code (unlike npm, other import-time code isn't raised: on PyPI it flagged 8.4%
+  of popular projects taken as new). A project first published less than
   90 days before the release keeps full severity; an established one is MEDIUM at most unless it
   hides code, starts a file it made executable or sends data out as it installs. A new
   dependency that isn't on PyPI at all is flagged on its own
