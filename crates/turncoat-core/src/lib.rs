@@ -10,6 +10,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 pub mod cargo;
+pub mod cargolock;
 pub mod crates_index;
 pub mod diff;
 pub mod fetch;
@@ -918,6 +919,284 @@ pub fn diff_python_lockfiles(
         lockfile: lockfile.to_string(),
         packages,
     })
+}
+
+/// Compare two `Cargo.lock` files: every crate whose version changed is diffed against the
+/// version it replaces; a crate new to the lockfile is checked for what it runs at build time
+/// ([`diff::crate_arrival_findings`]), by age. Workspace members are the project's own code
+/// and are skipped.
+pub fn diff_cargo_lockfiles(
+    old: &[u8],
+    new: &[u8],
+    lockfile: &str,
+    options: &Options,
+    jobs: usize,
+) -> Result<LockReport, Error> {
+    let side = |which: &str, bytes: &[u8]| {
+        cargolock::parse(bytes).map_err(|e| match e {
+            Error::BadManifest(m) => Error::BadManifest(format!("{which} lockfile: {m}")),
+            other => other,
+        })
+    };
+    let old = side("old", old)?;
+    let new = side("new", new)?;
+    let key = |e: &cargolock::CargoLockEntry| (e.name.clone(), e.version.clone());
+    let old_by: HashMap<(String, String), &cargolock::CargoLockEntry> =
+        old.iter().map(|e| (key(e), e)).collect();
+    let new_by: HashMap<(String, String), &cargolock::CargoLockEntry> =
+        new.iter().map(|e| (key(e), e)).collect();
+    let as_entries = |v: &[cargolock::CargoLockEntry]| {
+        v.iter()
+            .map(cargolock::CargoLockEntry::as_lock_entry)
+            .collect::<Vec<_>>()
+    };
+    let mut changes = lockfile::changes(&as_entries(&old), &as_entries(&new));
+    // The same version expecting another `.crate`: `changes` compares versions, not checksums.
+    for n in &new {
+        if let Some(o) = old_by.get(&key(n))
+            && let (Some(a), Some(b)) = (&o.checksum, &n.checksum)
+            && a != b
+        {
+            changes.push(lockfile::LockChange {
+                name: n.name.clone(),
+                old: Some(o.as_lock_entry()),
+                new: Some(n.as_lock_entry()),
+                paths: vec![n.name.clone()],
+            });
+        }
+    }
+    let crates = crates_index::Index::new(options.cache.clone(), options.offline);
+    let ctx = CargoLockCtx {
+        old: &old_by,
+        new: &new_by,
+        crates: &crates,
+        options,
+        lockfile,
+        today: today(),
+    };
+    let next = AtomicUsize::new(0);
+    let done: Mutex<Vec<Option<LockPackage>>> = Mutex::new(vec![None; changes.len()]);
+    std::thread::scope(|scope| {
+        for _ in 0..jobs.clamp(1, changes.len().max(1)) {
+            scope.spawn(|| {
+                loop {
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(change) = changes.get(i) else { break };
+                    let package = inspect_cargo_lock_change(change, &ctx);
+                    done.lock().unwrap_or_else(|e| e.into_inner())[i] = Some(package);
+                }
+            });
+        }
+    });
+    let mut packages: Vec<LockPackage> = done
+        .into_inner()
+        .unwrap_or_else(|e| e.into_inner())
+        .into_iter()
+        .flatten()
+        .collect();
+    packages.sort_by(|a, b| {
+        b.max_severity()
+            .cmp(&a.max_severity())
+            .then_with(|| a.name.cmp(&b.name))
+            .then_with(|| a.new.cmp(&b.new))
+    });
+    Ok(LockReport {
+        ecosystem: "crates",
+        lockfile: lockfile.to_string(),
+        packages,
+    })
+}
+
+struct CargoLockCtx<'a> {
+    old: &'a HashMap<(String, String), &'a cargolock::CargoLockEntry>,
+    new: &'a HashMap<(String, String), &'a cargolock::CargoLockEntry>,
+    crates: &'a crates_index::Index,
+    options: &'a Options,
+    lockfile: &'a str,
+    today: i64,
+}
+
+fn inspect_cargo_lock_change(change: &lockfile::LockChange, ctx: &CargoLockCtx<'_>) -> LockPackage {
+    let (old, new) = (change.old.as_ref(), change.new.as_ref());
+    let mut package = LockPackage {
+        name: change.name.clone(),
+        old: old.map(|e| e.version.clone()),
+        new: new.map(|e| e.version.clone()),
+        change: match (old, new) {
+            (None, _) => Change::Added,
+            (_, None) => Change::Removed,
+            _ => Change::Changed,
+        },
+        paths: change.paths.clone(),
+        dev: false,
+        files: None,
+        findings: Vec::new(),
+    };
+    let Some(entry) = new.and_then(|n| ctx.new.get(&(n.name.clone(), n.version.clone()))) else {
+        return package;
+    };
+    let previous = old
+        .and_then(|o| ctx.old.get(&(o.name.clone(), o.version.clone())))
+        .copied();
+    let finding = |rule: &str, severity: Severity, message: String| Finding {
+        rule: rule.into(),
+        severity,
+        change: Change::Changed,
+        message,
+        tier: Some(Tier::Install),
+        file: Some(ctx.lockfile.to_string()),
+        line: None,
+        snippet: None,
+        reached_from: Vec::new(),
+        via: Vec::new(),
+    };
+    let label = format!("`{}@{}`", entry.name, entry.version);
+    let same_version = previous.is_some_and(|p| p.version == entry.version);
+    if same_version {
+        package.findings.push(finding(
+            "lockfile.integrity.changed",
+            Severity::High,
+            format!(
+                "{label} keeps its version, but the lockfile now expects a `.crate` with a \
+                 different sha256"
+            ),
+        ));
+    }
+    if let Some(source) = &entry.source {
+        package.findings.push(finding(
+            "lockfile.package.not-inspected",
+            Severity::Low,
+            format!("{label} comes from `{source}`, not crates.io; not inspected"),
+        ));
+        return package;
+    }
+    let spec = fetch::Spec {
+        name: entry.name.clone(),
+        version: entry.version.clone(),
+    };
+    let indexed = match ctx.crates.version(&spec) {
+        Ok(e) => e,
+        Err(e) => {
+            package.findings.push(match e {
+                Error::BadSpec(m) if m.ends_with("is not on crates.io") => finding(
+                    "lockfile.package.missing",
+                    Severity::High,
+                    format!(
+                        "{label} is pinned by the lockfile but crates.io no longer has it \
+                         (crates.io deletes crates it finds malicious)"
+                    ),
+                ),
+                other => finding(
+                    "lockfile.package.not-inspected",
+                    Severity::Low,
+                    format!("{label} was not inspected: {}", reason(other)),
+                ),
+            });
+            diff::sort_findings(&mut package.findings);
+            return package;
+        }
+    };
+    if let Some(pinned) = &entry.checksum
+        && !pinned.eq_ignore_ascii_case(&indexed.cksum)
+    {
+        let analyzed = if same_version {
+            ""
+        } else {
+            "; what was analyzed is crates.io's copy"
+        };
+        package.findings.push(finding(
+            "lockfile.integrity.mismatch",
+            Severity::High,
+            format!(
+                "The lockfile expects a different `.crate` for {label} than crates.io serves: \
+                 crates.io's has sha256 {}, the lockfile pins {pinned}{analyzed}",
+                indexed.cksum
+            ),
+        ));
+    }
+    if indexed.yanked {
+        package.findings.push(finding(
+            "lockfile.package.yanked",
+            Severity::Low,
+            format!(
+                "{label} is yanked: its authors withdrew it (often for a bug, sometimes for a \
+                 security problem); Cargo still builds it because the lockfile pins it"
+            ),
+        ));
+    }
+    if same_version {
+        diff::sort_findings(&mut package.findings);
+        return package;
+    }
+
+    let from_registry = previous.filter(|p| p.source.is_none());
+    let compared = from_registry.map(|p| {
+        let crate_at = |version: &str| {
+            Source::Crates(fetch::Spec {
+                name: entry.name.clone(),
+                version: version.to_string(),
+            })
+        };
+        let options = Options {
+            new_dependencies: false,
+            ..ctx.options.clone()
+        };
+        (
+            p,
+            diff(&crate_at(&p.version), &crate_at(&entry.version), &options),
+        )
+    });
+    match compared {
+        Some((_, Ok(report))) => {
+            package.files = Some(report.files);
+            package.findings.extend(report.findings);
+        }
+        other => {
+            if let Some((p, Err(e))) = other {
+                package.findings.push(finding(
+                    "lockfile.package.not-inspected",
+                    Severity::Low,
+                    format!(
+                        "`{}@{}` could not be compared ({}); {label} is checked like a new crate \
+                         (what it runs at build time)",
+                        p.name,
+                        p.version,
+                        reason(e)
+                    ),
+                ));
+            }
+            let age = crate_age(ctx.crates, &entry.name, ctx.today);
+            let young = age.is_none_or(|d| d < diff::YOUNG_DEPENDENCY_DAYS);
+            if previous.is_none()
+                && young
+                && let Some(popular) = crates_index::look_alike(&entry.name)
+            {
+                let mut f = diff::crate_dependency_look_alike(&entry.name, popular, None);
+                f.file = Some(ctx.lockfile.to_string());
+                f.message = f
+                    .message
+                    .replacen("New dependency", "Newly locked crate", 1);
+                package.findings.push(f);
+            }
+            let analyzed = ctx
+                .crates
+                .download(&indexed)
+                .and_then(|bytes| fetch::unpack_archive(&bytes, tree::Limits::default()))
+                .and_then(|tree| diff::analyze_crate(&tree));
+            match analyzed {
+                Ok(dep) => package
+                    .findings
+                    .extend(diff::new_crate_dependency_findings(&dep, age)),
+                Err(e) => package.findings.push(finding(
+                    "lockfile.package.not-inspected",
+                    Severity::Low,
+                    format!("{label} was not inspected: {}", reason(e)),
+                )),
+            }
+        }
+    }
+    diff::sort_findings(&mut package.findings);
+    package
 }
 
 struct PyLockCtx<'a> {
