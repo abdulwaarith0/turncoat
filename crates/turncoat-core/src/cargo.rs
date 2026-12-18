@@ -186,6 +186,15 @@ fn requirement(spec: &toml::Value) -> String {
     }
 }
 
+/// A Rust file under a directory Cargo builds only for the crate's own development:
+/// integration tests, examples and benchmarks.
+pub fn is_dev_target(path: &str) -> bool {
+    path.ends_with(".rs")
+        && ["tests/", "examples/", "benches/"]
+            .iter()
+            .any(|d| path.starts_with(d))
+}
+
 /// The crate roots that run automatically, with their tier.
 pub fn entry_tiers(krate: &Crate, tree: &FileTree) -> BTreeMap<String, Entry> {
     let mut map: BTreeMap<String, Entry> = BTreeMap::new();
