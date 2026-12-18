@@ -28,6 +28,7 @@ proc-macro2 = { version = "1.0.107", default-features = false, features = ["span
 ruff_python_ast = "0.0.24"
 ruff_python_parser = "0.0.24"
 ruff_text_size = "0.0.24"
+semver = "1.0.28"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1.0.157"
 sha1 = "0.11.0"
