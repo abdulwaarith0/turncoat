@@ -258,7 +258,7 @@ pub fn inspect(source: &Source, options: &Options, strict: bool) -> Result<Repor
                     .map(|first| today() - first),
                 _ => None,
             };
-            diff::pypi_arrival_findings(&package, age, true)
+            diff::pypi_arrival_findings(&package, age)
         }
         diff::Ecosystem::Crates => {
             let age = match source {
