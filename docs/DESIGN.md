@@ -78,7 +78,10 @@ For each ecosystem we enumerate **entry surfaces**, ranked by how automatically 
 | Meta | not code, but changes trust | new/removed deps, `optionalDependencies`, bundled binaries (`.node`, `.so`, `.exe`), publisher change (`_npmUser`), provenance dropped | new deps, new maintainers, wheel-only binaries | new deps, `links` key, `include_bytes!` of opaque blobs |
 
 A finding's severity = *capability risk* x *tier* x *novelty*. A new network call reachable from
-a T0 hook is critical; the same call in a T2 helper is informational.
+a T0 hook is critical; the same call in a T2 helper is informational. Two signals stay HIGH at
+any tier: a reference to a known drop box (paste sites, webhooks, tunnels), and data sent to a
+host the old version never named (`net.send`), which is how call-time key theft looks (xrpl,
+`@solana/web3.js`).
 
 **Reachability in v1** is the module import graph from each entry surface (file-level), not a
 full call graph. Good enough to separate "postinstall pulls in `lib/x.js` which opens a socket"
