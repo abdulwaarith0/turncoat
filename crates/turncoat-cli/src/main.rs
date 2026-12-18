@@ -26,8 +26,8 @@ enum Command {
     /// Diff every package that changed between two lockfiles: npm (package-lock.json v2/v3),
     /// Python (uv.lock, poetry.lock, requirements.txt pinned with hashes) or Rust (Cargo.lock).
     Lock(LockArgs),
-    /// Show what one package runs as it arrives (on install, build or every Python start), as
-    /// a new dependency: to vet a package before adding it.
+    /// Show what one package runs as it arrives (on install, build or every Python start) and
+    /// once loaded, as a new dependency: to vet a package before adding it.
     Inspect(InspectArgs),
 }
 
@@ -36,9 +36,10 @@ struct InspectArgs {
     /// A package directory or archive (npm `.tgz`, wheel, sdist, `.crate`),
     /// `npm:name@version`, `pypi:name@version` or `crates:name@version`.
     package: String,
-    /// Full severity for every PyPI project. By default one first published 90 or more days
-    /// ago is MEDIUM at most, unless it hides code, sends data out or starts a file it made
-    /// executable.
+    /// Full severity for every package, however long published. By default one first
+    /// published 90 or more days ago is MEDIUM at most, unless it hides code, starts a file it
+    /// made executable, or sends data out at install or build time (a crate: anywhere). npm
+    /// install hooks always keep full severity.
     #[arg(long)]
     strict: bool,
     #[command(flatten)]
