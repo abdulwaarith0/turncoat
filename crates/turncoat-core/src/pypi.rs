@@ -87,6 +87,9 @@ pub struct Distribution {
     /// `[build-system] build-backend`, and the in-tree module that implements it, if any.
     pub build_backend: Option<String>,
     pub in_tree_backend: Option<String>,
+    /// Who the project says it is, lowercase: name, keywords, home page and project URLs (not
+    /// the summary: its everyday words would match any host).
+    pub about: String,
 }
 
 /// The distribution in `tree`: a wheel (`*.dist-info/METADATA` at the root) or an sdist
@@ -127,6 +130,14 @@ pub fn detect(tree: &FileTree) -> Result<Distribution, Error> {
         .clone()
         .or_else(|| project.and_then(|p| p.version.clone()))
         .unwrap_or_else(|| "<unversioned>".into());
+
+    let mut about_parts: Vec<&str> = vec![&name];
+    about_parts.extend(meta.about.iter().map(String::as_str));
+    if let Some(p) = project {
+        about_parts.extend(p.urls.values().map(String::as_str));
+        about_parts.extend(p.keywords.iter().map(String::as_str));
+    }
+    let about = about_parts.join(" ").to_ascii_lowercase();
 
     let mut dependencies: BTreeMap<String, (String, String)> = BTreeMap::new();
     let mut requirements: Vec<(String, String)> = meta
@@ -251,6 +262,7 @@ pub fn detect(tree: &FileTree) -> Result<Distribution, Error> {
         namespace_pth,
         build_backend,
         in_tree_backend,
+        about,
     })
 }
 
@@ -554,6 +566,8 @@ struct Metadata {
     name: Option<String>,
     version: Option<String>,
     requires_dist: Vec<String>,
+    /// `Home-page`, the URLs of `Project-URL` and `Keywords`.
+    about: Vec<String>,
 }
 
 impl Metadata {
@@ -573,6 +587,15 @@ impl Metadata {
                 "name" => m.name = Some(value),
                 "version" => m.version = Some(value),
                 "requires-dist" => m.requires_dist.push(value),
+                "home-page" | "keywords" => m.about.push(value),
+                // `Project-URL: Source, https://...`
+                "project-url" => m.about.push(
+                    value
+                        .split_once(',')
+                        .map_or(value.as_str(), |(_, u)| u)
+                        .trim()
+                        .to_string(),
+                ),
                 _ => {}
             }
         }
@@ -595,6 +618,10 @@ struct Project {
     dependencies: Vec<String>,
     #[serde(default, rename = "optional-dependencies")]
     optional_dependencies: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    urls: BTreeMap<String, String>,
+    #[serde(default)]
+    keywords: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
