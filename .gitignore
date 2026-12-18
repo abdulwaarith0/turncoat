@@ -6,6 +6,7 @@
 /eval/cache/
 *.zip
 /eval/results/results.jsonl
+/eval/results/arrivals-*.jsonl
 /eval/results/newdeps.json
 /eval/results/benign.jsonl
 /eval/results/results-pypi.jsonl
