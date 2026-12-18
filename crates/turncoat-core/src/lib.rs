@@ -10,6 +10,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 pub mod cargo;
+pub mod crates_index;
 pub mod diff;
 pub mod fetch;
 pub mod graph;
@@ -80,6 +81,8 @@ pub enum Source {
     Npm(fetch::Spec),
     /// A published release, fetched from PyPI.
     Pypi(pypi_index::PypiSpec),
+    /// A published version, fetched from crates.io.
+    Crates(fetch::Spec),
 }
 
 /// Archives larger than this are refused before reading.
@@ -106,6 +109,7 @@ pub fn diff(old: &Source, new: &Source, options: &Options) -> Result<Report, Err
     let new_source = new;
     let registry = fetch::Registry::new(options.cache.clone(), options.offline);
     let index = pypi_index::Index::new(options.cache.clone(), options.offline);
+    let crates = crates_index::Index::new(options.cache.clone(), options.offline);
     let mut extra = Vec::new();
     let (old, new) = match (old, new) {
         // Compare the same kind of file for both releases when they have one.
@@ -133,18 +137,18 @@ pub fn diff(old: &Source, new: &Source, options: &Options) -> Result<Report, Err
         }
         // A local wheel or sdist against a release: compare a file of the same kind.
         (Source::Pypi(spec), local) if spec.kind.is_none() => {
-            let new = load(local, &registry, &index, None)?;
+            let new = load(local, &registry, &index, &crates, None)?;
             let kind = new.pypi.as_ref().map(|d| d.kind);
-            (load(old, &registry, &index, kind)?, new)
+            (load(old, &registry, &index, &crates, kind)?, new)
         }
         (local, Source::Pypi(spec)) if spec.kind.is_none() => {
-            let old = load(local, &registry, &index, None)?;
+            let old = load(local, &registry, &index, &crates, None)?;
             let kind = old.pypi.as_ref().map(|d| d.kind);
-            (old, load(new, &registry, &index, kind)?)
+            (old, load(new, &registry, &index, &crates, kind)?)
         }
         _ => (
-            load(old, &registry, &index, None)?,
-            load(new, &registry, &index, None)?,
+            load(old, &registry, &index, &crates, None)?,
+            load(new, &registry, &index, &crates, None)?,
         ),
     };
     if old.ecosystem != new.ecosystem {
@@ -188,6 +192,7 @@ pub fn diff(old: &Source, new: &Source, options: &Options) -> Result<Report, Err
 pub fn inspect(source: &Source, options: &Options, strict: bool) -> Result<Report, Error> {
     let registry = fetch::Registry::new(options.cache.clone(), options.offline);
     let index = pypi_index::Index::new(options.cache.clone(), options.offline);
+    let crates = crates_index::Index::new(options.cache.clone(), options.offline);
     // The file pip would install: any wheel before the sdist (`#sdist` still picks the sdist).
     let kind = match source {
         Source::Pypi(spec) if spec.kind.is_none() => index
@@ -196,7 +201,7 @@ pub fn inspect(source: &Source, options: &Options, strict: bool) -> Result<Repor
             .and_then(|f| f.kind()),
         _ => None,
     };
-    let package = load(source, &registry, &index, kind)?;
+    let package = load(source, &registry, &index, &crates, kind)?;
     let findings = match package.ecosystem {
         diff::Ecosystem::Npm => diff::npm_arrival_findings(&package),
         diff::Ecosystem::Pypi => {
@@ -406,9 +411,11 @@ fn load(
     source: &Source,
     registry: &fetch::Registry,
     index: &pypi_index::Index,
+    crates: &crates_index::Index,
     kind: Option<pypi::Kind>,
 ) -> Result<diff::PackageAnalysis, Error> {
     match source {
+        Source::Crates(spec) => load_crate(crates, spec),
         Source::Dir(path) => {
             analyze_tree(&tree::FileTree::load_dir(path, tree::Limits::default())?)
         }
@@ -484,6 +491,26 @@ fn load_release_file(
     })?;
     let bytes = index.download(file)?;
     diff::analyze_pypi(&fetch::unpack_archive(&bytes, tree::Limits::default())?)
+}
+
+/// A published crate version, with who published it when crates.io says (a failed lookup
+/// leaves it unknown rather than failing the diff).
+fn load_crate(
+    crates: &crates_index::Index,
+    spec: &fetch::Spec,
+) -> Result<diff::PackageAnalysis, Error> {
+    let entry = crates.version(spec)?;
+    let bytes = crates.download(&entry)?;
+    let mut analysis =
+        diff::analyze_crate(&fetch::unpack_archive(&bytes, tree::Limits::default())?)?;
+    if let Ok(publication) = crates.publication(spec) {
+        analysis.registry = Some(diff::RegistryInfo {
+            publisher: publication.account,
+            trusted_repository: publication.trusted,
+            ..Default::default()
+        });
+    }
+    Ok(analysis)
 }
 
 /// A published version, with its registry metadata.
