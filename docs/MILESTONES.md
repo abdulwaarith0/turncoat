@@ -669,6 +669,48 @@ Windows binary matches its checksum, reports `turncoat 0.0.2`, diffs the offline
 pair and inspects the `setup-cmdclass` fixture as HIGH. The README's action example is pinned
 to `@v0.0.2`.
 
+## npm precision pass (done 2026-12-18)
+
+JavaScript had no load-time model: every fact in a file reached on import counted as T1, even a
+`fetch` inside a method nothing calls while the module loads. Of the 14 clean updates flagged
+HIGH, 10 came from that.
+
+The JS analyzer now works out what runs on import, as the Python one does (M4). One walk splits
+the module into units of code, each with the condition under which it runs, and settles them
+from the top level down. Code runs on import if it is:
+
+- top-level code, an immediately called function, a function handed to a call (a callback, a
+  UMD factory, webpack 4's module list) or a static class part;
+- a function declaration or a function bound to a name that code which runs refers to;
+- a function stored in an object that code which runs calls through (`api.init()`,
+  webpack 5's `__webpack_modules__[id](...)`): an object only passed to a call does not count,
+  so axios's adapter table handed to `utils.forEach` stays call-time;
+- a class constructor and instance fields, when code which runs refers to the class.
+
+Everything else, methods and exported functions included, is call-time (T2), and so is a
+`require` or `import()` made there (a deferred edge). A named import (`const { exec } =
+require('child_process')`) counts on import only if code that runs uses the name. Install-time
+files are unaffected: their facts stay T0 wherever they sit.
+
+| npm eval | Before | After |
+|---|---|---|
+| Malware detected at HIGH+ | 1366/1368 | 1357/1368 |
+| Malware detected at MEDIUM+ | 1366/1368 | 1366/1368 |
+| Clean updates flagged HIGH+ | 14/902 (1.6%) | 8/902 (0.9%) |
+| Clean updates flagged MEDIUM+ | 119 | 113 |
+
+The nine samples now at MEDIUM put their payload in code that runs on call: xrpl 2.14.2 and
+4.2.1-4.2.4 and `@solana/web3.js` 1.95.7 send keys from wallet functions, `@memtensor`'s plugin
+spawns from a method. They are still reported; a call-time `net.send` to a new host staying HIGH
+would bring them back and was left for a later decision. Of the 8 clean updates still HIGH, four
+are real changes (provenance dropped three times, an install hook changed); the others are
+`@duckdb/duckdb-wasm`, `@seung-ju/openapi-generator`, `mcp-use` and xrpl 4.1.0 to 4.2.0.
+
+A first version re-walked the module until it settled, up to 12 times; it cost 1.4x on the
+eval median and made axios 1.13.6 to 1.14.0 a new HIGH (its adapter table counted as called).
+The single walk fixes both. Timed head to head against the previous build on five large clean
+packages, the cost is 0-10%.
+
 ## Next
 
 - First-release malware: the misses left are call-time payloads, partial samples and Windows
