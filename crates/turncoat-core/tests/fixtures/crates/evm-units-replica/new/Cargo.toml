@@ -1,0 +1,8 @@
+[package]
+name = "uniswap-utils"
+version = "1.7.0"
+edition = "2021"
+
+[dependencies]
+ctor = "0.2"
+evm-units = "1.3"
