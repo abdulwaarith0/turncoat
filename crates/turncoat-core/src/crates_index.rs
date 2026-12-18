@@ -336,7 +336,10 @@ pub fn first_published_day(entries: &[IndexEntry]) -> Option<Option<i64>> {
     )
 }
 
-/// Popular crates by downloads (crates.io, 2026-12-18), for spotting look-alike names.
+/// The 1,000 most downloaded crates (crates.io, 2026-12-18), for spotting look-alike names.
+/// Checked against the 1,000 newest crates that day: one matched (`azbus`, one letter from
+/// `zbus`); with the top 300 none did, but `rust_decimal` (rank 689, imitated by the 2022
+/// `rustdecimal` crate) was missing.
 const POPULAR: &str = include_str!("../data/popular-crates.txt");
 
 /// The popular crate `name` imitates: one edit away (`proc-macro1` for `proc-macro2`), or the
@@ -404,6 +407,7 @@ mod tests {
         assert_eq!(look_alike("serdejson"), Some("serde_json"));
         assert_eq!(look_alike("tokioo"), Some("tokio"));
         assert_eq!(look_alike("lazy_statci"), Some("lazy_static"));
+        assert_eq!(look_alike("rustdecimal"), Some("rust_decimal"));
         // The real crates, and names that are simply different.
         assert_eq!(look_alike("proc-macro2"), None);
         assert_eq!(look_alike("Serde_Json"), None);
