@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use turncoat_core::model::{Report, Severity};
+use turncoat_core::model::{Report, Severity, Tier};
 use turncoat_core::{Options, Source};
 
 fn diff(case: &str) -> Report {
@@ -94,6 +94,9 @@ fn civil(days: i64) -> String {
 const REGISTRY: &[(&str, &str, &str, i64)] = &[
     ("arrayref-replica", "proc-macro1", "1.0.0", 2),
     ("rustdecimal-replica", "rustdecimal", "1.23.1", 5),
+    ("faster-log-replica", "faster_log", "1.7.8", 120),
+    ("evm-units-replica", "evm-units", "1.3.0", 5),
+    ("mysten-metrics-replica", "mysten-metrics", "0.7.0", 2),
 ];
 
 /// A throwaway sparse registry on disk serving [`REGISTRY`], set as turncoat's crates.io for
@@ -300,4 +303,122 @@ fn rustdecimal_replica_is_caught_by_its_name() {
         report.findings
     );
     assert!(report.findings[0].message.contains("`rust_decimal`"));
+}
+
+/// The new version of a replica's parent crate, diffed with new dependencies inspected.
+fn replica(name: &str) -> Report {
+    look_alike_registry();
+    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/crates")
+        .join(name);
+    turncoat_core::diff(
+        &Source::Dir(fixture.join("old")),
+        &Source::Dir(fixture.join("new")),
+        &Options {
+            new_dependencies: true,
+            ..Options::default()
+        },
+    )
+    .expect("diff")
+}
+
+fn findings(report: &Report) -> Vec<String> {
+    report
+        .findings
+        .iter()
+        .filter(|f| f.severity >= Severity::Medium)
+        .map(|f| {
+            let tier = f.tier.map_or("", |t| match t {
+                Tier::Install => "T0",
+                Tier::Import => "T1",
+                Tier::Call => "T2",
+            });
+            format!(
+                "{} {tier} {} {}:{}",
+                f.severity,
+                f.rule,
+                f.file.as_deref().unwrap_or(""),
+                f.line.unwrap_or(0)
+            )
+        })
+        .collect()
+}
+
+/// faster_log (2025): a copy of a logging crate whose log packer posts the wallet keys it
+/// finds. The crate was four months old, and the payload runs only when the packer is called:
+/// data sent to a hardcoded host is reported anyway.
+#[test]
+fn faster_log_replica_is_caught_by_what_it_sends() {
+    let report = replica("faster-log-replica");
+    assert_eq!(
+        findings(&report),
+        ["HIGH T2 dependency.behavior.added.net.send faster_log-1.7.8/src/packer.rs:36"],
+        "{:#?}",
+        report.findings
+    );
+    assert!(
+        report.findings[0]
+            .message
+            .contains("mainnet.solana-rpc-pool.example.invalid")
+    );
+}
+
+/// evm-units and uniswap-utils (2025): evm-units' `get_evm_version` downloads a script and
+/// runs it; uniswap-utils calls it from a `#[ctor]`, so it runs when any program using
+/// uniswap-utils starts.
+#[test]
+fn evm_units_replica_runs_at_program_start() {
+    let report = replica("evm-units-replica");
+    assert_eq!(
+        findings(&report),
+        [
+            "HIGH T1 dependency.behavior.added.net.outbound evm-units-1.3.0/src/lib.rs:20",
+            "HIGH T1 dependency.behavior.added.exec.process evm-units-1.3.0/src/lib.rs:25",
+            "HIGH T1 dependency.behavior.added.exec.dropped evm-units-1.3.0/src/lib.rs:25",
+        ],
+        "{:#?}",
+        report.findings
+    );
+    let dropped = &report.findings[2].message;
+    assert!(
+        dropped.contains("called by this crate's startup code")
+            && dropped.contains("runs a file it wrote"),
+        "{dropped}"
+    );
+}
+
+/// The same crate newly locked, with no startup call to promote it: the script it writes and
+/// runs is still reported.
+#[test]
+fn evm_units_newly_locked_is_caught() {
+    let sums = look_alike_registry();
+    let report = turncoat_core::diff_cargo_lockfiles(
+        &cargo_lock(&[]),
+        &cargo_lock(&[("evm-units", "1.3.0", Some(sums["evm-units"].as_str()))]),
+        "Cargo.lock",
+        &Options::default(),
+        1,
+    )
+    .expect("lock diff");
+    assert_eq!(
+        lock_summary(&report),
+        ["HIGH dependency.behavior.added.exec.dropped:25"],
+        "{report:#?}"
+    );
+}
+
+/// A build script that reports the build machine (mysten-metrics, 2026; the 2023 crates did
+/// the same to a Telegram bot).
+#[test]
+fn mysten_metrics_replica_is_caught_at_build_time() {
+    let report = replica("mysten-metrics-replica");
+    assert_eq!(
+        findings(&report),
+        [
+            "HIGH T0 dependency.behavior.added.net.outbound mysten-metrics-0.7.0/build.rs:7",
+            "HIGH T0 dependency.behavior.added.net.send mysten-metrics-0.7.0/build.rs:9",
+        ],
+        "{:#?}",
+        report.findings
+    );
 }
