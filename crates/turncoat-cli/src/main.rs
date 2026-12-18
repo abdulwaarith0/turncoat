@@ -23,8 +23,8 @@ struct Cli {
 enum Command {
     /// Show what the new version of a package does that the old one didn't.
     Diff(DiffArgs),
-    /// Diff every package that changed between two lockfiles: npm (package-lock.json v2/v3) or
-    /// Python (uv.lock, poetry.lock, requirements.txt pinned with hashes).
+    /// Diff every package that changed between two lockfiles: npm (package-lock.json v2/v3),
+    /// Python (uv.lock, poetry.lock, requirements.txt pinned with hashes) or Rust (Cargo.lock).
     Lock(LockArgs),
     /// Show what one package runs as it arrives (on install, build or every Python start), as
     /// a new dependency: to vet a package before adding it.
@@ -288,15 +288,28 @@ fn run_lock(args: LockArgs) -> ExitCode {
         new_dependencies: false,
     };
     let label = path.to_string_lossy().replace('\\', "/");
-    // package-lock.json is JSON; Python lockfiles are TOML or requirements text.
-    let is_npm = |b: &[u8]| b.iter().find(|c| !c.is_ascii_whitespace()) == Some(&b'{');
-    let diff_lockfiles = if is_npm(&new) {
-        turncoat_core::diff_npm_lockfiles
-    } else {
-        turncoat_core::diff_python_lockfiles
+    // package-lock.json is JSON; Cargo.lock says Cargo wrote it; Python lockfiles are TOML or
+    // requirements text.
+    let kind = |b: &[u8]| {
+        if b.iter().find(|c| !c.is_ascii_whitespace()) == Some(&b'{') {
+            "npm"
+        } else if turncoat_core::cargolock::looks_like(b) {
+            "Cargo"
+        } else {
+            "Python"
+        }
     };
-    if is_npm(&old) != is_npm(&new) {
-        return fail("can't compare an npm lockfile with a Python one");
+    let diff_lockfiles = match kind(&new) {
+        "npm" => turncoat_core::diff_npm_lockfiles,
+        "Cargo" => turncoat_core::diff_cargo_lockfiles,
+        _ => turncoat_core::diff_python_lockfiles,
+    };
+    if kind(&old) != kind(&new) {
+        return fail(format!(
+            "can't compare a {} lockfile with a {} one",
+            kind(&old),
+            kind(&new)
+        ));
     }
     let report = match diff_lockfiles(&old, &new, &label, &options, usize::from(args.jobs)) {
         Ok(r) => r,
