@@ -157,14 +157,18 @@ What it checks today (crates.io):
   runs only when called
 - the same network, process, dynamic-loading and data-sending checks, in Rust
   (`std::process::Command`, `TcpStream`, `reqwest`, `ureq`, `libloading`), including code
-  inside macro calls; test-only code (`#[test]`, `#[cfg(test)]`) and `tests/`, `examples/` and
+  inside macro calls, URLs kept in string constants, and a file written then run through a
+  shell or script host; test-only code (`#[test]`, `#[cfg(test)]`) and `tests/`, `examples/` and
   `benches/` files nothing builds for a dependent are skipped or LOW
 - a new build script, proc-macro or `links` key, dependencies from git or a path, and a
   different publisher: dropping trusted publishing is HIGH; an account that never published
   the crate before is MEDIUM, a co-owner taking a turn LOW
 - dependencies the new version adds: turncoat picks the version Cargo would (semver, no
-  yanked), downloads it and reports what its build script and proc-macro run, like PyPI
-  (young crates keep full severity). A young crate named like one of the 1,000 most downloaded
+  yanked), downloads it and reports what its build script, proc-macro and startup code run,
+  like PyPI (young crates keep full severity). Call-time code is reported too when it sends
+  data to a hardcoded host, runs a file it wrote, or hides what it does (an established
+  crate's API client posting to its own service is MEDIUM). A dependency the crate's startup
+  code calls is checked as startup code. A young crate named like one of the 1,000 most downloaded
   (`proc-macro1` for `proc-macro2`, `rustdecimal` for `rust_decimal`) is HIGH, and one that
   isn't on crates.io is flagged
 - in lockfile mode (`Cargo.lock`): every updated crate gets the full diff, every newly locked
