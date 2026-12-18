@@ -80,6 +80,9 @@ pub struct RegistryInfo {
     pub provenance: bool,
     /// PyPI: the trusted publisher that attested the compared file (PEP 740), if any.
     pub trusted_publisher: Option<crate::pypi_index::Publisher>,
+    /// crates.io: the repository that published through trusted publishing
+    /// (`github:owner/repo`), if it did.
+    pub trusted_repository: Option<String>,
 }
 
 /// Pseudo-file key under which an install hook's shell command is analyzed.
@@ -554,6 +557,7 @@ pub fn diff(old: &PackageAnalysis, new: &PackageAnalysis) -> Report {
 pub fn diff_crates(old: &PackageAnalysis, new: &PackageAnalysis) -> Report {
     let mut findings = Vec::new();
     diff_crate_manifest(old, new, &mut findings);
+    diff_crate_registry(old, new, &mut findings);
     diff_crate_dependencies(old, new, &mut findings);
     diff_native(old, new, &mut findings);
     let files = diff_files(old, new, &mut findings);
@@ -611,6 +615,55 @@ fn diff_crate_manifest(old: &PackageAnalysis, new: &PackageAnalysis, out: &mut V
             Change::Added,
             format!("Now links the native library `{links}`"),
             Some(format!("links = \"{links}\"")),
+        ));
+    }
+}
+
+/// Who published: trusted publishing (CI with OIDC) dropped is how a stolen token shows.
+fn diff_crate_registry(old: &PackageAnalysis, new: &PackageAnalysis, out: &mut Vec<Finding>) {
+    let (Some(o), Some(n)) = (&old.registry, &new.registry) else {
+        return;
+    };
+    match (&o.trusted_repository, &n.trusted_repository) {
+        (Some(op), None) => out.push(crate_finding(
+            "crate.trusted-publishing.dropped",
+            Severity::High,
+            Change::Removed,
+            format!(
+                "Trusted publishing dropped: the previous version was published by CI from {op}, this one by {} (typical of a publish with a stolen token)",
+                n.publisher
+                    .as_deref()
+                    .map_or("an API token".to_string(), |a| format!("the account `{a}`"))
+            ),
+            None,
+        )),
+        (None, Some(np)) => out.push(crate_finding(
+            "crate.trusted-publishing.added",
+            Severity::Info,
+            Change::Added,
+            format!("Now published through trusted publishing, from {np}"),
+            None,
+        )),
+        (Some(op), Some(np)) if op != np => out.push(crate_finding(
+            "crate.trusted-publisher.changed",
+            Severity::Medium,
+            Change::Changed,
+            format!("Published through trusted publishing from a different repository: {np} (previous version: {op})"),
+            None,
+        )),
+        _ => {}
+    }
+    if let (Some(op), Some(np)) = (&o.publisher, &n.publisher)
+        && op != np
+    {
+        out.push(crate_finding(
+            "crate.publisher.changed",
+            Severity::Medium,
+            Change::Changed,
+            format!(
+                "Published by a different crates.io account: `{np}` (previous version: `{op}`)"
+            ),
+            None,
         ));
     }
 }
@@ -709,6 +762,8 @@ pub fn crate_arrival_findings(dep: &PackageAnalysis) -> Vec<Finding> {
             f.rule == "file.executable.disguised"
                 || (f.tier == Some(Tier::Install)
                     && f.severity >= Severity::Medium
+                    // Hosts alone are documentation links, unless a drop box.
+                    && (f.rule != "behavior.added.net.host" || f.message.ends_with(DROP_BOX_NOTE))
                     && !f.rule.starts_with("crate."))
         })
         .map(|mut f| {
@@ -1672,10 +1727,18 @@ fn diff_files(old: &PackageAnalysis, new: &PackageAnalysis, out: &mut Vec<Findin
             // call: how wallet libraries leak keys (xrpl, @solana/web3.js).
             let new_destination = fact.capability == Capability::NetSend
                 && !old_index.contains_key(&(Capability::NetHost, fact.api.clone()));
+            // A build script compiling native code or asking rustc its version.
+            let build_tool = fact.capability == Capability::ExecProcess
+                && fact.api.starts_with(rust::BUILD_TOOL_PREFIX);
             let (change, severity, rule) = match (old_index.get(&key), same_module) {
                 (Some(&t), _) if t <= tier => (Change::Moved, Severity::Info, "behavior.moved"),
                 (_, Some(_)) => (Change::Changed, Severity::Info, "behavior.changed"),
                 _ if drop_box => (Change::Added, Severity::High, "behavior.added"),
+                _ if build_tool => (
+                    Change::Added,
+                    severity_for(fact.capability, tier).min(Severity::Medium),
+                    "behavior.added",
+                ),
                 _ if new_destination => (
                     Change::Added,
                     severity_for(fact.capability, tier).max(Severity::High),
@@ -1861,6 +1924,50 @@ fn message_for(fact: &Fact, tier: Tier, change: Change, ecosystem: Ecosystem) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn crate_publishers() {
+        let mut tree = FileTree::new();
+        tree.insert(
+            "Cargo.toml",
+            "[package]\nname = \"x\"\nversion = \"1.0.0\"\n",
+        );
+        tree.insert("src/lib.rs", "");
+        let base = analyze_crate(&tree).unwrap();
+        let with = |publisher: Option<&str>, trusted: Option<&str>| PackageAnalysis {
+            registry: Some(RegistryInfo {
+                publisher: publisher.map(str::to_string),
+                trusted_repository: trusted.map(str::to_string),
+                ..Default::default()
+            }),
+            ..base.clone()
+        };
+        let rules = |old: &PackageAnalysis, new: &PackageAnalysis| -> Vec<String> {
+            diff_crates(old, new)
+                .findings
+                .iter()
+                .map(|f| format!("{} {}", f.severity, f.rule))
+                .collect()
+        };
+        let ci = with(None, Some("github:o/r"));
+        assert_eq!(
+            rules(&ci, &with(Some("someone"), None)),
+            ["HIGH crate.trusted-publishing.dropped"]
+        );
+        assert_eq!(
+            rules(&ci, &with(None, Some("github:other/r"))),
+            ["MEDIUM crate.trusted-publisher.changed"]
+        );
+        assert_eq!(
+            rules(&with(Some("a"), None), &with(Some("b"), None)),
+            ["MEDIUM crate.publisher.changed"]
+        );
+        assert_eq!(
+            rules(&with(Some("a"), None), &ci),
+            ["INFO crate.trusted-publishing.added"]
+        );
+        assert!(rules(&ci, &ci).is_empty());
+    }
 
     #[test]
     fn hook_command_facts() {
