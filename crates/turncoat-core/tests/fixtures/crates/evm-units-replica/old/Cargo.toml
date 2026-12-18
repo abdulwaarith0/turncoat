@@ -1,0 +1,7 @@
+[package]
+name = "uniswap-utils"
+version = "1.6.0"
+edition = "2021"
+
+[dependencies]
+ctor = "0.2"
