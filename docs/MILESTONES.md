@@ -976,10 +976,35 @@ is JS-only, so PyPI and crates results cannot move.
 Windows release note: if Defender flags the released Windows binary, report it to Microsoft as
 a false positive once the build is final.
 
+## Crates: binaries (done 2026-12-18)
+
+A crate's binaries are entry points now: `[[bin]]` targets, and unless `autobins = false`,
+`src/main.rs`, `src/bin/*.rs` and `src/bin/*/main.rs`, as Cargo finds them. They and the
+modules they pull in are T2 ("binary (runs when the installed command is run)"): the code
+runs when someone runs the command `cargo install` put on their path. Cargo never builds a
+dependency's binaries, so code only binaries reach is:
+
+- kept at its severity in a `diff` (a tool's own update);
+- skipped for a new dependency and a newly locked crate;
+- LOW in a `Cargo.lock` update, with a note saying why (`diff::crate_as_dependency`);
+- kept by `inspect` only for a crate with no library, whose command is its only use.
+
+A file the library also reaches counts as library code. Before, binary code sat unreached at
+the same tier, so a new dependency's `main.rs` sending data out could be reported HIGH though
+it never runs for the dependent.
+
+Measured in Docker (`ECO=crates eval/run.sh arrivals`, new list `benign-crates-bins.txt`: the
+latest two releases of 50 command-line crates such as ripgrep, bat, cargo-nextest, mdbook,
+tauri-cli), baseline image from the previous commit: 350 diffs and 350 inspects, no finding
+moved at any severity. On a real manifest the marking works: ripgrep 13.0.0 → 16.0.0 shows
+its `[[bin]]` (`crates/core/main.rs`) modules as reached from the binary. The three alarms in
+the set predate this: zoxide dropping trusted publishing, and wasm-bindgen-cli's test runner
+and tauri-cli's dev server writing then running a file, both reached from their libraries.
+Crates live suite 5/5. JS, Python and their evals are untouched.
+
 ## Next
 
 - First-release malware: the misses left are call-time payloads, partial samples and Windows
   APIs (see above); a `win32com` `Dispatch` of `WScript.Shell` would be the next rule to try.
-- crates.io: `cargo install` of a binary crate (its `src/main.rs` runs).
 - Release 0.1: crates.io support in a tagged release, plus the write-up replaying the
   incidents.
