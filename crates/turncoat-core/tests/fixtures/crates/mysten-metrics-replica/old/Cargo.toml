@@ -1,0 +1,4 @@
+[package]
+name = "sui-indexer-lite"
+version = "0.3.0"
+edition = "2021"
