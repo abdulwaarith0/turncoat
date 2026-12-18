@@ -878,11 +878,68 @@ Checks:
 - The 300-pair diff eval is unchanged: 0 HIGH, 9 MEDIUM, no pair moved.
 - npm, PyPI and crates live suites pass.
 
+## New npm and PyPI dependencies: import-time and call-time code (done 2026-12-18)
+
+The crate rules for new dependencies, carried to npm and PyPI and measured on their evals
+(`eval/harness_arrivals.py`: the 902 clean npm updates and 489 PyPI updates the Docker evals
+chose, each diffed, and each new version run through `turncoat inspect`).
+
+What a new npm or PyPI dependency is now checked for, besides what it runs on install:
+- **Call-time code** that sends data to a hardcoded host, starts a file it wrote, hides what it
+  does or contacts a drop box, loaded or not.
+- **Import-time code** when the new version's own import-time code loads it (`require('dep')`
+  at the top of a file; for PyPI, one of the dependency's top-level modules, read from its
+  files, imported outside a function).
+- **Age.** As for PyPI and crates, a package first published less than 90 days before keeps
+  full severity. npm's install version lists carry no dates, so the age comes from the full
+  version list, fetched only when it would change a finding. Established packages: a send is
+  MEDIUM (an API client posting to a host its manifest names gets a note saying so), import-time
+  code LOW; hidden code and a written-then-run file stay HIGH. npm install hooks are unchanged.
+
+What the first measurement showed, and the fixes:
+- Call-time sends in established packages: SDKs and front-end bundles posting to the services
+  they wrap (`api.openai.com`, `api.netlify.com`, `registry.npmjs.org`) took `inspect` from 12
+  to 33 npm packages with an alarm, and one update diff. Now MEDIUM on npm and PyPI; crates
+  keep HIGH (2 of 330, both handled by the own-service note).
+- Sends to `127.0.0.1` and test files nothing loads no longer count.
+- **References are not calls.** `t = window.fetch`, `promisify(cp.execFile)`,
+  `class S(socket.socket)` and annotations were import-time "network" or "process" facts. The
+  JS and Python analyzers now mark a function named but not called as a binding site; for a
+  package that arrives whole, only calls count at import time. A diff still treats them as
+  before (a release that starts binding `child_process` at import is news); only the evidence
+  line it shows can change, which turned a few INFO findings into "moved" ones.
+- Established import-time code, MEDIUM at first, showed up in 115 of 902 npm packages
+  (`Function('return this')`, bundlers' `require(name)`): now LOW.
+
+Results (before, after):
+
+| | npm (902) | PyPI (489) |
+|---|---|---|
+| update diffs with an alarm (HIGH+) | 8, 9 | 0, 0 |
+| update diffs whose worst finding is MEDIUM | 105, 104 | 30, 30 |
+| `inspect` with an alarm | 12, 14 | 0, 1 |
+| `inspect` whose worst finding is MEDIUM | 1, 20 | 2, 6 |
+
+- The new diff alarm: `@uipath/common@0.9.0`, 32 days old, added by `@uipath/project-packager`.
+  The JS analyzer assumes a class constructor running `reg query` runs at import, because a
+  `Proxy` handler that can construct it is set up then.
+- The new `inspect` alarms say what the code does: obfuscated code in `@nx/key` and
+  `@nx/enterprise-cloud`, a file written then run in `@automagik/genie`, and awscli's CodeDeploy
+  helper downloading and running the agent installer.
+- The 300-pair crates eval is unchanged (0 pairs moved).
+- Malware recall is unchanged: npm 1363/1368 at HIGH+, PyPI 28/28 (one more sample now also
+  shows a new dependency sending data out).
+
+Not caught yet: event-stream's `flatmap-stream` (2018). Its loader runs at import, but hides
+`require`, the decryption and `module._compile` behind hex-decoded names, and the JS analyzer
+sees nothing there.
+
 ## Next
 
 - First-release malware: the misses left are call-time payloads, partial samples and Windows
   APIs (see above); a `win32com` `Dispatch` of `WScript.Shell` would be the next rule to try.
-- crates.io: `cargo install` of a binary crate (its `src/main.rs` runs); the same call-time
-  listing and startup-call rule for new npm and PyPI dependencies, measured on their evals.
+- crates.io: `cargo install` of a binary crate (its `src/main.rs` runs).
+- JS: follow names decoded at run time (`require(e("2e2f..."))`, `new module.constructor` and a
+  computed `_compile`), so flatmap-stream's loader is seen.
 - Release 0.1: crates.io support in a tagged release, plus the write-up replaying the
   incidents.
