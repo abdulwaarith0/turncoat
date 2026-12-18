@@ -1,0 +1,6 @@
+[package]
+name = "tiny-derive"
+version = "1.0.1"
+edition = "2021"
+[lib]
+proc-macro = true
