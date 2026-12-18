@@ -1,8 +1,11 @@
 name: CI
 
+# Twice a day on main rather than on every push, to save Actions minutes; run it by hand
+# (`gh workflow run CI`) to check a push right away. Pull requests still run it.
 on:
-  push:
-    branches: [main]
+  schedule:
+    - cron: "0 6 * * *"
+    - cron: "0 18 * * *"
   pull_request:
   workflow_dispatch:
 
