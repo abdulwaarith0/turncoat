@@ -114,10 +114,12 @@ are listed:
   packages of the eval's clean updates, SDKs and front-end bundles post to the services they
   wrap (`api.openai.com` in an AI toolkit, `api.netlify.com` in a deployer) all the time. Across
   300 popular crates they don't, so there it stays HIGH.
-- Code that runs because the parent starts. For npm and PyPI: a dependency the new version's
-  import-time code loads (`require('dep')` at the top of a file, `import dep` outside a
-  function) has its import-time code checked too, since it runs as soon as the parent is
-  imported. Only calls count there: a function bound or referenced at import time
+- Code that runs because the parent starts. For npm: a dependency the new version's
+  import-time code loads (`require('dep')` at the top of a file) has its import-time code
+  checked too, since it runs as soon as the parent is imported. For PyPI only the strong
+  signals count there: on the first-release eval, all import-time code caught 92.3% of 1,805
+  malicious packages against 88.2%, but raised 41 of 489 popular projects taken as new (8.4%)
+  against 7 (typing-extensions' `eval`, urllib3's network setup, rich starting a process). Only calls count there: a function bound or referenced at import time
   (`promisify(cp.execFile)`, `t = window.fetch`) runs when called. That is how event-stream
   3.3.6 ran flatmap-stream (2018): its loader called `require` through another name with
   hex-decoded module and property names, and compiled the decrypted payload with
