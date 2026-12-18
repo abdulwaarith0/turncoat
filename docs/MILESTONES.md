@@ -694,15 +694,29 @@ files are unaffected: their facts stay T0 wherever they sit.
 
 | npm eval | Before | After |
 |---|---|---|
-| Malware detected at HIGH+ | 1366/1368 | 1357/1368 |
+| Malware detected at HIGH+ | 1366/1368 | 1357/1368 (1363 with the new-host rule below) |
 | Malware detected at MEDIUM+ | 1366/1368 | 1366/1368 |
 | Clean updates flagged HIGH+ | 14/902 (1.6%) | 8/902 (0.9%) |
 | Clean updates flagged MEDIUM+ | 119 | 113 |
 
 The nine samples now at MEDIUM put their payload in code that runs on call: xrpl 2.14.2 and
 4.2.1-4.2.4 and `@solana/web3.js` 1.95.7 send keys from wallet functions, `@memtensor`'s plugin
-spawns from a method. They are still reported; a call-time `net.send` to a new host staying HIGH
-would bring them back and was left for a later decision. Of the 8 clean updates still HIGH, four
+spawns from a method. They are still reported at MEDIUM. Measured next (owner: "measure the new-host option first"):
+data sent to a host the old version never named stays HIGH at any tier, like a drop-box host.
+"Never named" means no `net.host` fact for that host anywhere in the old package, so a library
+that already talked to its own API (kwami to elevenlabs.io, `@mastra/mcp-docs-server` to
+mastra.ai) is not re-flagged when it sends from somewhere new.
+
+| Eval | Without | With |
+|---|---|---|
+| npm malware at HIGH+ | 1357/1368 | 1363/1368 |
+| npm clean updates at HIGH+ | 8/902 | 8/902 |
+| PyPI malware at HIGH+ | 28/28 | 28/28 |
+| PyPI clean releases at HIGH+ | 0/489 | 0/489 |
+
+It brings back xrpl x5 and `@solana/web3.js`; `@memtensor` (a spawn, not a send) stays MEDIUM.
+Kept. The eval image's build step hit a Docker unpack error after tagging the image; a run of
+the image on a two-version test package confirmed it carried the new rule. Of the 8 clean updates still HIGH, four
 are real changes (provenance dropped three times, an install hook changed); the others are
 `@duckdb/duckdb-wasm`, `@seung-ju/openapi-generator`, `mcp-use` and xrpl 4.1.0 to 4.2.0.
 
