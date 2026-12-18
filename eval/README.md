@@ -1,6 +1,6 @@
 # Evaluation
 
-Two suites:
+The suites:
 
 - `benign-npm.txt`: 30 real version bumps of popular packages that must stay quiet. Runs in CI
   (`crates/turncoat-core/tests/regression_npm.rs`).
@@ -17,6 +17,12 @@ Two suites:
   the latest release of each of the 500 most-downloaded PyPI projects
   ([hugovk/top-pypi-packages](https://github.com/hugovk/top-pypi-packages)) against the release
   before it. Results go to `eval/results/RESULTS-pypi.md`.
+- **crates.io false alarms** (`harness_crates.py`, no malware involved, so it runs outside
+  Docker): the latest two releases of the 300 most downloaded crates
+  (`benign-crates-300.txt`), with new dependencies inspected. Results go to
+  `eval/results/RESULTS-crates.md`. `benign-crates.txt` (25 of them) runs in CI
+  (`crates/turncoat-core/tests/regression_crates.rs`).
+  `python -I eval/harness_crates.py eval/benign-crates-300.txt target/release/turncoat eval/results/results-crates.jsonl`
 
 ## Safety rules
 
