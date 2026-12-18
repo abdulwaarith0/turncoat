@@ -861,12 +861,23 @@ pub fn crate_arrival_findings(dep: &PackageAnalysis, age_days: Option<i64>) -> V
         .findings
         .into_iter()
         .filter(|f| {
+            let strong = f.message.ends_with(DROP_BOX_NOTE)
+                || matches!(
+                    f.rule.as_str(),
+                    "behavior.added.code.obfuscated"
+                        | "behavior.added.net.send"
+                        | "behavior.added.exec.dropped"
+                );
             f.rule == "file.executable.disguised"
-                || (f.tier == Some(Tier::Install)
+                // What runs as it arrives: built, or started with the program.
+                || (matches!(f.tier, Some(Tier::Install | Tier::Import))
                     && f.severity >= Severity::Medium
                     // Hosts alone are documentation links, unless a drop box.
                     && (f.rule != "behavior.added.net.host" || f.message.ends_with(DROP_BOX_NOTE))
                     && !f.rule.starts_with("crate."))
+                // Call-time code only when it is what stolen data or a dropped payload looks
+                // like (faster_log sent wallet keys from a library function).
+                || (f.tier == Some(Tier::Call) && strong)
         })
         .map(|mut f| {
             let strong = f.message.ends_with(DROP_BOX_NOTE)
@@ -877,7 +888,22 @@ pub fn crate_arrival_findings(dep: &PackageAnalysis, age_days: Option<i64>) -> V
                         | "behavior.added.net.send"
                         | "behavior.added.exec.dropped"
                 );
-            let cap = if young || strong {
+            // An established API client posting to its own service: bugsnag to
+            // notify.bugsnag.com. The host comes last in the message: `(host)`.
+            let own_service = !young
+                && f.tier == Some(Tier::Call)
+                && f.rule == "behavior.added.net.send"
+                && f.message
+                    .rsplit_once('(')
+                    .and_then(|(_, h)| h.strip_suffix(')'))
+                    .zip(dep.cargo.as_ref())
+                    .is_some_and(|(host, c)| c.names_host(host));
+            let cap = if own_service {
+                f.message.push_str(
+                    "; the host belongs to a service the crate's manifest names, as an API client's would",
+                );
+                Severity::Medium
+            } else if young || strong {
                 Severity::High
             } else {
                 Severity::Medium
@@ -891,9 +917,36 @@ pub fn crate_arrival_findings(dep: &PackageAnalysis, age_days: Option<i64>) -> V
 }
 
 /// [`crate_arrival_findings`] of a dependency the new version adds, as findings against the
-/// parent.
-pub fn new_crate_dependency_findings(dep: &PackageAnalysis, age_days: Option<i64>) -> Vec<Finding> {
-    let label = format!("`{}@{}`", dep.id.name, dep.id.version);
+/// parent. `started`: the parent's startup code (`#[ctor]`) calls into it, so its library code
+/// runs when any program using the parent starts (uniswap-utils calling evm-units).
+pub fn new_crate_dependency_findings(
+    dep: &PackageAnalysis,
+    age_days: Option<i64>,
+    started: bool,
+) -> Vec<Finding> {
+    let promoted;
+    let dep = if started {
+        let mut d = dep.clone();
+        for info in d.files.values_mut() {
+            if info.tier == Tier::Import
+                && let Some(a) = info.analysis.as_mut()
+            {
+                for fact in &mut a.facts {
+                    fact.deferred = false;
+                }
+            }
+        }
+        promoted = d;
+        &promoted
+    } else {
+        dep
+    };
+    let called = if started {
+        ", called by this crate's startup code"
+    } else {
+        ""
+    };
+    let label = format!("`{}@{}`{called}", dep.id.name, dep.id.version);
     let age = match age_days {
         Some(d) if d < YOUNG_DEPENDENCY_DAYS => format!(", first published {d} days before"),
         Some(_) => String::new(),
@@ -2100,13 +2153,17 @@ fn message_for(fact: &Fact, tier: Tier, change: Change, ecosystem: Ecosystem) ->
         (Tier::Import, _) => "Code that runs on import",
         (Tier::Call, _) => "Code",
     };
+    // A file written and then run (`write then exec`) need not have been made executable.
+    let does = match fact.capability {
+        Capability::ExecDropped if fact.api.starts_with("write") => "runs a file it wrote",
+        cap => verb(cap),
+    };
     match change {
         Change::Moved => format!(
-            "Moved here: {} ({}); the old version had this in another file",
-            verb(fact.capability),
+            "Moved here: {does} ({}); the old version had this in another file",
             fact.api
         ),
-        _ => format!("{when} now {} ({})", verb(fact.capability), fact.api),
+        _ => format!("{when} now {does} ({})", fact.api),
     }
 }
 
