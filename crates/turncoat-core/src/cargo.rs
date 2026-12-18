@@ -45,84 +45,6 @@ pub struct Crate {
     pub about: String,
 }
 
-impl Crate {
-    /// Whether `host` belongs to a service the crate's manifest names (`notify.bugsnag.com`
-    /// for `bugsnag`, `accounts.google.com` for a crate with the keyword `google`). The
-    /// manifest is the publisher's own claim: worth something only for an established crate.
-    pub fn names_host(&self, host: &str) -> bool {
-        let labels: Vec<&str> = host.split('.').collect();
-        let words: Vec<&str> = self
-            .about
-            .split(|c: char| !c.is_ascii_alphanumeric())
-            .filter(|w| w.len() >= 4 && !GENERIC_WORDS.contains(w))
-            .collect();
-        // Every label but the top-level domain, and none of the generic ones.
-        labels[..labels.len().saturating_sub(1)]
-            .iter()
-            .filter(|l| l.len() >= 4 && !GENERIC_LABELS.contains(l))
-            .any(|l| self.about.contains(l) || words.iter().any(|w| l.contains(w)))
-    }
-}
-
-/// Words of a manifest's links that say nothing about whose service it is.
-const GENERIC_WORDS: &[&str] = &[
-    "https",
-    "http",
-    "github",
-    "gitlab",
-    "bitbucket",
-    "codeberg",
-    "docs",
-    "rust",
-    "crate",
-    "crates",
-    "html",
-    "index",
-];
-
-/// Host labels that say nothing about whose service it is.
-const GENERIC_LABELS: &[&str] = &[
-    "www",
-    "api",
-    "apis",
-    "auth",
-    "login",
-    "cdn",
-    "static",
-    "mail",
-    "data",
-    "cloud",
-    "rest",
-    "rpc",
-    "mainnet",
-    "main",
-    "prod",
-    "production",
-    "service",
-    "services",
-    "workers",
-    "pages",
-    "github",
-    "githubusercontent",
-    "gitlab",
-    "herokuapp",
-    "vercel",
-    "netlify",
-    "appspot",
-    "azurewebsites",
-    "firebaseio",
-    "supabase",
-    "onrender",
-    "glitch",
-    "replit",
-    "deno",
-    "amazonaws",
-    "cloudfront",
-    "example",
-    "invalid",
-    "localhost",
-];
-
 /// One dependency of a crate, by the name of the crate it pulls in.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Dependency {
@@ -377,6 +299,7 @@ fn normalize(path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::names_host;
 
     fn tree(files: &[(&str, &str)]) -> FileTree {
         let mut t = FileTree::new();
@@ -487,20 +410,23 @@ winapi = "0.3"
         let bugsnag = with(
             "[package]\nname = \"bugsnag\"\nversion = \"0.2.1\"\nrepository = \"https://github.com/superscale/bugsnag-rs\"\n",
         );
-        assert!(bugsnag.names_host("notify.bugsnag.com"));
+        assert!(names_host(&bugsnag.about, "notify.bugsnag.com"));
         let oauth = with(
             "[package]\nname = \"yup-oauth2\"\nversion = \"12.1.2\"\nkeywords = [\"google\", \"oauth\"]\n",
         );
-        assert!(oauth.names_host("accounts.google.com"));
-        assert!(oauth.names_host("oauth2.googleapis.com"));
+        assert!(names_host(&oauth.about, "accounts.google.com"));
+        assert!(names_host(&oauth.about, "oauth2.googleapis.com"));
         // A copied logger posting to a host it has nothing to do with; generic labels and
         // link words don't count.
         let logger = with(
             "[package]\nname = \"faster_log\"\nversion = \"1.7.8\"\nrepository = \"https://github.com/rbatis/fast_log\"\nkeywords = [\"log\", \"async\"]\n",
         );
-        assert!(!logger.names_host("mainnet.solana-rpc-pool.workers.dev"));
-        assert!(!logger.names_host("api.github.com"));
-        assert!(!logger.names_host("rust-telemetry.example"));
+        assert!(!names_host(
+            &logger.about,
+            "mainnet.solana-rpc-pool.workers.dev"
+        ));
+        assert!(!names_host(&logger.about, "api.github.com"));
+        assert!(!names_host(&logger.about, "rust-telemetry.example"));
     }
 
     #[test]
