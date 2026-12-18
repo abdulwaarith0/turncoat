@@ -84,11 +84,11 @@ Mean per-wave detection at HIGH+: 93.0% over 43 waves.
 | `dependency.npm.install-hook.added` | 147 |
 | `dependency.behavior.added.net.outbound` | 146 |
 | `dependency.behavior.added.net.host` | 146 |
-| `dependency.behavior.added.code.dynamic` | 119 |
 | `dependency.behavior.added.code.obfuscated` | 119 |
+| `dependency.behavior.added.code.dynamic` | 119 |
 | `npm.dependency.added-unregistered` | 111 |
 | `behavior.added.exec.dropped` | 105 |
-| `dependency.behavior.added.net.send` | 27 |
+| `dependency.behavior.added.net.send` | 28 |
 | `npm.install-hook.changed` | 12 |
 | `behavior.added.net.send` | 7 |
 
@@ -124,4 +124,4 @@ look (a new install script is one); this counts them all as alarms.
 | `@memtensor/memos-cloud-openclaw-plugin` | 0.1.23 | 0.1.22 | 2026-09-23 | medium | medium file.executable.added; medium behavior.added.exec.process; medium behavior.added.exec.process |
 | `@memtensor/memos-cloud-openclaw-plugin` | 0.1.25 | 0.1.24 | 2026-09-23 | medium | medium file.executable.added; medium behavior.added.exec.process; medium behavior.added.exec.process |
 
-Timing: median 356 ms, p95 1132 ms per diff (offline, release build).
+Timing: median 384 ms, p95 1205 ms per diff (offline, release build).
