@@ -656,7 +656,17 @@ impl Registry {
         Ok((meta, tree))
     }
 
+    /// A `file://` URL (a registry laid out in a folder, for tests) is read from disk; a missing
+    /// file answers like a registry's 404.
     fn get(&self, url: &str, limit: u64, accept: Option<&str>) -> Result<Vec<u8>, Error> {
+        if let Some(path) = url.strip_prefix("file://") {
+            let bytes =
+                fs::read(path).map_err(|e| Error::Network(format!("GET {url}: 404 ({e})")))?;
+            if bytes.len() as u64 > limit {
+                return Err(Error::Network(format!("GET {url}: over {limit} bytes")));
+            }
+            return Ok(bytes);
+        }
         http_get(&self.agent, url, limit, accept)
     }
 }
