@@ -4,7 +4,7 @@
 //! didn't, and how automatically that code runs (install time, import time, or on call).
 //! It never executes the code it analyzes.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -423,6 +423,14 @@ fn inspect_new_crate_dependencies(
     let (Some(o), Some(n)) = (&old.cargo, &new.cargo) else {
         return Vec::new();
     };
+    // Crates the new version's startup code calls into (`evm_units::f()` in a `#[ctor]`).
+    let started: BTreeSet<String> = new
+        .files
+        .values()
+        .filter(|info| info.tier <= Tier::Import)
+        .filter_map(|info| info.analysis.as_ref())
+        .flat_map(|a| a.startup_calls.iter().cloned())
+        .collect();
     let added: Vec<(&String, &cargo::Dependency)> = n
         .deps
         .iter()
@@ -465,7 +473,8 @@ fn inspect_new_crate_dependencies(
                         snippet.clone(),
                     ));
                 }
-                out.extend(diff::new_crate_dependency_findings(&analysis, age));
+                let called = started.contains(&name.replace('-', "_"));
+                out.extend(diff::new_crate_dependency_findings(&analysis, age, called));
             }
             Err(Error::BadSpec(m)) if m.ends_with("is not on crates.io") => {
                 out.push(diff::crate_dependency_missing(name, snippet));
@@ -1203,7 +1212,7 @@ fn inspect_cargo_lock_change(change: &lockfile::LockChange, ctx: &CargoLockCtx<'
             match analyzed {
                 Ok(dep) => package
                     .findings
-                    .extend(diff::new_crate_dependency_findings(&dep, age)),
+                    .extend(diff::new_crate_dependency_findings(&dep, age, false)),
                 Err(e) => package.findings.push(finding(
                     "lockfile.package.not-inspected",
                     Severity::Low,
