@@ -108,7 +108,10 @@ What it checks today (npm):
   (`t = isHttps ? https : http`) and through the import graph from each entry point
 - requests that send program data to a host written into the code
   (`fetch('https://x.example/c', {headers: {k: seed}})`), and code that newly hides what it
-  does (obfuscator-generated names, code pushed out of view with whitespace)
+  does (obfuscator-generated names, code pushed out of view with whitespace, module and
+  property names decoded at run time: `r(e("2e2f..."))` with `r = require` and `e` a hex
+  decoder, as in flatmap-stream's loader)
+- source compiled into a module at run time (`new module.constructor`, `._compile(...)`)
 - dependencies the new version adds: turncoat resolves the version npm would install, downloads
   it (hash-checked like everything else) and reports what its install hooks run, one level deep;
   its import-time code too when the new version's own import-time code loads it; and, loaded or
