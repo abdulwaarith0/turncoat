@@ -1,0 +1,31 @@
+# Real crates.io releases that must stay quiet (no finding above the allowed severity).
+# Format: <name>@<old>..<new> [max-allowed-severity]  (default: low)
+# Picked 2026-12-18: the latest two stable, unyanked versions of popular crates, weighted
+# toward build scripts and proc-macros (rustc probes, pkg-config, native builds).
+# Any entry allowed above low must say why.
+
+serde@1.0.228..1.0.230
+serde_derive@1.0.228..1.0.230
+proc-macro2@1.0.106..1.0.107
+quote@1.0.46..1.0.47
+syn@3.0.9..3.0.10
+libc@0.2.190..0.2.191
+cc@1.14.0..1.15.0
+anyhow@1.0.104..1.0.105
+thiserror@2.0.20..2.0.21
+rustix@1.1.5..1.1.6
+getrandom@0.4.3..0.4.4
+rand@0.10.4..0.10.5
+regex@1.13.1..1.13.2
+clap@4.6.9..4.6.10
+hyper@1.13.0..1.13.1
+reqwest@0.13.4..0.13.5
+tokio@1.53.4..1.54.2
+openssl-sys@0.9.117..0.9.118
+ring@0.17.13..0.17.14
+zstd-sys@2.1.3+zstd.1.5.7..2.2.0+zstd.1.6.0
+libz-sys@1.1.32..1.1.33
+prost-build@0.14.5..0.14.6
+bindgen@0.73.1..0.73.2
+pyo3-build-config@0.29.3..0.30.1
+windows-targets@0.53.4..0.53.5
