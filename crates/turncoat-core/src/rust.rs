@@ -312,6 +312,48 @@ fn classify(path: &str) -> Option<(Capability, String)> {
     }
 }
 
+/// Programs a build script runs to compile native code or ask the toolchain about itself.
+/// `cargo` and `git` are not here: they can fetch and run other code.
+const BUILD_TOOLS: &[&str] = &[
+    "rustc",
+    "pkg-config",
+    "pkgconf",
+    "cc",
+    "c++",
+    "gcc",
+    "g++",
+    "clang",
+    "clang++",
+    "clang-cl",
+    "cl",
+    "link",
+    "lib",
+    "ar",
+    "llvm-ar",
+    "llvm-config",
+    "nasm",
+    "yasm",
+    "as",
+    "cmake",
+    "make",
+    "gmake",
+    "ninja",
+    "meson",
+    "xcrun",
+    "xcode-select",
+    "protoc",
+    "bindgen",
+    "swig",
+    "windres",
+    "rc",
+    "ml",
+    "ml64",
+    "armasm64",
+];
+
+/// API name of a process start that runs a build tool.
+pub const BUILD_TOOL_PREFIX: &str = "build tool: ";
+
 /// Methods that send a request's payload (reqwest, ureq, isahc, surf).
 const SEND_METHODS: &[&str] = &[
     "body",
@@ -345,11 +387,13 @@ const TEMPLATE_MACROS: &[&str] = &[
 // Detection
 // ---------------------------------------------------------------------------------------------
 
-/// One function body: where it first makes a file executable, and where it starts processes.
+/// One function body: where it first makes a file executable, where it starts processes, and
+/// whether it asks Cargo which compiler to run (`env::var("RUSTC")`).
 #[derive(Default)]
 struct Scope {
     chmod: Option<usize>,
     commands: Vec<usize>,
+    rustc_probe: bool,
 }
 
 struct Detector<'s> {
@@ -395,19 +439,47 @@ impl Detector<'_> {
         }
     }
 
-    fn classify_path(&mut self, path: &syn::Path, at: usize) {
+    fn classify_path(&mut self, path: &syn::Path, args: &Punctuated<Expr, Token![,]>, at: usize) {
         for full in self.names.resolve(path) {
             if let Some((cap, api)) = classify(&full) {
+                let api = match self.build_tool(&full, args) {
+                    Some(tool) => format!("{BUILD_TOOL_PREFIX}{tool}"),
+                    None => api,
+                };
                 self.push(cap, api, at);
                 return;
             }
         }
     }
 
-    fn function(&mut self, attrs: &[Attribute], walk: impl FnOnce(&mut Self)) {
+    /// The build tool a `Command::new(program)` runs: a known tool's name or path, or the
+    /// compiler Cargo names (`RUSTC`) in a function that asks for it.
+    fn build_tool(&self, path: &str, args: &Punctuated<Expr, Token![,]>) -> Option<String> {
+        if !path.ends_with("Command::new") {
+            return None;
+        }
+        let program = args.first()?;
+        if let Some(text) = string_literal(program) {
+            let base = text.rsplit(['/', '\\']).next().unwrap_or(&text);
+            let base = base.strip_suffix(".exe").unwrap_or(base);
+            return BUILD_TOOLS.contains(&base).then(|| base.to_string());
+        }
+        let text = self
+            .source
+            .get(program.span().byte_range())
+            .unwrap_or_default();
+        let probe = self.scopes.last().is_some_and(|s| s.rustc_probe);
+        (probe || text.to_ascii_lowercase().contains("rustc")).then(|| "rustc".to_string())
+    }
+
+    fn function(&mut self, attrs: &[Attribute], body: Span, walk: impl FnOnce(&mut Self)) {
         let saved = self.startup;
         self.startup = saved || attrs.iter().any(is_startup_attr);
-        self.scopes.push(Scope::default());
+        let text = self.source.get(body.byte_range()).unwrap_or_default();
+        self.scopes.push(Scope {
+            rustc_probe: text.contains("\"RUSTC"),
+            ..Scope::default()
+        });
         walk(self);
         let scope = self.scopes.pop().unwrap_or_default();
         self.startup = saved;
@@ -582,6 +654,19 @@ fn is_startup_section(attr: &Attribute) -> bool {
     })
 }
 
+/// `"text"` or `&"text"`.
+fn string_literal(expr: &Expr) -> Option<String> {
+    match expr {
+        Expr::Lit(l) => match &l.lit {
+            Lit::Str(s) => Some(s.value()),
+            _ => None,
+        },
+        Expr::Reference(r) => string_literal(&r.expr),
+        Expr::Paren(p) => string_literal(&p.expr),
+        _ => None,
+    }
+}
+
 /// The host of a literal URL (`"https://h/x"`, `&"..."`, `format!("https://h/{}", ..)`).
 fn literal_url_host(expr: &Expr) -> Option<String> {
     let text = match expr {
@@ -646,15 +731,17 @@ impl<'ast> Visit<'ast> for Detector<'_> {
     fn visit_attribute(&mut self, _: &'ast Attribute) {}
 
     fn visit_item_fn(&mut self, it: &'ast syn::ItemFn) {
-        self.function(&it.attrs, |s| visit::visit_item_fn(s, it));
+        self.function(&it.attrs, it.block.span(), |s| visit::visit_item_fn(s, it));
     }
 
     fn visit_impl_item_fn(&mut self, it: &'ast syn::ImplItemFn) {
-        self.function(&it.attrs, |s| visit::visit_impl_item_fn(s, it));
+        self.function(&it.attrs, it.block.span(), |s| {
+            visit::visit_impl_item_fn(s, it)
+        });
     }
 
     fn visit_trait_item_fn(&mut self, it: &'ast syn::TraitItemFn) {
-        self.function(&it.attrs, |s| visit::visit_trait_item_fn(s, it));
+        self.function(&it.attrs, it.span(), |s| visit::visit_trait_item_fn(s, it));
     }
 
     fn visit_item_static(&mut self, it: &'ast syn::ItemStatic) {
@@ -712,7 +799,7 @@ impl<'ast> Visit<'ast> for Detector<'_> {
     fn visit_expr_call(&mut self, it: &'ast ExprCall) {
         if let Expr::Path(p) = &*it.func {
             let at = Self::offset(p.path.span());
-            self.classify_path(&p.path, at);
+            self.classify_path(&p.path, &it.args, at);
             let last = p.path.segments.last().map(|s| s.ident.to_string());
             if matches!(last.as_deref(), Some("from_mode" | "chmod" | "fchmod"))
                 && it.args.iter().any(exec_mode)
@@ -906,6 +993,36 @@ mod tests {
         assert_eq!(
             a.imports.iter().collect::<Vec<_>>(),
             ["include:gen.rs", "mod:a", "mod:inline/b", "path:x/y.rs"]
+        );
+    }
+
+    #[test]
+    fn build_tools() {
+        let src = [
+            "use std::process::Command;",
+            "fn probe() -> String {",
+            "    let rustc = std::env::var_os(\"RUSTC\").unwrap();",
+            "    let wrapper = std::env::var_os(\"RUSTC_WRAPPER\");",
+            "    Command::new(wrapper.unwrap_or(rustc)).arg(\"--version\");",
+            "    Command::new(\"pkg-config\");",
+            "    Command::new(\"./tools/nasm/nasm.exe\");",
+            "    String::new()",
+            "}",
+            "fn other(cmd: &str) {",
+            "    Command::new(cmd);",
+            "    Command::new(\"cargo\").arg(\"install\");",
+            "}",
+        ]
+        .join("\n");
+        assert_eq!(
+            facts(&src),
+            [
+                "11 later exec.process std::process::Command",
+                "12 later exec.process std::process::Command",
+                "5 later exec.process build tool: rustc",
+                "6 later exec.process build tool: pkg-config",
+                "7 later exec.process build tool: nasm",
+            ]
         );
     }
 
