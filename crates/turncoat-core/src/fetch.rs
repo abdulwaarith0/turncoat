@@ -599,6 +599,56 @@ impl Registry {
         Ok(bytes)
     }
 
+    /// When a package and each of its versions were published, as days since 1970-01-01:
+    /// `created` plus one entry per version, from the full version list (the abbreviated one
+    /// npm serves for installs has no dates). Asked only when an age changes a finding, since
+    /// the full list of a much-published package runs to megabytes. Publish dates never change,
+    /// so the cached copy is used while it knows `version`.
+    pub fn publish_days(&self, name: &str, version: &str) -> Result<BTreeMap<String, i64>, Error> {
+        if !valid_name(name) {
+            return Err(Error::BadSpec(format!("invalid package name `{name}`")));
+        }
+        let url_name = name.replacen('/', "%2f", 1);
+        let cache_file = self.cache.as_ref().map(|c| {
+            c.join("npm")
+                .join("publish-days")
+                .join(format!("{url_name}.json"))
+        });
+        let cached: Option<BTreeMap<String, i64>> = cache_file
+            .as_deref()
+            .and_then(|p| fs::read(p).ok())
+            .and_then(|b| serde_json::from_slice(&b).ok());
+        if let Some(days) = &cached
+            && (days.contains_key(version) || self.offline)
+        {
+            return Ok(days.clone());
+        }
+        if self.offline {
+            return Err(Error::NotCached(format!("publish dates of {name}")));
+        }
+        let url = format!("{}/{url_name}", self.base);
+        let bytes = self.get(&url, MAX_PACKUMENT_BYTES, Some("application/json"))?;
+        let json: Value = serde_json::from_slice(&bytes)
+            .map_err(|e| Error::BadManifest(format!("registry version list for {name}: {e}")))?;
+        let days: BTreeMap<String, i64> = json
+            .get("time")
+            .and_then(Value::as_object)
+            .map(|m| {
+                m.iter()
+                    .filter_map(|(k, v)| {
+                        Some((k.clone(), crate::pypi_index::iso_day(v.as_str()?)?))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        if let Some(path) = &cache_file
+            && let Ok(b) = serde_json::to_vec(&days)
+        {
+            write_atomic(path, &b);
+        }
+        Ok(days)
+    }
+
     /// Metadata plus the unpacked package.
     pub fn fetch(&self, spec: &Spec, limits: Limits) -> Result<(VersionMeta, FileTree), Error> {
         let meta = self.version_meta(spec)?;
