@@ -621,6 +621,58 @@ impl syn::parse::Parse for BlockBody {
     }
 }
 
+/// Compiled only for the crate's own tests: `#[test]`, `#[bench]`, `#[tokio::test]`,
+/// `#[cfg(test)]`, `#[cfg(all(test, ...))]`. A crate depending on this one never builds it.
+fn is_test_only(attr: &Attribute) -> bool {
+    let path = attr.path();
+    if path
+        .segments
+        .last()
+        .is_some_and(|s| s.ident == "test" || s.ident == "bench")
+    {
+        return true;
+    }
+    if !path.is_ident("cfg") {
+        return false;
+    }
+    let Ok(list) = attr.meta.require_list() else {
+        return false;
+    };
+    let cond: String = list
+        .tokens
+        .to_string()
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    cond == "test"
+        || cond
+            .strip_prefix("all(")
+            .and_then(|r| r.strip_suffix(')'))
+            .is_some_and(|r| r.split(',').any(|c| c == "test"))
+}
+
+fn item_attrs(it: &syn::Item) -> &[Attribute] {
+    use syn::Item;
+    match it {
+        Item::Const(i) => &i.attrs,
+        Item::Enum(i) => &i.attrs,
+        Item::ExternCrate(i) => &i.attrs,
+        Item::Fn(i) => &i.attrs,
+        Item::ForeignMod(i) => &i.attrs,
+        Item::Impl(i) => &i.attrs,
+        Item::Macro(i) => &i.attrs,
+        Item::Mod(i) => &i.attrs,
+        Item::Static(i) => &i.attrs,
+        Item::Struct(i) => &i.attrs,
+        Item::Trait(i) => &i.attrs,
+        Item::TraitAlias(i) => &i.attrs,
+        Item::Type(i) => &i.attrs,
+        Item::Union(i) => &i.attrs,
+        Item::Use(i) => &i.attrs,
+        _ => &[],
+    }
+}
+
 /// `#[ctor]`, `#[ctor::ctor]`, `#[dtor]`: runs when the program starts (or exits).
 fn is_startup_attr(attr: &Attribute) -> bool {
     attr.path()
@@ -730,14 +782,24 @@ impl<'ast> Visit<'ast> for Detector<'_> {
     /// Attributes hold no code that runs; `///` docs are attributes whose URLs are prose.
     fn visit_attribute(&mut self, _: &'ast Attribute) {}
 
-    fn visit_item_fn(&mut self, it: &'ast syn::ItemFn) {
-        self.function(&it.attrs, it.block.span(), |s| visit::visit_item_fn(s, it));
+    /// Test-only items are skipped: never built into a program that uses the crate.
+    fn visit_item(&mut self, it: &'ast syn::Item) {
+        if !item_attrs(it).iter().any(is_test_only) {
+            visit::visit_item(self, it);
+        }
     }
 
     fn visit_impl_item_fn(&mut self, it: &'ast syn::ImplItemFn) {
+        if it.attrs.iter().any(is_test_only) {
+            return;
+        }
         self.function(&it.attrs, it.block.span(), |s| {
             visit::visit_impl_item_fn(s, it)
         });
+    }
+
+    fn visit_item_fn(&mut self, it: &'ast syn::ItemFn) {
+        self.function(&it.attrs, it.block.span(), |s| visit::visit_item_fn(s, it));
     }
 
     fn visit_trait_item_fn(&mut self, it: &'ast syn::TraitItemFn) {
@@ -983,6 +1045,36 @@ mod tests {
                 "8 later exec.process std::process::Command",
             ]
         );
+    }
+
+    #[test]
+    fn test_only_code_is_skipped() {
+        let a = analyze(
+            r#"
+use std::process::Command;
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn spawns() { std::process::Command::new("sh").status().unwrap(); }
+}
+#[cfg(test)]
+mod more;
+#[cfg(all(test, unix))]
+fn helper() { Command::new("a").status().unwrap(); }
+#[tokio::test]
+async fn t() { Command::new("b").status().unwrap(); }
+struct S;
+impl S {
+    #[cfg(test)]
+    fn probe() { Command::new("c").status().unwrap(); }
+}
+#[cfg(not(test))]
+fn real() { Command::new("d").status().unwrap(); }
+"#,
+        );
+        let lines: Vec<u32> = a.facts.iter().map(|f| f.line).collect();
+        assert_eq!(lines, [20], "{:#?}", a.facts);
+        assert!(a.imports.is_empty(), "{:?}", a.imports);
     }
 
     #[test]
