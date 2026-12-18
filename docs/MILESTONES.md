@@ -839,11 +839,50 @@ them new, in 5.2 s. Three are MEDIUM:
 - No public malicious-crate corpus exists, because crates.io deletes them. Recall rests on
   replicas of published incidents (arrayref, rustdecimal) rather than samples.
 
+## Crate incident replicas (done 2026-12-18)
+
+Inert copies of published crates.io incidents, from the Rust blog, Socket and RustSec write-ups,
+served from the throwaway test registry with realistic ages. Each was first run against the
+code as it was, to see what it missed.
+
+| Incident | What the payload did | Before | Now |
+|---|---|---|---|
+| arrayref / proc-macro1 (2026) | look-alike dependency's build script fetches and runs a binary | caught | HIGH look-alike, process, `exec.dropped` |
+| rustdecimal (2022) | look-alike of `rust_decimal`; payload in `Decimal::new`, on call | caught by name | HIGH look-alike |
+| faster_log (2025) | 120-day-old copy of a logger; log packer posts key-shaped strings to a `const` URL | missed: call-time code of new dependencies was not listed, and a URL in a `const` was not seen | HIGH `net.send` (call time) |
+| evm-units + uniswap-utils (2025) | evm-units decodes a URL, downloads a script, writes it and runs `nohup bash <file>`; uniswap-utils calls it from a `#[ctor]` | missed: no chmod, and the `#[ctor]` called another crate | HIGH at program start: network, process, write-then-run; newly locked alone: HIGH write-then-run |
+| mysten-metrics (2026), 2023 Telegram crates | build script posts OS, user and home directory to a hardcoded host | caught | HIGH build-time `net.send` |
+
+What changed:
+- **Write-then-run.** A file a function writes (`fs::write`, `File::create`) and then runs, itself
+  or through a shell or script host (`sh`, `bash`, `nohup`, `osascript`, `powershell`, ...), is
+  `exec.dropped`. A build script compiling a C file it wrote is not.
+- **String constants.** `post(ENDPOINT)` with `const ENDPOINT: &str = "https://.."` counts as a
+  hardcoded host.
+- **Startup calls.** A `#[ctor]` calling `other_crate::f()` makes a new dependency of that name
+  run at program start: its library code is checked as startup code.
+- **New dependencies.** Startup code (T1) counts; it had been dropped with the rest of the
+  library. Call-time sends, write-then-run and hidden code are listed.
+- **Own-service allowance.** The call-time listing first flagged two of 330 honest crates HIGH:
+  bugsnag (to `notify.bugsnag.com`) and yup-oauth2 (to `accounts.google.com`). An established
+  crate sending to a host its manifest names (name, keywords, repository, homepage) is now
+  MEDIUM. Young crates get no allowance, since the manifest is the publisher's claim.
+- **Rust 2015.** signal-hook-registry's `type Action = Fn(&siginfo_t) + Send + Sync;` (no
+  `dyn`) failed to parse with syn 3. When parsing fails, turncoat retries with `dyn` added in
+  type positions.
+
+Checks:
+- `inspect` on the 300 popular crates plus 30 API clients (GitHub, Sentry, Stripe, Telegram,
+  Slack, OpenAI, AWS and others): 0 HIGH. The MEDIUMs are the 20 build-script processes
+  already there, plus bugsnag and yup-oauth2.
+- The 300-pair diff eval is unchanged: 0 HIGH, 9 MEDIUM, no pair moved.
+- npm, PyPI and crates live suites pass.
+
 ## Next
 
 - First-release malware: the misses left are call-time payloads, partial samples and Windows
   APIs (see above); a `win32com` `Dispatch` of `WScript.Shell` would be the next rule to try.
-- crates.io: replicas of more published incidents (the 2025 `faster_log`/`async_println` key
-  stealers, `evm-units`), and `cargo install` of a binary crate (its `src/main.rs` runs).
+- crates.io: `cargo install` of a binary crate (its `src/main.rs` runs); the same call-time
+  listing and startup-call rule for new npm and PyPI dependencies, measured on their evals.
 - Release 0.1: crates.io support in a tagged release, plus the write-up replaying the
   incidents.
