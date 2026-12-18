@@ -1458,10 +1458,19 @@ fn diff_files(old: &PackageAnalysis, new: &PackageAnalysis, out: &mut Vec<Findin
                 .and_then(|m| old_families.get(&(fact.capability, m.to_string())))
                 .filter(|(t, _)| *t <= tier);
             let drop_box = fact.capability == Capability::NetHost && is_drop_box(&fact.api);
+            // Data sent to a host the old version never named, even from code that runs only on
+            // call: how wallet libraries leak keys (xrpl, @solana/web3.js).
+            let new_destination = fact.capability == Capability::NetSend
+                && !old_index.contains_key(&(Capability::NetHost, fact.api.clone()));
             let (change, severity, rule) = match (old_index.get(&key), same_module) {
                 (Some(&t), _) if t <= tier => (Change::Moved, Severity::Info, "behavior.moved"),
                 (_, Some(_)) => (Change::Changed, Severity::Info, "behavior.changed"),
                 _ if drop_box => (Change::Added, Severity::High, "behavior.added"),
+                _ if new_destination => (
+                    Change::Added,
+                    severity_for(fact.capability, tier).max(Severity::High),
+                    "behavior.added",
+                ),
                 _ => (
                     Change::Added,
                     severity_for(fact.capability, tier),
