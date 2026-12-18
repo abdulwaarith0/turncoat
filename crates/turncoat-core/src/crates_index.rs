@@ -3,7 +3,8 @@
 //! web API. Everything is cached; `--offline` reads only the cache.
 //!
 //! Endpoints can be moved with `TURNCOAT_CRATES_INDEX_URL`, `TURNCOAT_CRATES_DL_URL` and
-//! `TURNCOAT_CRATES_API_URL` (a mirror, or a test server).
+//! `TURNCOAT_CRATES_API_URL` (a mirror, or a test server). A `file://` URL reads a directory
+//! laid out the same way.
 
 use std::fs;
 use std::path::PathBuf;
@@ -179,6 +180,10 @@ impl Index {
         fresh: bool,
         what: &str,
     ) -> Result<Vec<u8>, Error> {
+        if let Some(path) = url.strip_prefix("file://") {
+            return fs::read(path)
+                .map_err(|_| Error::BadSpec(format!("{what} is not on crates.io")));
+        }
         if (!fresh || self.offline)
             && let Some(b) = cache.as_deref().and_then(|p| fs::read(p).ok())
         {
@@ -264,12 +269,38 @@ impl Index {
             "{}/{}/{}-{}.crate",
             self.dl, entry.name, entry.name, entry.vers
         );
-        let bytes = http_get(&self.agent, &url, MAX_CRATE_BYTES, None)?;
+        let bytes = match url.strip_prefix("file://") {
+            Some(path) => fs::read(path).map_err(|e| Error::io(std::path::Path::new(path), e))?,
+            None => http_get(&self.agent, &url, MAX_CRATE_BYTES, None)?,
+        };
         verify(&bytes)?;
         if let Some(path) = &cache {
             write_atomic(path, &bytes);
         }
         Ok(bytes)
+    }
+
+    /// The newest version a requirement allows, as Cargo picks it: no yanked versions, and
+    /// pre-releases only when the requirement names one.
+    pub fn resolve(&self, name: &str, requirement: &str) -> Result<Option<IndexEntry>, Error> {
+        let req = semver::VersionReq::parse(requirement).map_err(|e| {
+            Error::BadSpec(format!(
+                "can't read the version requirement `{requirement}`: {e}"
+            ))
+        })?;
+        let pick = |entries: Vec<IndexEntry>| {
+            entries
+                .into_iter()
+                .filter(|e| !e.yanked)
+                .filter_map(|e| Some((semver::Version::parse(&e.vers).ok()?, e)))
+                .filter(|(v, _)| req.matches(v))
+                .max_by(|(a, _), (b, _)| a.cmp(b))
+                .map(|(_, e)| e)
+        };
+        match pick(self.versions(name, false)?) {
+            Some(e) => Ok(Some(e)),
+            None => Ok(pick(self.versions(name, true)?)),
+        }
     }
 
     /// Who published a version. Cached: it never changes.
@@ -290,6 +321,54 @@ impl Index {
                 format!("{}:{place}", t.provider)
             }),
         })
+    }
+}
+
+/// The day a crate was first published, in days since 1970-01-01. `Some(None)`: before the
+/// index recorded publish times (2025), so long established.
+pub fn first_published_day(entries: &[IndexEntry]) -> Option<Option<i64>> {
+    let first = entries.first()?;
+    Some(
+        first
+            .pubtime
+            .as_deref()
+            .and_then(crate::pypi_index::iso_day),
+    )
+}
+
+/// Popular crates by downloads (crates.io, 2026-12-18), for spotting look-alike names.
+const POPULAR: &str = include_str!("../data/popular-crates.txt");
+
+/// The popular crate `name` imitates: one edit away (`proc-macro1` for `proc-macro2`), or the
+/// same once `-` and `_` are dropped (`serdejson`), without being that crate.
+pub fn look_alike(name: &str) -> Option<&'static str> {
+    let n = normalize_name(name);
+    let squash = |s: &str| s.replace('-', "");
+    let popular = || POPULAR.lines().map(str::trim).filter(|l| !l.is_empty());
+    if popular().any(|p| normalize_name(p) == n) {
+        return None;
+    }
+    popular().find(|p| {
+        let p_norm = normalize_name(p);
+        squash(&p_norm) == squash(&n) || (p_norm.len() >= 4 && one_edit(&p_norm, &n))
+    })
+}
+
+/// Exactly one insertion, deletion, substitution or swap of neighbors apart.
+fn one_edit(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    if a == b || a.len().abs_diff(b.len()) > 1 {
+        return false;
+    }
+    let prefix = a.iter().zip(b).take_while(|(x, y)| x == y).count();
+    let (ra, rb) = (&a[prefix..], &b[prefix..]);
+    match ra.len().cmp(&rb.len()) {
+        std::cmp::Ordering::Equal => {
+            ra[1..] == rb[1..]
+                || (ra.len() >= 2 && ra[0] == rb[1] && ra[1] == rb[0] && ra[2..] == rb[2..])
+        }
+        std::cmp::Ordering::Greater => ra[1..] == *rb,
+        std::cmp::Ordering::Less => *ra == rb[1..],
     }
 }
 
@@ -316,5 +395,19 @@ mod tests {
         assert_eq!(index_path("syn"), "3/s/syn");
         assert_eq!(index_path("Serde_JSON"), "se/rd/serde_json");
         assert_eq!(normalize_name("Serde_JSON"), "serde-json");
+    }
+
+    #[test]
+    fn look_alikes() {
+        assert_eq!(look_alike("proc-macro1"), Some("proc-macro2"));
+        assert_eq!(look_alike("proc_macro3"), Some("proc-macro2"));
+        assert_eq!(look_alike("serdejson"), Some("serde_json"));
+        assert_eq!(look_alike("tokioo"), Some("tokio"));
+        assert_eq!(look_alike("lazy_statci"), Some("lazy_static"));
+        // The real crates, and names that are simply different.
+        assert_eq!(look_alike("proc-macro2"), None);
+        assert_eq!(look_alike("Serde_Json"), None);
+        assert_eq!(look_alike("arrayref"), None);
+        assert_eq!(look_alike("my-own-crate"), None);
     }
 }
