@@ -78,12 +78,12 @@ turncoat lock --base main uv.lock
 turncoat lock --base main Cargo.lock
 
 # One package on its own, as if it were a new dependency: what it runs as it arrives
-# (install hooks, setup.py, .pth files, build scripts, proc-macros), to vet a package before
-# adding it:
+# (install hooks, setup.py, .pth files, build scripts, proc-macros) and once loaded, to vet a
+# package before adding it:
 turncoat inspect pypi:somepkg@1.0.0
 turncoat inspect npm:somepkg@1.0.0
 turncoat inspect crates:somecrate@1.0.0
-turncoat inspect --strict pypi:setuptools@75.6.0   # full severity, even for established projects
+turncoat inspect --strict pypi:setuptools@75.6.0   # full severity, even for established packages
 
 Options:
   --format terminal|json|markdown|sarif
@@ -111,11 +111,17 @@ What it checks today (npm):
   does (obfuscator-generated names, code pushed out of view with whitespace)
 - dependencies the new version adds: turncoat resolves the version npm would install, downloads
   it (hash-checked like everything else) and reports what its install hooks run, one level deep;
-  a new dependency npm has taken down as malware is flagged on its own
+  its import-time code too when the new version's own import-time code loads it; and, loaded or
+  not, code that sends data to a hardcoded host, starts a file it wrote, hides what it does or
+  contacts a drop box. Past install time, a package first published less than 90 days before
+  keeps full severity; for an established one, import-time code is LOW and a send MEDIUM, while
+  hidden code and a file it wrote and started stay HIGH. A new dependency npm has taken down as
+  malware is flagged on its own
 - dependencies that skip the registry (git, URLs), or swap in another package under an alias
 - a different publishing account, and a dropped provenance attestation
 - in lockfile mode: every updated package gets the full diff above, every newly installed one
-  is checked for what it runs on install, and the lockfile itself is checked: an `integrity`
+  is checked like a new dependency (nothing says what loads it, so its import-time code counts
+  only for the strong signals), and the lockfile itself is checked: an `integrity`
   that differs from what the registry serves, a version whose `integrity` changed without a
   version change, and pinned versions the registry no longer serves (removed or taken down)
 
@@ -142,10 +148,11 @@ What it checks today (PyPI):
   no longer serves. Packages from git, URLs, paths or other indexes are listed, not inspected
 - dependencies the new version adds: turncoat picks the release pip would install (PEP 440,
   skipping yanked and pre-releases), downloads it (sha256-checked) and reports what it runs
-  without being imported (`.pth` files, `sitecustomize`, an sdist's `setup.py`), one level deep.
-  A project first published less than 90 days before the release keeps full severity; an
-  established one is MEDIUM at most unless it hides code, sends data out or starts a file it
-  made executable. A new dependency that isn't on PyPI at all is flagged on its own
+  without being imported (`.pth` files, `sitecustomize`, an sdist's `setup.py`), one level deep,
+  plus the same import-time and call-time code as for npm. A project first published less than
+  90 days before the release keeps full severity; an established one is MEDIUM at most unless it
+  hides code, starts a file it made executable or sends data out as it installs. A new
+  dependency that isn't on PyPI at all is flagged on its own
 What it checks today (crates.io):
 
 - code that runs when the crate is compiled: the build script (`build.rs`, or `package.build`)
