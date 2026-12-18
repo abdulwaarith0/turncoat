@@ -25,13 +25,16 @@ The suites:
   `python -I eval/harness_crates.py eval/benign-crates-300.txt target/release/turncoat eval/results/results-crates.jsonl`
 - **Arriving packages** (`harness_arrivals.py`, no malware involved, so it runs outside Docker):
   the clean updates the npm and PyPI evals chose (`results/benign.jsonl`,
-  `results/benign-pypi.jsonl`), each diffed with its new dependencies inspected, and each new
-  version run through `turncoat inspect`, as a project vetting it would. It measures what new
-  dependencies' import-time and call-time code adds.
+  `results/benign-pypi.jsonl`), or a pairs list (`name@old..new` per line, such as
+  `benign-crates-300.txt` and the 50 command-line crates in `benign-crates-bins.txt`), each
+  diffed with its new dependencies inspected, and each new version run through
+  `turncoat inspect`, as a project vetting it would. It measures what new dependencies'
+  import-time and call-time code adds.
   `python -I eval/harness_arrivals.py target/release/turncoat arrivals-npm.jsonl npm eval/results/benign.jsonl`
   In Docker, on the Linux build: `eval/run.sh arrivals [label]` (network on, clean packages
-  only) writes `results/arrivals-npm[-label].jsonl`; `IMAGE=<tag>` picks another image, such as
-  one built from an earlier commit to compare against.
+  only) writes `results/arrivals-npm[-label].jsonl`; `ECO=crates` runs both crates lists
+  instead (`arrivals-crates[-label].jsonl`); `IMAGE=<tag>` picks another image, such as one
+  built from an earlier commit to compare against.
 
 ## Safety rules
 
