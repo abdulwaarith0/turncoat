@@ -930,16 +930,56 @@ Results (before, after):
 - Malware recall is unchanged: npm 1363/1368 at HIGH+, PyPI 28/28 (one more sample now also
   shows a new dependency sending data out).
 
-Not caught yet: event-stream's `flatmap-stream` (2018). Its loader runs at import, but hides
-`require`, the decryption and `module._compile` behind hex-decoded names, and the JS analyzer
-sees nothing there.
+Not caught yet at the time: event-stream's `flatmap-stream` (2018). Its loader runs at import,
+but hides `require`, the decryption and `module._compile` behind hex-decoded names, and the JS
+analyzer saw nothing there. Fixed in the next section.
+
+## JS: names decoded at run time (done 2026-12-18)
+
+flatmap-stream's loader is now seen. Three rules in the JS analyzer:
+
+- Copies of `require` (`var r = require`, `r = require`): calls through them load modules like
+  `require` itself. A literal argument is an import; anything else is `require(<non-literal>)`.
+- Names decoded at run time: a value from `Buffer.from(x, 'hex' | 'base64' | 'base64url')`
+  (and its `.toString()`), global `atob`, `String.fromCharCode` of number literals, or a local
+  function whose body only returns one of those. Used as a module name or a computed property
+  key, it is `code.obfuscated` ("names decoded at runtime"). `String.fromCharCode(ch)` of a
+  variable is left alone: in the first run jsep's `binary_ops[String.fromCharCode(ch)]`
+  lookup, bundled into many clean packages, raised 28 such findings and 16 new false inspect
+  alarms.
+- Compiling a module from source: `new module.constructor` and a call to `._compile(...)` are
+  `code.dynamic`.
+
+The npm registry client now reads `file://` URLs, so a test can serve a throwaway registry.
+`tests/fixtures/npm/event-stream-replica` keeps the loader's structure with placeholder data
+(inert: no payload, key or host). `diff` of event-stream 3.3.5 → 3.3.6 with new dependencies on
+reports flatmap-stream HIGH: hidden names and two dynamic-code findings at T1, in a dependency
+first published 3 days before and loaded by event-stream's import-time code. Before, it
+reported nothing there.
+
+Measured in Docker on the Linux build (`eval/run.sh arrivals`, new this round: Windows
+Defender's ML classifier flagged the Windows build with these strings as `Bearfoos.A!ml` and
+removed the copy, so the clean-package runs moved into the eval container), baseline image
+built from the previous commit:
+
+| 902 clean npm updates | before | after |
+|---|---|---|
+| diff alarms (HIGH+) | 9 | 9 |
+| diff MEDIUM | 104 | 104 |
+| inspect alarms (HIGH+) | 14 | 14 |
+| inspect MEDIUM | 20 | 20 |
+
+One INFO finding moved. Malware recall is unchanged (npm 1363/1368 at HIGH+); the new rules
+fire on none of the 1368 samples, which are mostly install-time code already caught. The change
+is JS-only, so PyPI and crates results cannot move.
+
+Windows release note: if Defender flags the released Windows binary, report it to Microsoft as
+a false positive once the build is final.
 
 ## Next
 
 - First-release malware: the misses left are call-time payloads, partial samples and Windows
   APIs (see above); a `win32com` `Dispatch` of `WScript.Shell` would be the next rule to try.
 - crates.io: `cargo install` of a binary crate (its `src/main.rs` runs).
-- JS: follow names decoded at run time (`require(e("2e2f..."))`, `new module.constructor` and a
-  computed `_compile`), so flatmap-stream's loader is seen.
 - Release 0.1: crates.io support in a tagged release, plus the write-up replaying the
   incidents.
