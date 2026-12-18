@@ -56,12 +56,19 @@ case "${1:-}" in
     docker run "${hardened[@]}" --network none -v "$RESULTS:/out" "$IMAGE" report
     ;;
   arrivals)
-    # Network on: clean registry versions only (the benign phase's pairs), each diffed and
-    # inspected. Opens no sample. Optional label: results go to arrivals-npm[-label].jsonl.
+    # Network on: clean registry versions only, each diffed and inspected. Opens no sample.
+    # ECO=npm (default: the benign phase's pairs) or crates (the 300 popular crates and the
+    # command-line crates). Optional label: results go to arrivals-<eco>[-label].jsonl.
+    eco="${ECO:-npm}"
+    case "$eco" in
+      npm) pairs=(/out/benign.jsonl) ;;
+      crates) pairs=(/opt/eval/benign-crates-300.txt /opt/eval/benign-crates-bins.txt) ;;
+      *) echo "ECO must be npm or crates" >&2; exit 2 ;;
+    esac
     docker run "${hardened[@]}" -v "$VOLUME:/data" -v "$RESULTS:/out" \
       -e TURNCOAT_CACHE=/data/arrivals-cache -e THREADS="${THREADS:-4}" \
       --entrypoint python3 "$IMAGE" /opt/eval/harness_arrivals.py \
-      turncoat "/out/arrivals-npm${2:+-$2}.jsonl" npm /out/benign.jsonl
+      turncoat "/out/arrivals-$eco${2:+-$2}.jsonl" "$eco" "${pairs[@]}"
     ;;
   pypi-fetch)
     # Network on: the encrypted PyPI samples and the clean baselines. Opens no sample.
