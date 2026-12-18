@@ -1002,9 +1002,57 @@ the set predate this: zoxide dropping trusted publishing, and wasm-bindgen-cli's
 and tauri-cli's dev server writing then running a file, both reached from their libraries.
 Crates live suite 5/5. JS, Python and their evals are untouched.
 
+## PyPI first-release malware: Windows APIs, evaluated names, import-time cost (done 2026-12-18)
+
+Planned as a Windows-API rule (`win32com` `Dispatch` of `WScript.Shell`). A structure-only probe
+(`ast` names and call names, run offline in the eval container; no sample text printed) found
+that no miss used `WScript.Shell`. The real Windows signal, `CryptUnprotectData` (Windows
+DPAPI, how stealers decrypt a browser's saved passwords and cookies) in 5 samples, was already
+caught: the first-release eval hadn't been rerun since the morning's call-time checks, and those
+5 now show HIGH for the data they send. The 6 misses still touching Windows APIs only copy
+harmless library code (a colorama-like console helper, Flask's `DispatchingJinjaLoader`,
+requests reading proxy settings from the registry, boto's `GetObject` classes). No Windows rule
+was added: it would catch nothing more, and clean tools such as yt-dlp decrypt cookies the
+same way.
+
+Rerunning the eval showed two things:
+
+- **One obfuscator template is 57 of the 197 misses.** A package `__init__.py` (about 150 KB)
+  opens with `_____ = eval("eval")`, rebuilds other builtins through that alias, and runs a
+  base64 payload. `eval` of a string literal was skipped on purpose (`eval('__IPYTHON__')` is a
+  normal check), so turncoat saw nothing in the file. Now `eval("name")` evaluates to that
+  name for alias tracking (`static_path`), and evaluating the name of a code-running builtin
+  (`eval`, `exec`, `compile`, `execfile`, `__import__`, `getattr`, `globals`, `__builtins__`)
+  is `code.obfuscated` ("builtin fetched by evaluating its name"). 58 more samples caught, no
+  clean project raised.
+- **The morning's PyPI import-time change had a cost it wasn't measured for.** `inspect` (and a
+  new dependency the parent loads at start) counted all of a young PyPI package's import-time
+  code. The eval's clean side, the latest release of the 489 most downloaded projects taken as
+  new (`inspect --strict`), went from 2 to 41 HIGH: `eval` in typing-extensions, network setup
+  in urllib3, a process in rich, and the like, the reason v0.0.2 had left import-time code out
+  of `inspect`. Owner's choice: for PyPI, import-time code counts only for the strong signals
+  (sends data to a hardcoded host, starts a file it wrote, hides code, a drop box). npm keeps
+  counting import-time code of dependencies the parent loads: its eval didn't show this cost.
+
+| First-release eval | Malware HIGH+ (1,805) | Popular projects as new HIGH+ (489) |
+|---|---|---|
+| v0.0.2 | 1365 (75.6%) | 2 (0.4%) |
+| Morning's call-time and import-time checks | 1608 (89.1%) | 41 (8.4%) |
+| + evaluated builtin names | 1666 (92.3%) | 41 (8.4%) |
+| + PyPI import-time strong signals only (kept) | **1592 (88.2%)** | **7 (1.4%)** |
+
+By year now: 2022 77.2%, 2023 96.6%, 2024 84.8%, 2025 71.9%, 2026 63.9%. The 7 clean: coverage
+and setuptools (`.pth` files, as before), awscli's CodeDeploy helper (downloads and runs the
+agent installer), and pygments, fsspec, ipython and textual sending data to a fixed host from
+call-time code (raised only for a package taken as new; established packages' sends are
+MEDIUM). PyPI compromised releases stay 28/28; the 489 clean PyPI updates are unchanged.
+npm and crates are untouched (Python-only change).
+
 ## Next
 
-- First-release malware: the misses left are call-time payloads, partial samples and Windows
-  APIs (see above); a `win32com` `Dispatch` of `WScript.Shell` would be the next rule to try.
+- First-release malware: 213 misses left (11.8%); per the probes, mostly partial samples
+  (2022) and import-time code that isn't a strong signal.
+- PyPI call-time sends in young packages: pygments, fsspec, ipython and textual are HIGH when
+  taken as new; worth a look at what they send.
 - Release 0.1: crates.io support in a tagged release, plus the write-up replaying the
   incidents.
