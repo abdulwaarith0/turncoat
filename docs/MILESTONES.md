@@ -725,7 +725,125 @@ eval median and made axios 1.13.6 to 1.14.0 a new HIGH (its adapter table counte
 The single walk fixes both. Timed head to head against the previous build on five large clean
 packages, the cost is 0-10%.
 
+## M5: crates.io (done 2026-12-18)
+
+### What was built
+
+- `crates:name@version` and `crates:name@old..new` specs. `.crate` files come from
+  static.crates.io, checked against the sparse index's sha256. The index also gives yanked
+  flags and publish times. The API gives the publisher and trusted publishing.
+- A Rust analyzer on `syn`:
+  - processes, network, dynamic loading, data sent to a literal host, and `exec.dropped`
+    (chmod, then start)
+  - macro bodies parsed as expressions, items or statements
+  - doc comments and `quote!` templates ignored
+  - `mod`, `#[path]` and `include!` as import edges
+- Tiers:
+  - The build script and a proc-macro library are T0.
+  - A normal library is T1, but only startup code (`#[ctor]`, `.init_array` statics and
+    equivalents) counts at T1. The rest runs on call.
+- Build tools: a build script asking rustc its version, or running a compiler, `pkg-config`,
+  `cmake` and the like, is MEDIUM at most. Most `-sys` crates do it.
+- Manifest and registry rules:
+  - a new build script, proc-macro or `links` key
+  - git and path dependencies
+  - trusted publishing dropped (HIGH)
+  - publisher changed: MEDIUM for an account that never published the crate before, LOW for
+    one that did
+- New dependencies:
+  - The version Cargo would pick is resolved with `semver`, downloaded and checked like a new
+    package. Young crates (under 90 days) keep full severity; established ones are MEDIUM at
+    most unless they hide code, send data or start a dropped file.
+  - A young crate named like one of the 1,000 most downloaded is HIGH.
+  - A name crates.io doesn't have is HIGH.
+- `Cargo.lock` (formats 1 to 4) in `turncoat lock`:
+  - every updated crate gets the full diff
+  - every newly locked crate is checked like a new dependency, with the look-alike check
+  - checksums are compared with the old lockfile and with crates.io
+  - crates crates.io no longer has, and yanked versions, are reported
+
+### Checks
+
+- Parser coverage: every `.rs` file in the local Cargo registry cache (5,977 files) parsed in
+  62 s, with 1 failure (a script in aws-lc-rs).
+- Fixtures, all inert and never compiled:
+  - a build script that downloads, chmods and runs a binary (CRITICAL)
+  - a proc-macro that opens a socket (CRITICAL)
+  - a library with a `#[ctor]` process (HIGH) and a call-time request (MEDIUM)
+  - the arrayref replica: a new `proc-macro1` dependency, published two days earlier, whose
+    build script fetches and runs a binary. It is served from a throwaway registry on disk.
+    It is caught three ways: HIGH look-alike, HIGH process and HIGH `exec.dropped`. The same
+    crate newly locked in a `Cargo.lock` is caught the same way.
+  - the rustdecimal replica: its payload runs on call, so the HIGH look-alike finding is what
+    catches it
+  - a `Cargo.lock` that keeps a version but swaps its checksum (HIGH changed and HIGH mismatch)
+- Live regression suite (`regression_crates`, run in CI):
+  - 25 popular releases stay LOW or below, build scripts and proc-macros included
+  - anyhow's rustc probe is visible as MEDIUM `build tool: rustc`
+  - zizmor's trusted publisher and syn's publisher are read
+  - getrandom 0.4.0's new dependencies are inspected
+  - a real `Cargo.lock` update stays quiet
+
+### Eval: 300 popular crates
+
+The latest two stable releases of each of the 300 most downloaded crates, with new
+dependencies inspected (`eval/harness_crates.py`, `eval/results/RESULTS-crates.md`).
+
+| Step | HIGH+ | MEDIUM |
+|---|---|---|
+| First run | 0 | 39 (35 publisher changes) |
+| Publisher change LOW when the account published the crate before | 0 | 11 |
+| Test-only code and `tests/`/`examples/`/`benches/` skipped | 0 | 9 |
+
+The 9 left:
+- 7 accounts publishing a crate for the first time (lazy_static 1.5.1, axum 0.8.9 and
+  others). This is the signal: a newly added owner.
+- cpufeatures' rustc probe.
+- serde_core's rustc probe, inside allocator-api2's new dependency.
+
+The look-alike list was sized on the 1,000 newest crates. The top 300 matched none of them
+but lacked `rust_decimal` (rank 689). The top 1,000 matched one (`azbus`, one letter from
+`zbus`), and that counts only for a young crate a project newly depends on.
+
+### Speed
+
+Two changes:
+- A file whose bytes are the same in both versions is parsed once per diff.
+- A package with over 512 KiB of source is parsed on up to 8 threads.
+
+Head to head, warm cache, best of 3, identical JSON:
+
+| Diff | Before | After |
+|---|---|---|
+| serde 1.0.229..1.0.230 | 386 ms | 151 ms |
+| syn 3.0.9..3.0.10 | 1,713 ms | 351 ms |
+| libc 0.2.190..0.2.191 | 2,856 ms | 508 ms |
+| tokio 1.53.4..1.54.2 | 2,969 ms | 653 ms |
+| windows-sys 0.52.0..0.61.2 | 9,313 ms | 2,157 ms |
+
+The same applies to npm and PyPI; their regression suites pass unchanged. On the 300-crate
+eval with a warm cache: median 99 ms, p90 267 ms, slowest 2.4 s.
+
+turncoat's own `Cargo.lock`, from before the Python work to now: 48 crates changed, 47 of
+them new, in 5.2 s. Three are MEDIUM:
+- get-size2's build script runs a rustc wrapper
+- wasm-bindgen-shared's build script runs `git`
+- itertools has a new publisher
+
+### Limits
+
+- A new dependency's call-time code is not listed, only what runs on its arrival.
+- Look-alikes are checked against the top 1,000 crates, and only for young crates.
+- Reachability is file-level (the module tree). A file a macro declares as a module is missed
+  by the tree, but keeps its severity.
+- No public malicious-crate corpus exists, because crates.io deletes them. Recall rests on
+  replicas of published incidents (arrayref, rustdecimal) rather than samples.
+
 ## Next
 
 - First-release malware: the misses left are call-time payloads, partial samples and Windows
   APIs (see above); a `win32com` `Dispatch` of `WScript.Shell` would be the next rule to try.
+- crates.io: replicas of more published incidents (the 2025 `faster_log`/`async_println` key
+  stealers, `evm-units`), and `cargo install` of a binary crate (its `src/main.rs` runs).
+- Release 0.1: crates.io support in a tagged release, plus the write-up replaying the
+  incidents.
