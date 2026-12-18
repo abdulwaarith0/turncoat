@@ -71,6 +71,9 @@ pub struct Manifest {
     /// Every dependency npm installs automatically: name -> (field, range).
     /// npm 7+ installs `peerDependencies` too, so they count.
     pub dependencies: BTreeMap<String, (String, String)>,
+    /// Who the package says it is, lowercase: name, keywords, homepage, repository and issue
+    /// tracker (not the description: its everyday words would match any host).
+    pub about: String,
 }
 
 /// Fields besides `main`/`exports` that name a file loaded when the package is used.
@@ -133,8 +136,25 @@ impl Manifest {
             bin,
             other_entries,
             dependencies,
+            about: about(&v),
         })
     }
+}
+
+/// See [`Manifest::about`]. `repository` and `bugs` may be a URL or `{"url": ...}`.
+fn about(v: &Value) -> String {
+    let mut parts: Vec<&str> = Vec::new();
+    for key in ["name", "homepage", "repository", "bugs"] {
+        match v.get(key) {
+            Some(Value::String(s)) => parts.push(s),
+            Some(Value::Object(o)) => parts.extend(o.get("url").and_then(Value::as_str)),
+            _ => {}
+        }
+    }
+    if let Some(keywords) = v.get("keywords").and_then(Value::as_array) {
+        parts.extend(keywords.iter().filter_map(Value::as_str));
+    }
+    parts.join(" ").to_ascii_lowercase()
 }
 
 fn collect_strings(v: &Value, out: &mut Vec<String>) {
