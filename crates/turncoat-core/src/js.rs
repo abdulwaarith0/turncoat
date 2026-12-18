@@ -40,6 +40,9 @@ pub struct JsAnalysis {
     pub deferred_imports: BTreeSet<String>,
     /// False if the parser could not produce an AST; facts are then empty.
     pub parsed: bool,
+    /// Rust: the crates that code run at program start calls into (`evm_units` for
+    /// `evm_units::get_version()` inside a `#[ctor]`): their call-time code runs at start too.
+    pub startup_calls: BTreeSet<String>,
 }
 
 /// Whether turncoat analyzes this path as JavaScript/TypeScript.
@@ -141,6 +144,7 @@ fn analyze_as(source: &str, source_type: SourceType) -> Option<JsAnalysis> {
         imports,
         deferred_imports,
         parsed: true,
+        startup_calls: BTreeSet::new(),
     })
 }
 
