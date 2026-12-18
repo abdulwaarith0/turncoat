@@ -73,7 +73,7 @@ For each ecosystem we enumerate **entry surfaces**, ranked by how automatically 
 | Tier | Meaning | npm | PyPI | crates.io |
 |------|---------|-----|------|-----------|
 | T0 **install/build time** | runs on install or build, no import needed | `preinstall`/`install`/`postinstall` scripts; `binding.gyp` (implicit `node-gyp rebuild` when no install script); `prepare` for git deps | `setup.py` (sdist builds); in-tree build backends (`backend-path`); `.pth` files in wheels (run on *every* interpreter start) | `build.rs` (or `package.build` path); proc-macro crates (`proc-macro = true`) of any dependency |
-| T1 **import time** | runs when the package is loaded | `main`/`exports` module top level | `__init__.py` top level | (n/a: Rust has no import-time code; `ctor`-style statics flagged) |
+| T1 **import time** | runs when the package is loaded | `main`/`exports` module top level | `__init__.py` top level | program start: `#[ctor]`/`#[dtor]` functions and statics in `.init_array`, `__mod_init_func` or `.CRT$XC*`/`.CRT$XI*` (Rust has no other load-time code) |
 | T2 **on call** | runs only when the user calls it | everything else reachable from exports | everything else | everything else |
 | Meta | not code, but changes trust | new/removed deps, `optionalDependencies`, bundled binaries (`.node`, `.so`, `.exe`), publisher change (`_npmUser`), provenance dropped | new deps, new maintainers, wheel-only binaries | new deps, `links` key, `include_bytes!` of opaque blobs |
 
@@ -83,6 +83,12 @@ any tier: a reference to a known drop box (paste sites, webhooks, tunnels), and 
 host the old version never named (`net.send`), which is how call-time key theft looks (xrpl,
 `@solana/web3.js`).
 
+For crates the import graph is the module tree: `mod x;`, `#[path]` and `include!` from the
+build script and the library root. Code Cargo never builds for a dependent is left out:
+items marked `#[test]` or `#[cfg(test)]`, and `tests/`, `examples/` and `benches/` files that
+nothing reaches (LOW). Only those directories: a file the module tree misses elsewhere (a `mod`
+declared by a macro) keeps its severity, so hiding code that way doesn't lower it.
+
 **Reachability in v1** is the module import graph from each entry surface (file-level), not a
 full call graph. Good enough to separate "postinstall pulls in `lib/x.js` which opens a socket"
 from "some file somewhere mentions a URL". Call-graph precision is a later improvement.
@@ -91,6 +97,10 @@ from "some file somewhere mentions a URL". Call-graph precision is a later impro
 attack was a *new dependency* (`proc-macro1`, a typosquat of `proc-macro2`) with a malicious
 `build.rs`. So a new dependency triggers: (a) a typosquat check against popular names,
 (b) recursive analysis of that dependency as a "diff against nothing", (c) a T0 check on it.
+Only what a new dependency runs on its own arrival is listed (install hooks, `setup.py`, `.pth`
+files, build scripts, proc-macros, startup code), not its call-time code: every library calls
+something, and listing it all would bury the signal. A look-alike whose payload runs on call
+(rustdecimal, 2022) is caught by its name and age instead.
 
 ## 6. Capabilities (facts)
 
@@ -159,19 +169,22 @@ earns its own crate.
 |------|-------|------|
 | JS/TS parsing | `oxc_parser`, `oxc_ast`, `oxc_semantic` | fastest JS parser in Rust; gives scopes for import graph |
 | Python parsing | `tree-sitter` + `tree-sitter-python` | ruff's parser isn't published on crates.io |
-| Rust parsing (`build.rs`) | `syn` or `tree-sitter-rust` | `syn` is exact; tree-sitter tolerates broken code |
+| Rust parsing | `syn` (full) + `proc-macro2` span locations | exact; macro bodies parsed as expressions, items or statements, else scanned for string literals |
 | Pattern rules | `yara-x` | also lets us load malcontent's rules |
 | Archives | `tar`, `flate2`, `zip` | wrapped in our own safe-extract layer |
 | HTTP | `reqwest` (rustls) | blocking is fine for v1 |
-| Lockfiles | `serde_json`, `toml`, own parsers | package-lock v2/v3, Cargo.lock first; pnpm/yarn/uv later |
+| Lockfiles | `serde_json`, `toml`, own parsers | package-lock v2/v3, uv.lock, poetry.lock, hashed requirements, Cargo.lock v1-v4; pnpm/yarn later |
+| Version requirements | `semver` (crates), `pep440_rs` (PyPI) | pick what Cargo or pip would install |
 | CLI/output | `clap`, `serde`, `serde-sarif` (or hand-rolled), `owo-colors` | |
 
 ### Registry access (all public, no auth)
 - npm: `https://registry.npmjs.org/<name>` gives versions, `dist.tarball`, `dist.integrity`
   (sha512, verified), `_npmUser`, `dist.attestations` (provenance).
 - PyPI: `https://pypi.org/pypi/<name>/<version>/json` gives sdist and wheel URLs plus sha256.
-- crates.io: `https://static.crates.io/crates/<n>/<n>-<v>.crate`; checksum from the sparse
-  index `https://index.crates.io/`.
+- crates.io: `https://static.crates.io/crates/<n>/<n>-<v>.crate`; checksum, yanked flag and
+  publish time from the sparse index `https://index.crates.io/`; publisher and trusted
+  publishing from `https://crates.io/api/v1/crates/<n>/<v>`, earlier publishers from
+  `.../crates/<n>/versions` (only when the publisher changed).
 
 ## 8. Rules
 
