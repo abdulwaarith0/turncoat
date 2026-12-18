@@ -7,7 +7,10 @@
 //!   of its macros is used. Either one is reached by depending on the crate, with nothing called.
 //! - T1, when a program that links it starts: `#[ctor]` functions and `.init_array` statics
 //!   (the Rust analyzer marks the rest of a library's code as deferred).
-//! - T2, when called: everything else.
+//! - T2, when called: everything else, including the crate's binaries (`src/main.rs`,
+//!   `src/bin/`), which run when someone runs the command `cargo install` put on their path.
+//!   Cargo never builds a dependency's binaries, so for a crate used as a dependency their code
+//!   never runs at all.
 //!
 //! `mod` declarations and `include!` spread a tier from the crate roots to the files they pull
 //! in, as imports do in the other ecosystems.
@@ -23,6 +26,7 @@ use crate::tree::FileTree;
 pub const VIA_BUILD_SCRIPT: &str = "build script (runs when the crate is compiled)";
 pub const VIA_PROC_MACRO: &str = "proc-macro (runs in the compiler wherever its macros are used)";
 pub const VIA_LIBRARY: &str = "library";
+pub const VIA_BINARY: &str = "binary (runs when the installed command is run)";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Crate {
@@ -33,6 +37,9 @@ pub struct Crate {
     pub proc_macro: bool,
     /// The library root, if the crate has a library.
     pub lib: Option<String>,
+    /// Roots of the crate's binaries, as Cargo finds them: `[[bin]]` targets, and unless
+    /// `autobins = false`, `src/main.rs`, `src/bin/*.rs` and `src/bin/*/main.rs`.
+    pub bins: Vec<String>,
     /// The native library the crate links (`package.links`).
     pub links: Option<String>,
     /// Name -> (table, requirement as written), for every dependency table, target-specific
@@ -105,6 +112,8 @@ pub fn detect(tree: &FileTree) -> Result<Crate, Error> {
                 .then(|| "src/lib.rs".to_string())
         });
 
+    let bins = binaries(&manifest, package, &name, tree);
+
     let mut dependencies = BTreeMap::new();
     let mut deps = BTreeMap::new();
     let mut tables: Vec<(String, &toml::Table)> = DEP_TABLES
@@ -142,11 +151,72 @@ pub fn detect(tree: &FileTree) -> Result<Crate, Error> {
         build,
         proc_macro,
         lib,
+        bins,
         links: string(package, "links"),
         dependencies,
         deps,
         about: about(package),
     })
+}
+
+/// Binary roots, by Cargo's target rules. A `[[bin]]` without `path` is `src/bin/<name>.rs`,
+/// `src/bin/<name>/main.rs`, or `src/main.rs` when named after the package. Manifests packed
+/// by recent Cargo list every target and set `autobins = false`; older ones rely on discovery.
+fn binaries(
+    manifest: &toml::Table,
+    package: &toml::Table,
+    name: &str,
+    tree: &FileTree,
+) -> Vec<String> {
+    let mut out: BTreeSet<String> = BTreeSet::new();
+    let tables = manifest
+        .get("bin")
+        .and_then(toml::Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(toml::Value::as_table)
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    for bin in tables {
+        let path = bin.get("path").and_then(toml::Value::as_str).map(normalize);
+        let bin_name = bin.get("name").and_then(toml::Value::as_str);
+        let found = path.or_else(|| {
+            let n = bin_name?;
+            [
+                format!("src/bin/{n}.rs"),
+                format!("src/bin/{n}/main.rs"),
+                if n == name {
+                    "src/main.rs".into()
+                } else {
+                    String::new()
+                },
+            ]
+            .into_iter()
+            .find(|c| tree.contains(c))
+        });
+        out.extend(found.filter(|p| tree.contains(p)));
+    }
+    if package.get("autobins").and_then(toml::Value::as_bool) != Some(false) {
+        for (path, _) in tree.iter() {
+            let auto = path == "src/main.rs"
+                || path.strip_prefix("src/bin/").is_some_and(|rest| {
+                    (rest.ends_with(".rs") && !rest.contains('/'))
+                        || rest
+                            .strip_suffix("/main.rs")
+                            .is_some_and(|dir| !dir.contains('/'))
+                });
+            if auto {
+                out.insert(path.to_string());
+            }
+        }
+    }
+    out.into_iter().collect()
+}
+
+/// Whether every entry point that reaches a file is one of the crate's binaries.
+pub fn only_binaries(reached_from: &[String]) -> bool {
+    !reached_from.is_empty() && reached_from.iter().all(|v| v == VIA_BINARY)
 }
 
 fn about(package: &toml::Table) -> String {
@@ -239,6 +309,9 @@ pub fn entry_tiers(krate: &Crate, tree: &FileTree) -> BTreeMap<String, Entry> {
         } else {
             mark(lib, Tier::Import, VIA_LIBRARY);
         }
+    }
+    for bin in &krate.bins {
+        mark(bin, Tier::Call, VIA_BINARY);
     }
     map
 }
@@ -398,6 +471,62 @@ winapi = "0.3"
             entry_tiers(&c, &manifest(""))["src/lib.rs"].tier,
             Tier::Import
         );
+    }
+
+    #[test]
+    fn binaries_as_cargo_finds_them() {
+        let bins = |toml: &str, files: &[&str]| {
+            let mut t = FileTree::new();
+            t.insert(
+                "Cargo.toml",
+                format!("[package]\nname = \"tool\"\nversion = \"1.0.0\"\n{toml}\n"),
+            );
+            for f in files {
+                t.insert(*f, "fn main() {}");
+            }
+            let c = detect(&t).unwrap();
+            let entries = entry_tiers(&c, &t);
+            for b in &c.bins {
+                assert_eq!(entries[b].tier, Tier::Call);
+                assert!(entries[b].reached_from.contains(VIA_BINARY));
+            }
+            c.bins
+        };
+        let files = [
+            "src/main.rs",
+            "src/lib.rs",
+            "src/bin/a.rs",
+            "src/bin/b/main.rs",
+            "src/bin/b/util.rs",
+            "src/bin/c/d/main.rs",
+        ];
+        assert_eq!(
+            bins("", &files),
+            ["src/bin/a.rs", "src/bin/b/main.rs", "src/main.rs"]
+        );
+        // A published manifest: discovery off, every target listed.
+        assert_eq!(
+            bins(
+                "autobins = false\n\n[[bin]]\nname = \"tool\"\npath = \"src/main.rs\"\n\n[[bin]]\nname = \"b\"",
+                &files
+            ),
+            ["src/bin/b/main.rs", "src/main.rs"]
+        );
+        assert!(bins("autobins = false", &files).is_empty());
+        // A listed path that isn't in the package is no target.
+        assert!(
+            bins(
+                "autobins = false\n[[bin]]\nname = \"x\"\npath = \"gone.rs\"",
+                &files
+            )
+            .is_empty()
+        );
+        assert!(only_binaries(&[VIA_BINARY.to_string()]));
+        assert!(!only_binaries(&[
+            VIA_BINARY.to_string(),
+            VIA_LIBRARY.to_string()
+        ]));
+        assert!(!only_binaries(&[]));
     }
 
     #[test]
