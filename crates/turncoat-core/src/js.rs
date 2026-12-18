@@ -120,6 +120,8 @@ fn analyze_as(source: &str, source_type: SourceType) -> Option<JsAnalysis> {
         imports: BTreeSet::new(),
         deferred_imports: BTreeSet::new(),
         callees: HashSet::new(),
+        require_aliases: &binder.require_aliases,
+        decoders: &binder.decoders,
     };
     // Named imports of risky functions are facts in their own right (`promisify(exec)` never
     // calls `exec` directly). One runs on import only if load-time code uses the name.
@@ -161,6 +163,9 @@ const PADDING_MIN: usize = 200;
 
 pub const API_OBFUSCATOR_NAMES: &str = "obfuscator-generated names";
 pub const API_PADDING: &str = "code pushed out of view by whitespace";
+/// A module or property name decoded while the code runs (`r(e("2e2f74..."))`,
+/// `process[e(n[3])]`): flatmap-stream's loader (2018) named nothing it used in plain text.
+pub const API_DECODED_NAMES: &str = "names decoded at runtime";
 
 #[derive(Default)]
 struct ObfuscationScan {
@@ -434,6 +439,10 @@ struct Binder<'s> {
     /// name -> (module, export) (`const { exec } = require(...)`, `import { exec }`).
     named: HashMap<Key, (String, String)>,
     named_sites: Vec<NamedSite>,
+    /// Other names for `require` (`var r = require`): calls through them load modules.
+    require_aliases: HashSet<Key>,
+    /// Functions that only decode what they're given (see [`decodes`]).
+    decoders: HashSet<Key>,
     changed: bool,
 }
 
@@ -444,7 +453,33 @@ impl<'s> Binder<'s> {
             modules: HashMap::new(),
             named: HashMap::new(),
             named_sites: Vec::new(),
+            require_aliases: HashSet::new(),
+            decoders: HashSet::new(),
             changed: false,
+        }
+    }
+
+    /// `require` itself (by name: CommonJS wrappers pass it in as a parameter) or an alias.
+    fn is_require(&self, expr: &Expression<'_>) -> bool {
+        match expr.without_parentheses() {
+            Expression::Identifier(id) => {
+                id.name == "require" || self.require_aliases.contains(&self.names.reference(id))
+            }
+            _ => false,
+        }
+    }
+
+    fn note_alias(&mut self, local: Key, value: &Expression<'_>) {
+        if self.is_require(value) && self.require_aliases.insert(local.clone()) {
+            self.changed = true;
+        }
+        let decoder = match value.without_parentheses() {
+            Expression::FunctionExpression(f) => decoder_function(f, self.names, &self.decoders),
+            Expression::ArrowFunctionExpression(f) => decoder_arrow(f, self.names, &self.decoders),
+            _ => false,
+        };
+        if decoder && self.decoders.insert(local) {
+            self.changed = true;
         }
     }
 
@@ -542,6 +577,7 @@ impl<'a> Visit<'a> for Binder<'_> {
                 // `const t = isHttps ? https : http`, `const a = b`
                 let set = self.module_set(init);
                 self.bind_modules(self.names.binding(id), set);
+                self.note_alias(self.names.binding(id), init);
             }
         }
         walk::walk_variable_declarator(self, it);
@@ -552,8 +588,19 @@ impl<'a> Visit<'a> for Binder<'_> {
         if let AssignmentTarget::AssignmentTargetIdentifier(id) = &it.left {
             let set = self.module_set(&it.right);
             self.bind_modules(self.names.reference(id), set);
+            self.note_alias(self.names.reference(id), &it.right);
         }
         walk::walk_assignment_expression(self, it);
+    }
+
+    fn visit_function(&mut self, it: &oxc_ast::ast::Function<'a>, flags: oxc_semantic::ScopeFlags) {
+        if let Some(id) = &it.id
+            && decoder_function(it, self.names, &self.decoders)
+            && self.decoders.insert(self.names.binding(id))
+        {
+            self.changed = true;
+        }
+        walk::walk_function(self, it, flags);
     }
 
     fn visit_import_declaration(&mut self, it: &ImportDeclaration<'a>) {
@@ -636,6 +683,85 @@ fn literal_expression(expr: &Expression<'_>) -> Option<String> {
             .and_then(|c| c.as_str())
             .map(str::to_string),
         _ => None,
+    }
+}
+
+/// Whether `expr` decodes data as it runs: `Buffer.from(x, 'hex' | 'base64')` (and its
+/// `.toString()`), `atob(x)`, `String.fromCharCode(101, 118, ...)` spelled out in numbers, or a
+/// call to one of `decoders`. `String.fromCharCode(c)` of a variable is a character lookup
+/// (jsep's `binary_ops[String.fromCharCode(ch)]`), not a hidden name.
+fn decodes(expr: &Expression<'_>, names: Names<'_>, decoders: &HashSet<Key>) -> bool {
+    let buffer_from = |callee: &Expression<'_>, arguments: &[Argument<'_>]| {
+        let Expression::StaticMemberExpression(m) = callee.without_parentheses() else {
+            return false;
+        };
+        matches!(m.object.without_parentheses(), Expression::Identifier(o) if o.name == "Buffer")
+            && m.property.name == "from"
+            && arguments
+                .get(1)
+                .and_then(literal_argument)
+                .is_some_and(|enc| {
+                    matches!(
+                        enc.to_ascii_lowercase().as_str(),
+                        "hex" | "base64" | "base64url"
+                    )
+                })
+    };
+    match expr.without_parentheses() {
+        Expression::CallExpression(c) => match c.callee.without_parentheses() {
+            Expression::Identifier(id) => {
+                (id.name == "atob" && names.is_global(id))
+                    || decoders.contains(&names.reference(id))
+            }
+            Expression::StaticMemberExpression(m) => {
+                buffer_from(&c.callee, &c.arguments)
+                    || (m.property.name == "toString" && decodes(&m.object, names, decoders))
+                    || (m.property.name == "fromCharCode"
+                        && matches!(m.object.without_parentheses(),
+                            Expression::Identifier(o) if o.name == "String")
+                        && !c.arguments.is_empty()
+                        && c.arguments.iter().all(|a| {
+                            matches!(a.as_expression(), Some(Expression::NumericLiteral(_)))
+                        }))
+            }
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// `function e(r) { return Buffer.from(r, "hex").toString() }`: the body is one `return` of
+/// something [`decodes`] recognizes.
+fn decoder_function(
+    f: &oxc_ast::ast::Function<'_>,
+    names: Names<'_>,
+    decoders: &HashSet<Key>,
+) -> bool {
+    match f.body.as_deref().map(|b| b.statements.as_slice()) {
+        Some([Statement::ReturnStatement(r)]) => r
+            .argument
+            .as_ref()
+            .is_some_and(|e| decodes(e, names, decoders)),
+        _ => false,
+    }
+}
+
+fn decoder_arrow(
+    f: &oxc_ast::ast::ArrowFunctionExpression<'_>,
+    names: Names<'_>,
+    decoders: &HashSet<Key>,
+) -> bool {
+    match &f.body {
+        oxc_ast::ast::ArrowFunctionBody::FunctionBody(b) => match b.statements.as_slice() {
+            [Statement::ReturnStatement(r)] => r
+                .argument
+                .as_ref()
+                .is_some_and(|e| decodes(e, names, decoders)),
+            _ => false,
+        },
+        body => body
+            .as_expression()
+            .is_some_and(|e| decodes(e, names, decoders)),
     }
 }
 
@@ -1497,9 +1623,40 @@ struct Detector<'s> {
     /// Spans of the expressions called (`cp.exec` in `cp.exec(c)`, `new w.Request()`,
     /// `cp.exec.call(...)`): a member access anywhere else only refers to the function.
     callees: HashSet<(u32, u32)>,
+    require_aliases: &'s HashSet<Key>,
+    decoders: &'s HashSet<Key>,
 }
 
 impl Detector<'_> {
+    fn decodes(&self, expr: &Expression<'_>) -> bool {
+        decodes(expr, self.names, self.decoders)
+    }
+
+    /// A call through `require` or an alias of it: a literal loads that module; anything else
+    /// is a module chosen at run time, hidden when its name is decoded right there.
+    fn require_call(&mut self, it: &CallExpression<'_>) {
+        match it.arguments.first().and_then(literal_argument) {
+            Some(module) => self.import(module, it.span),
+            None => {
+                let Some(first) = it.arguments.first() else {
+                    return;
+                };
+                self.push(
+                    Capability::CodeDynamic,
+                    "require(<non-literal>)".into(),
+                    it.span,
+                );
+                if first.as_expression().is_some_and(|e| self.decodes(e)) {
+                    self.push(
+                        Capability::CodeObfuscated,
+                        API_DECODED_NAMES.into(),
+                        it.span,
+                    );
+                }
+            }
+        }
+    }
+
     /// Note what `callee` calls, through parentheses, `(0, f)` and `.call`/`.apply`.
     fn note_callee(&mut self, callee: &Expression<'_>) {
         let callee = callee.without_parentheses();
@@ -1697,6 +1854,13 @@ impl<'a> Visit<'a> for Detector<'_> {
     }
 
     fn visit_computed_member_expression(&mut self, it: &ComputedMemberExpression<'a>) {
+        if self.decodes(&it.expression) {
+            self.push(
+                Capability::CodeObfuscated,
+                API_DECODED_NAMES.into(),
+                it.span,
+            );
+        }
         let prop = it
             .static_property_name()
             .and_then(|p| p.as_str())
@@ -1710,6 +1874,12 @@ impl<'a> Visit<'a> for Detector<'_> {
         if let Some(host) = self.data_sent_to_literal_host(it) {
             self.push(Capability::NetSend, host, it.span);
         }
+        // `m._compile(source, filename)`: Node's module loader running a string as a module.
+        if let Expression::StaticMemberExpression(m) = it.callee.without_parentheses()
+            && m.property.name == "_compile"
+        {
+            self.push(Capability::CodeDynamic, "Module._compile".into(), it.span);
+        }
         if let Expression::Identifier(id) = it.callee.without_parentheses() {
             let key = self.names.reference(id);
             let builtin = !self.is_module_bound(&key);
@@ -1720,15 +1890,8 @@ impl<'a> Visit<'a> for Detector<'_> {
                 }
                 "fetch" if builtin => self.push(Capability::NetOutbound, "fetch".into(), it.span),
                 // By name even when declared: CommonJS wrappers pass `require` in as a parameter.
-                "require" => match it.arguments.first().and_then(literal_argument) {
-                    Some(module) => self.import(module, it.span),
-                    None if !it.arguments.is_empty() => self.push(
-                        Capability::CodeDynamic,
-                        "require(<non-literal>)".into(),
-                        it.span,
-                    ),
-                    None => {}
-                },
+                "require" => self.require_call(it),
+                _ if self.require_aliases.contains(&key) => self.require_call(it),
                 _ => {
                     if let Some((module, export)) = self.named.get(&key).cloned() {
                         if let Some((cap, api)) = classify(&module, &export) {
@@ -1749,6 +1912,17 @@ impl<'a> Visit<'a> for Detector<'_> {
 
     fn visit_new_expression(&mut self, it: &NewExpression<'a>) {
         self.note_callee(&it.callee);
+        // `new module.constructor`: a fresh module, made to run source text (`_compile`).
+        if let Expression::StaticMemberExpression(m) = it.callee.without_parentheses()
+            && m.property.name == "constructor"
+            && matches!(m.object.without_parentheses(), Expression::Identifier(o) if o.name == "module")
+        {
+            self.push(
+                Capability::CodeDynamic,
+                "new module.constructor".into(),
+                it.span,
+            );
+        }
         if let Expression::Identifier(id) = it.callee.without_parentheses() {
             let name = id.name.as_str();
             let key = self.names.reference(id);
@@ -2206,6 +2380,63 @@ mod tests {
         ] {
             assert!(sends(src).is_empty(), "{src}");
         }
+    }
+
+    #[test]
+    fn decoded_names_and_module_compiling() {
+        let got = |src: &str| {
+            let mut v: Vec<String> = analyze("index.js", src)
+                .facts
+                .iter()
+                .filter(|f| f.capability != Capability::NetHost)
+                .map(|f| format!("{} {}", f.capability, f.api))
+                .collect();
+            v.sort();
+            v.dedup();
+            v
+        };
+        // require through another name, with a decoded module name.
+        assert_eq!(
+            got(
+                "var r = require;\nfunction e(x) { return Buffer.from(x, 'hex').toString(); }\nr(e('6f73'));"
+            ),
+            [
+                "code.dynamic require(<non-literal>)",
+                "code.obfuscated names decoded at runtime"
+            ]
+        );
+        // A literal through the alias is an ordinary import.
+        let a = analyze("index.js", "const load = require;\nload('./x');");
+        assert!(a.imports.contains("./x"), "{a:?}");
+        assert!(a.facts.is_empty(), "{a:?}");
+        // Property names decoded in place, by arrow decoders, atob or base64 too.
+        assert_eq!(
+            got("const d = (s) => Buffer.from(s, 'base64').toString();\nprocess[d('ZW52')];"),
+            ["code.obfuscated names decoded at runtime"]
+        );
+        assert_eq!(
+            got("globalThis[atob('ZXZhbA==')];"),
+            ["code.obfuscated names decoded at runtime"]
+        );
+        // Building a module from source.
+        assert_eq!(
+            got("var m = new module.constructor;\nm._compile(src, 'x.js');"),
+            [
+                "code.dynamic Module._compile",
+                "code.dynamic new module.constructor"
+            ]
+        );
+        // Decoding data is not hiding names; neither is a computed key that isn't decoded.
+        assert!(
+            got("const s = Buffer.from(b, 'base64').toString();\nconst v = obj[key];").is_empty()
+        );
+        assert!(got("function e(x) { return Buffer.from(x, 'utf8'); }\nobj[e(k)];").is_empty());
+        // A character lookup (jsep) is not a spelled-out name; numbers spelling one are.
+        assert!(got("const op = binary_ops[String.fromCharCode(ch)];").is_empty());
+        assert_eq!(
+            got("globalThis[String.fromCharCode(101, 118, 97, 108)];"),
+            ["code.obfuscated names decoded at runtime"]
+        );
     }
 
     #[test]
