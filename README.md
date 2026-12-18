@@ -165,6 +165,10 @@ What it checks today (crates.io):
 - in the library itself, code that runs when a program using the crate starts (`#[ctor]`,
   `#[dtor]`, statics in `.init_array` and its macOS and Windows equivalents); everything else
   runs only when called
+- the crate's binaries (`src/main.rs`, `src/bin/`, `[[bin]]` targets) and the modules they
+  pull in, which run when someone runs the command `cargo install` put on their path. Cargo
+  never builds a dependency's binaries, so a new dependency's binary code is skipped, a
+  `Cargo.lock` update's is LOW, and `inspect` keeps it only for a crate with no library
 - the same network, process, dynamic-loading and data-sending checks, in Rust
   (`std::process::Command`, `TcpStream`, `reqwest`, `ureq`, `libloading`), including code
   inside macro calls, URLs kept in string constants, and a file written then run through a
