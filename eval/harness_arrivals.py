@@ -42,11 +42,20 @@ def main():
     jobs = []
     for path in pair_files:
         for line in open(path, encoding="utf-8"):
-            r = json.loads(line)
-            if r.get("status") == "ok" and r.get("old") and r.get("new"):
+            if path.endswith(".txt"):
+                # A pairs list: `<name>@<old>..<new> [severity]`, `#` comments.
+                pair = line.split("#")[0].split()
+                if not pair:
+                    continue
+                name, versions = pair[0].rsplit("@", 1)
+                old, new = versions.split("..")
+            else:
+                r = json.loads(line)
+                if not (r.get("status") == "ok" and r.get("old") and r.get("new")):
+                    continue
                 name, old, new = r["name"], r["old"], r["new"]
-                jobs.append(("diff", f"{ecosystem}:{name}@{old}..{new}"))
-                jobs.append(("inspect", f"{ecosystem}:{name}@{new}"))
+            jobs.append(("diff", f"{ecosystem}:{name}@{old}..{new}"))
+            jobs.append(("inspect", f"{ecosystem}:{name}@{new}"))
 
     def go(job):
         kind, target = job
