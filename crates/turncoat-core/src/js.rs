@@ -119,6 +119,7 @@ fn analyze_as(source: &str, source_type: SourceType) -> Option<JsAnalysis> {
         facts: Vec::new(),
         imports: BTreeSet::new(),
         deferred_imports: BTreeSet::new(),
+        callees: HashSet::new(),
     };
     // Named imports of risky functions are facts in their own right (`promisify(exec)` never
     // calls `exec` directly). One runs on import only if load-time code uses the name.
@@ -1493,9 +1494,32 @@ struct Detector<'s> {
     imports: BTreeSet<String>,
     /// Modules loaded only from code that doesn't run on import.
     deferred_imports: BTreeSet<String>,
+    /// Spans of the expressions called (`cp.exec` in `cp.exec(c)`, `new w.Request()`,
+    /// `cp.exec.call(...)`): a member access anywhere else only refers to the function.
+    callees: HashSet<(u32, u32)>,
 }
 
 impl Detector<'_> {
+    /// Note what `callee` calls, through parentheses, `(0, f)` and `.call`/`.apply`.
+    fn note_callee(&mut self, callee: &Expression<'_>) {
+        let callee = callee.without_parentheses();
+        let span = callee.span();
+        self.callees.insert((span.start, span.end));
+        match callee {
+            Expression::SequenceExpression(seq) => {
+                if let Some(last) = seq.expressions.last() {
+                    self.note_callee(last);
+                }
+            }
+            Expression::StaticMemberExpression(m)
+                if matches!(m.property.name.as_str(), "call" | "apply") =>
+            {
+                self.note_callee(&m.object);
+            }
+            _ => {}
+        }
+    }
+
     fn push(&mut self, capability: Capability, api: String, span: Span) {
         self.push_fact(capability, api, span, false, false);
     }
@@ -1532,17 +1556,22 @@ impl Detector<'_> {
         }
     }
 
+    /// A risky function read off a module or the global object. Not called right there
+    /// (`t = window.fetch`, `promisify(cp.execFile)`), it is a reference: kept, since the name
+    /// may be called later, but marked as a binding site rather than a use.
     fn member_access(&mut self, object: &Expression<'_>, property: Option<&str>, span: Span) {
+        let reference = !self.callees.contains(&(span.start, span.end));
         let modules: BTreeSet<String> = match object.without_parentheses() {
             Expression::Identifier(id) => {
                 if self.names.is_global_object(id) {
-                    match property {
-                        Some("fetch") => self.push(Capability::NetOutbound, "fetch".into(), span),
-                        Some("eval") => self.push(Capability::CodeDynamic, "eval".into(), span),
-                        Some("Function") => {
-                            self.push(Capability::CodeDynamic, "Function".into(), span)
-                        }
-                        _ => {}
+                    let api = match property {
+                        Some("fetch") => Some((Capability::NetOutbound, "fetch")),
+                        Some("eval") => Some((Capability::CodeDynamic, "eval")),
+                        Some("Function") => Some((Capability::CodeDynamic, "Function")),
+                        _ => None,
+                    };
+                    if let Some((cap, api)) = api {
+                        self.push_fact(cap, api.into(), span, reference, false);
                     }
                     return;
                 }
@@ -1560,13 +1589,19 @@ impl Detector<'_> {
             match property {
                 Some(prop) => {
                     if let Some((cap, api)) = classify(module, prop) {
-                        self.push(cap, api, span);
+                        self.push_fact(cap, api, span, reference, false);
                     }
                 }
                 None => {
                     if let Some(cap) = sensitive_module_capability(module) {
                         let module = module.strip_prefix("node:").unwrap_or(module);
-                        self.push(cap, format!("{module}[<computed>]"), span);
+                        self.push_fact(
+                            cap,
+                            format!("{module}[<computed>]"),
+                            span,
+                            reference,
+                            false,
+                        );
                     }
                 }
             }
@@ -1671,6 +1706,7 @@ impl<'a> Visit<'a> for Detector<'_> {
     }
 
     fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
+        self.note_callee(&it.callee);
         if let Some(host) = self.data_sent_to_literal_host(it) {
             self.push(Capability::NetSend, host, it.span);
         }
@@ -1712,6 +1748,7 @@ impl<'a> Visit<'a> for Detector<'_> {
     }
 
     fn visit_new_expression(&mut self, it: &NewExpression<'a>) {
+        self.note_callee(&it.callee);
         if let Expression::Identifier(id) = it.callee.without_parentheses() {
             let name = id.name.as_str();
             let key = self.names.reference(id);
@@ -2169,6 +2206,57 @@ mod tests {
         ] {
             assert!(sends(src).is_empty(), "{src}");
         }
+    }
+
+    #[test]
+    fn references_are_not_calls() {
+        // (api, line, reference)
+        let facts = |src: &str| {
+            analyze("index.js", src)
+                .facts
+                .iter()
+                .map(|f| {
+                    (
+                        format!("{} {}", f.capability, f.api),
+                        f.line,
+                        f.binding_site,
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let src = "var e = require('whatwg-fetch');\n\
+                   var t = window.fetch ? window.fetch : e.fetch;\n\
+                   window.fetch('https://h.example/x');\n\
+                   var cp = require('child_process');\n\
+                   var run = require('util').promisify(cp.execFile);\n\
+                   cp.exec.call(null, 'id');\n\
+                   (0, cp.spawn)('ls');\n";
+        let got = facts(src);
+        let refs: Vec<_> = got
+            .iter()
+            .filter(|f| f.2)
+            .map(|f| (f.0.as_str(), f.1))
+            .collect();
+        let uses: Vec<_> = got
+            .iter()
+            .filter(|f| !f.2)
+            .map(|f| (f.0.as_str(), f.1))
+            .collect();
+        assert!(refs.contains(&("net.outbound fetch", 2)), "{got:?}");
+        assert!(
+            refs.contains(&("exec.process child_process.execFile", 5)),
+            "{got:?}"
+        );
+        assert!(uses.contains(&("net.outbound fetch", 3)), "{got:?}");
+        assert!(
+            uses.contains(&("exec.process child_process.exec", 6)),
+            "{got:?}"
+        );
+        assert!(
+            uses.contains(&("exec.process child_process.spawn", 7)),
+            "{got:?}"
+        );
+        assert!(!uses.iter().any(|u| u.1 == 2 || u.1 == 5), "{got:?}");
     }
 
     #[test]
