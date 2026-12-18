@@ -90,41 +90,54 @@ fn civil(days: i64) -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
-/// A throwaway sparse registry on disk serving `proc-macro1` 1.0.0 (published two days ago),
-/// set as turncoat's crates.io for this test binary. Returns the `.crate`'s sha256.
-fn look_alike_registry() -> &'static str {
-    static CKSUM: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    CKSUM.get_or_init(|| {
+/// Crates the throwaway registry serves: (fixture, name, version, published days ago).
+const REGISTRY: &[(&str, &str, &str, i64)] = &[
+    ("arrayref-replica", "proc-macro1", "1.0.0", 2),
+    ("rustdecimal-replica", "rustdecimal", "1.23.1", 5),
+];
+
+/// A throwaway sparse registry on disk serving [`REGISTRY`], set as turncoat's crates.io for
+/// this test binary. Returns each `.crate`'s sha256 by name.
+fn look_alike_registry() -> &'static std::collections::HashMap<&'static str, String> {
+    static SUMS: std::sync::OnceLock<std::collections::HashMap<&'static str, String>> =
+        std::sync::OnceLock::new();
+    SUMS.get_or_init(|| {
         use sha2::{Digest, Sha256};
 
-        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/crates/arrayref-replica");
+        let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/crates");
         let registry = std::env::temp_dir().join(format!("turncoat-crates-{}", std::process::id()));
         let (index, dl) = (registry.join("index"), registry.join("dl"));
-        std::fs::create_dir_all(index.join("pr/oc")).unwrap();
-        std::fs::create_dir_all(dl.join("proc-macro1")).unwrap();
-
-        // `cargo package` layout: everything under `proc-macro1-1.0.0/`.
-        let mut packed = tar::Builder::new(flate2::write::GzEncoder::new(
-            Vec::new(),
-            flate2::Compression::default(),
-        ));
-        packed
-            .append_dir_all("proc-macro1-1.0.0", fixture.join("registry/proc-macro1"))
-            .unwrap();
-        let bytes = packed.into_inner().unwrap().finish().unwrap();
-        std::fs::write(dl.join("proc-macro1/proc-macro1-1.0.0.crate"), &bytes).unwrap();
-        let cksum: String = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
         let today = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_secs() as i64
             / 86_400;
-        let line = format!(
-            r#"{{"name":"proc-macro1","vers":"1.0.0","deps":[],"cksum":"{cksum}","features":{{}},"yanked":false,"pubtime":"{}T09:00:00Z","v":2}}"#,
-            civil(today - 2)
-        );
-        std::fs::write(index.join("pr/oc/proc-macro1"), line + "\n").unwrap();
+        let mut sums = std::collections::HashMap::new();
+        for &(fixture, name, version, age) in REGISTRY {
+            // `cargo package` layout: everything under `<name>-<version>/`.
+            let mut packed = tar::Builder::new(flate2::write::GzEncoder::new(
+                Vec::new(),
+                flate2::Compression::default(),
+            ));
+            packed
+                .append_dir_all(
+                    format!("{name}-{version}"),
+                    fixtures.join(fixture).join("registry").join(name),
+                )
+                .unwrap();
+            let bytes = packed.into_inner().unwrap().finish().unwrap();
+            std::fs::create_dir_all(dl.join(name)).unwrap();
+            std::fs::write(dl.join(name).join(format!("{name}-{version}.crate")), &bytes).unwrap();
+            let cksum: String = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
+            let line = format!(
+                r#"{{"name":"{name}","vers":"{version}","deps":[],"cksum":"{cksum}","features":{{}},"yanked":false,"pubtime":"{}T09:00:00Z","v":2}}"#,
+                civil(today - age)
+            );
+            let at = index.join(&name[..2]).join(&name[2..4]);
+            std::fs::create_dir_all(&at).unwrap();
+            std::fs::write(at.join(name), line + "\n").unwrap();
+            sums.insert(name, cksum);
+        }
 
         let url = |p: &std::path::Path| {
             format!("file://{}", p.display().to_string().replace('\\', "/"))
@@ -135,7 +148,7 @@ fn look_alike_registry() -> &'static str {
             std::env::set_var("TURNCOAT_CRATES_INDEX_URL", url(&index));
             std::env::set_var("TURNCOAT_CRATES_DL_URL", url(&dl));
         }
-        cksum
+        sums
     })
 }
 
@@ -212,10 +225,10 @@ fn lock_summary(report: &turncoat_core::model::LockReport) -> Vec<String> {
 /// The same attack seen in a project's `Cargo.lock`: the look-alike is newly locked.
 #[test]
 fn a_look_alike_newly_locked_is_caught() {
-    let cksum = look_alike_registry();
+    let cksum = &look_alike_registry()["proc-macro1"];
     let report = turncoat_core::diff_cargo_lockfiles(
         &cargo_lock(&[]),
-        &cargo_lock(&[("proc-macro1", "1.0.0", Some(cksum))]),
+        &cargo_lock(&[("proc-macro1", "1.0.0", Some(cksum.as_str()))]),
         "Cargo.lock",
         &Options::default(),
         2,
@@ -243,10 +256,10 @@ fn a_look_alike_newly_locked_is_caught() {
 /// A lockfile that keeps a version but swaps its checksum, to one crates.io doesn't serve.
 #[test]
 fn a_swapped_checksum_is_caught() {
-    let cksum = look_alike_registry();
+    let cksum = &look_alike_registry()["proc-macro1"];
     let other = "0".repeat(64);
     let report = turncoat_core::diff_cargo_lockfiles(
-        &cargo_lock(&[("proc-macro1", "1.0.0", Some(cksum))]),
+        &cargo_lock(&[("proc-macro1", "1.0.0", Some(cksum.as_str()))]),
         &cargo_lock(&[("proc-macro1", "1.0.0", Some(&other))]),
         "Cargo.lock",
         &Options::default(),
@@ -261,4 +274,30 @@ fn a_swapped_checksum_is_caught() {
         ],
         "{report:#?}"
     );
+}
+
+/// rustdecimal (2022): a look-alike of `rust_decimal` whose `Decimal::new` fetched and ran a
+/// payload on GitLab CI. Its code runs only when called, so what flags the dependency is its
+/// name and age; the call-time code of a new dependency is not listed (see DESIGN).
+#[test]
+fn rustdecimal_replica_is_caught_by_its_name() {
+    look_alike_registry();
+    let fixture =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/crates/rustdecimal-replica");
+    let report = turncoat_core::diff(
+        &Source::Dir(fixture.join("old")),
+        &Source::Dir(fixture.join("new")),
+        &Options {
+            new_dependencies: true,
+            ..Options::default()
+        },
+    )
+    .expect("diff");
+    assert_eq!(
+        summary(&report, Severity::Medium),
+        ["HIGH T0 crate.dependency.look-alike Cargo.toml"],
+        "{:#?}",
+        report.findings
+    );
+    assert!(report.findings[0].message.contains("`rust_decimal`"));
 }
