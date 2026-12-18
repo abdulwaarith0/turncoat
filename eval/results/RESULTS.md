@@ -13,7 +13,7 @@ detected when turncoat reports a finding at or above the threshold; HIGH is the 
 - samples: 1448
 - analyzed: 1368
 - skipped (no clean baseline or extraction problem): 80
-- **detected at HIGH or above: 1357/1368 (99.2%)**
+- **detected at HIGH or above: 1363/1368 (99.6%)**
 - detected at MEDIUM or above: 1366/1368 (99.9%)
 
 Skipped, by reason:
@@ -25,10 +25,10 @@ Skipped, by reason:
 
 | Discovered | Analyzed | HIGH+ | MEDIUM+ |
 |---|---|---|---|
-| 2024-12-03 | 1 | 0 (0.0%) | 1 (100.0%) |
+| 2024-12-03 | 1 | 1 (100.0%) | 1 (100.0%) |
 | 2024-12-20 | 10 | 10 (100.0%) | 10 (100.0%) |
 | 2025-03-20 | 1 | 0 (0.0%) | 0 (0.0%) |
-| 2025-04-21 | 5 | 0 (0.0%) | 5 (100.0%) |
+| 2025-04-21 | 5 | 5 (100.0%) | 5 (100.0%) |
 | 2025-06-06 | 1 | 1 (100.0%) | 1 (100.0%) |
 | 2025-06-07 | 17 | 17 (100.0%) | 17 (100.0%) |
 | 2025-06-24 | 1 | 0 (0.0%) | 0 (0.0%) |
@@ -69,7 +69,7 @@ Skipped, by reason:
 | 2026-10-05 | 1 | 1 (100.0%) | 1 (100.0%) |
 | 2026-10-08 | 1 | 1 (100.0%) | 1 (100.0%) |
 
-Mean per-wave detection at HIGH+: 88.4% over 43 waves.
+Mean per-wave detection at HIGH+: 93.0% over 43 waves.
 
 ## What fired on detected samples (HIGH+, once per sample)
 
@@ -90,6 +90,7 @@ Mean per-wave detection at HIGH+: 88.4% over 43 waves.
 | `behavior.added.exec.dropped` | 105 |
 | `dependency.behavior.added.net.send` | 27 |
 | `npm.install-hook.changed` | 12 |
+| `behavior.added.net.send` | 7 |
 
 ## New dependencies
 
@@ -117,16 +118,10 @@ look (a new install script is one); this counts them all as alarms.
 
 | Package | Version | Baseline | Discovered | Max | Findings (MEDIUM+) |
 |---|---|---|---|---|---|
-| `@solana/web3.js` | 1.95.7 | 1.95.5 | 2024-12-03 | medium | medium behavior.added.net.send; medium behavior.added.net.send; medium behavior.added.net.send; medium behavior.added.net.send |
 | `@rxap/ngx-bootstrap` | 19.0.3 | 19.0.2 | 2025-03-20 | info | none |
-| `xrpl` | 2.14.2 | 2.14.1 | 2025-04-21 | medium | medium npm.dependency.added; medium npm.dependency.added; medium npm.dependency.added; medium npm.dependency.added |
-| `xrpl` | 4.2.1 | 4.2.0 | 2025-04-21 | medium | medium behavior.added.net.send; medium behavior.added.net.send |
-| `xrpl` | 4.2.2 | 4.2.0 | 2025-04-21 | medium | medium behavior.added.net.send; medium behavior.added.net.send; medium behavior.added.net.send |
-| `xrpl` | 4.2.3 | 4.2.0 | 2025-04-21 | medium | medium behavior.added.net.send; medium behavior.added.net.send; medium behavior.added.net.send; medium behavior.added.net.send |
-| `xrpl` | 4.2.4 | 4.2.0 | 2025-04-21 | medium | medium behavior.added.net.send; medium behavior.added.net.send; medium behavior.added.net.send; medium behavior.added.net.send |
 | `@rxap/ngx-bootstrap` | 19.0.4 | 19.0.2 | 2025-06-24 | info | none |
 | `@memtensor/memos-cloud-openclaw-plugin` | 0.1.21 | 0.1.20 | 2026-09-23 | medium | medium file.executable.added; medium behavior.added.exec.process; medium behavior.added.exec.process |
 | `@memtensor/memos-cloud-openclaw-plugin` | 0.1.23 | 0.1.22 | 2026-09-23 | medium | medium file.executable.added; medium behavior.added.exec.process; medium behavior.added.exec.process |
 | `@memtensor/memos-cloud-openclaw-plugin` | 0.1.25 | 0.1.24 | 2026-09-23 | medium | medium file.executable.added; medium behavior.added.exec.process; medium behavior.added.exec.process |
 
-Timing: median 365 ms, p95 1214 ms per diff (offline, release build).
+Timing: median 356 ms, p95 1132 ms per diff (offline, release build).
