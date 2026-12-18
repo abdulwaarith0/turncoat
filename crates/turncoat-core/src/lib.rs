@@ -175,7 +175,19 @@ pub fn diff(old: &Source, new: &Source, options: &Options) -> Result<Report, Err
                 .unwrap_or_else(today);
                 inspect_new_pypi_dependencies(&old, &new, &index, day)
             }
-            diff::Ecosystem::Crates => Vec::new(),
+            diff::Ecosystem::Crates => {
+                // Ages count from the day the new version was published, or from today.
+                let day = match new_source {
+                    Source::Crates(spec) => crates
+                        .version(spec)
+                        .ok()
+                        .and_then(|e| e.pubtime)
+                        .and_then(|t| pypi_index::iso_day(&t)),
+                    _ => None,
+                }
+                .unwrap_or_else(today);
+                inspect_new_crate_dependencies(&old, &new, &crates, day)
+            }
         };
         report.findings.extend(found);
     }
@@ -216,7 +228,14 @@ pub fn inspect(source: &Source, options: &Options, strict: bool) -> Result<Repor
             };
             diff::pypi_arrival_findings(&package, age)
         }
-        diff::Ecosystem::Crates => diff::crate_arrival_findings(&package),
+        diff::Ecosystem::Crates => {
+            let age = match source {
+                _ if strict => None,
+                Source::Crates(spec) => crate_age(&crates, &spec.name, today()),
+                _ => None,
+            };
+            diff::crate_arrival_findings(&package, age)
+        }
     };
     let mut findings = findings;
     diff::sort_findings(&mut findings);
@@ -371,6 +390,85 @@ fn inspect_pypi_dependency(
     let bytes = index.download(file)?;
     let dep = diff::analyze_pypi(&fetch::unpack_archive(&bytes, tree::Limits::default())?)?;
     Ok((dep, project.first_upload_day()))
+}
+
+/// Every crate the new version starts depending on (dev-dependencies aside, since they are
+/// never built for a dependent): its build script and proc-macro checked as
+/// [`diff::new_crate_dependency_findings`] does, its name against popular crates, and a name
+/// crates.io doesn't have flagged.
+fn inspect_new_crate_dependencies(
+    old: &diff::PackageAnalysis,
+    new: &diff::PackageAnalysis,
+    crates: &crates_index::Index,
+    release_day: i64,
+) -> Vec<Finding> {
+    let (Some(o), Some(n)) = (&old.cargo, &new.cargo) else {
+        return Vec::new();
+    };
+    let added: Vec<(&String, &cargo::Dependency)> = n
+        .deps
+        .iter()
+        .filter(|(name, d)| !o.deps.contains_key(*name) && !d.dev_only() && d.source.is_none())
+        .collect();
+    let mut out = Vec::new();
+    for (i, (name, dep)) in added.iter().enumerate() {
+        if i == MAX_NEW_DEPENDENCIES {
+            let rest: Vec<&str> = added[i..].iter().map(|(n, _)| n.as_str()).collect();
+            out.push(diff::crate_dependency_not_inspected(
+                &rest.join("`, `"),
+                &format!(
+                    "{} more new dependencies than the limit of {MAX_NEW_DEPENDENCIES}",
+                    rest.len()
+                ),
+            ));
+            break;
+        }
+        let requirement = dep.version.as_deref().unwrap_or("*");
+        let snippet = Some(format!("{}: {name} {requirement}", dep.field));
+        let found = crates.versions(name, false).and_then(|entries| {
+            let age = crate_age_of(&entries, release_day);
+            let entry = crates.resolve(name, requirement)?.ok_or_else(|| {
+                Error::BadSpec(format!(
+                    "no version of {name} on crates.io matches `{requirement}`"
+                ))
+            })?;
+            let bytes = crates.download(&entry)?;
+            let analysis =
+                diff::analyze_crate(&fetch::unpack_archive(&bytes, tree::Limits::default())?)?;
+            Ok((analysis, age))
+        });
+        match found {
+            Ok((analysis, age)) => {
+                let young = age.is_none_or(|d| d < diff::YOUNG_DEPENDENCY_DAYS);
+                if young && let Some(popular) = crates_index::look_alike(name) {
+                    out.push(diff::crate_dependency_look_alike(
+                        name,
+                        popular,
+                        snippet.clone(),
+                    ));
+                }
+                out.extend(diff::new_crate_dependency_findings(&analysis, age));
+            }
+            Err(Error::BadSpec(m)) if m.ends_with("is not on crates.io") => {
+                out.push(diff::crate_dependency_missing(name, snippet));
+            }
+            Err(e) => out.push(diff::crate_dependency_not_inspected(name, &reason(e))),
+        }
+    }
+    out
+}
+
+/// How many days before `day` a crate was first published; `None` when unknown. A crate
+/// published before the index recorded publish times counts as long established.
+fn crate_age(crates: &crates_index::Index, name: &str, day: i64) -> Option<i64> {
+    crate_age_of(&crates.versions(name, false).ok()?, day)
+}
+
+fn crate_age_of(entries: &[crates_index::IndexEntry], day: i64) -> Option<i64> {
+    match crates_index::first_published_day(entries)? {
+        Some(first) => Some(day - first),
+        None => Some(i64::from(i32::MAX)),
+    }
 }
 
 /// Today, in days since 1970-01-01.
