@@ -278,3 +278,87 @@ impl LockReport {
         self.packages.iter().flat_map(|p| p.findings.iter())
     }
 }
+/// Whether `host` belongs to a service a package's manifest names (`notify.bugsnag.com` for
+/// `bugsnag`, `accounts.google.com` for a crate with the keyword `google`). `about` is who the
+/// manifest says the package is, lowercase: name, keywords and links (see
+/// `PackageAnalysis::about`). The manifest is the publisher's own claim: worth something only
+/// for an established package.
+pub fn names_host(about: &str, host: &str) -> bool {
+    let labels: Vec<&str> = host.split('.').collect();
+    let words: Vec<&str> = about
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| w.len() >= 4 && !GENERIC_WORDS.contains(w))
+        .collect();
+    // Every label but the top-level domain, and none of the generic ones.
+    labels[..labels.len().saturating_sub(1)]
+        .iter()
+        .filter(|l| l.len() >= 4 && !GENERIC_LABELS.contains(l))
+        .any(|l| about.contains(l) || words.iter().any(|w| l.contains(w)))
+}
+
+/// Words of a manifest's links that say nothing about whose service it is.
+const GENERIC_WORDS: &[&str] = &[
+    "https",
+    "http",
+    "github",
+    "gitlab",
+    "bitbucket",
+    "codeberg",
+    "docs",
+    "rust",
+    "crate",
+    "crates",
+    "html",
+    "index",
+    "npmjs",
+    "node",
+    "nodejs",
+    "javascript",
+    "typescript",
+    "python",
+    "pypi",
+    "readthedocs",
+];
+
+/// Host labels that say nothing about whose service it is.
+const GENERIC_LABELS: &[&str] = &[
+    "www",
+    "api",
+    "apis",
+    "auth",
+    "login",
+    "cdn",
+    "static",
+    "mail",
+    "data",
+    "cloud",
+    "rest",
+    "rpc",
+    "mainnet",
+    "main",
+    "prod",
+    "production",
+    "service",
+    "services",
+    "workers",
+    "pages",
+    "github",
+    "githubusercontent",
+    "gitlab",
+    "herokuapp",
+    "vercel",
+    "netlify",
+    "appspot",
+    "azurewebsites",
+    "firebaseio",
+    "supabase",
+    "onrender",
+    "glitch",
+    "replit",
+    "deno",
+    "amazonaws",
+    "cloudfront",
+    "example",
+    "invalid",
+    "localhost",
+];
