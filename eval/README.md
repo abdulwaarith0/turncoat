@@ -23,6 +23,12 @@ The suites:
   `eval/results/RESULTS-crates.md`. `benign-crates.txt` (25 of them) runs in CI
   (`crates/turncoat-core/tests/regression_crates.rs`).
   `python -I eval/harness_crates.py eval/benign-crates-300.txt target/release/turncoat eval/results/results-crates.jsonl`
+- **Arriving packages** (`harness_arrivals.py`, no malware involved, so it runs outside Docker):
+  the clean updates the npm and PyPI evals chose (`results/benign.jsonl`,
+  `results/benign-pypi.jsonl`), each diffed with its new dependencies inspected, and each new
+  version run through `turncoat inspect`, as a project vetting it would. It measures what new
+  dependencies' import-time and call-time code adds.
+  `python -I eval/harness_arrivals.py target/release/turncoat arrivals-npm.jsonl npm eval/results/benign.jsonl`
 
 ## Safety rules
 
