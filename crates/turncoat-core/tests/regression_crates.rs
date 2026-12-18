@@ -2,7 +2,8 @@
 //!
 //! * Quiet: real versions of popular crates (`eval/benign-crates.txt`) must not produce
 //!   findings above their allowed severity.
-//! * Visible: what a real build script runs must still be seen, and who published a version.
+//! * Visible: what a real build script runs must still be seen, new dependencies must be
+//!   looked inside, and who published a version must be read.
 
 use std::path::PathBuf;
 
@@ -15,7 +16,8 @@ fn options() -> Options {
     Options {
         cache: default_cache_dir(),
         offline: false,
-        new_dependencies: false,
+        // As the CLI does by default.
+        new_dependencies: true,
     }
 }
 
@@ -102,5 +104,28 @@ fn publishers_are_read() {
     assert_eq!(
         (syn.account.as_deref(), syn.trusted),
         (Some("dtolnay"), None)
+    );
+}
+
+#[test]
+#[ignore = "network"]
+fn new_dependencies_are_inspected() {
+    // getrandom 0.4.0 added `rand_core` and `wasip3`, and moved to trusted publishing.
+    let (old, new) = parse_range("getrandom@0.3.4..0.4.0").unwrap();
+    let report = diff(&Source::Crates(old), &Source::Crates(new), &options()).unwrap();
+    let rules: Vec<&str> = report.findings.iter().map(|f| f.rule.as_str()).collect();
+    assert!(
+        rules.contains(&"crate.trusted-publishing.added"),
+        "{rules:?}"
+    );
+    assert!(
+        !rules.iter().any(|r| *r == "crate.dependency.not-inspected"),
+        "{:#?}",
+        report.findings
+    );
+    assert!(
+        report.findings.iter().all(|f| f.severity <= Severity::Low),
+        "{:#?}",
+        report.findings
     );
 }
