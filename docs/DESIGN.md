@@ -99,17 +99,35 @@ attack was a *new dependency* (`proc-macro1`, a typosquat of `proc-macro2`) with
 (b) recursive analysis of that dependency as a "diff against nothing", (c) a T0 check on it.
 Mostly, what a new dependency runs on its own arrival is listed (install hooks, `setup.py`,
 `.pth` files, build scripts, proc-macros, startup code), not its call-time code: every library
-calls something, and listing it all would bury the signal. For crates, three call-time cases
-are listed too:
-- Code that sends program data to a hardcoded host, runs a file it wrote, or hides what it
-  does (faster_log, 2025, posted wallet keys from its log packer). An established crate
+calls something, and listing it all would bury the signal. In every ecosystem, two more cases
+are listed:
+- Call-time code that sends program data to a hardcoded host, runs a file it wrote, or hides
+  what it does (faster_log, 2025, posted wallet keys from its log packer). A send to this
+  machine (`127.0.0.1`) or from a test file nothing loads doesn't count. An established package
   sending to a host its own manifest names (bugsnag to `notify.bugsnag.com`) is MEDIUM, as an
-  API client's would be. The manifest is the publisher's claim, so a young crate gets no such
-  allowance.
-- A dependency that the crate's own startup code (`#[ctor]`) calls. Its library code then runs
-  whenever a program using the crate starts, and is checked as startup code (uniswap-utils
-  calling evm-units, 2025).
-- A look-alike whose payload runs on call (rustdecimal, 2022) is caught by its name and age.
+  API client's would be; the manifest is the publisher's claim, so a young package gets no such
+  allowance. On npm and PyPI any established package's send is MEDIUM: across the 902 npm
+  packages of the eval's clean updates, SDKs and front-end bundles post to the services they
+  wrap (`api.openai.com` in an AI toolkit, `api.netlify.com` in a deployer) all the time. Across
+  300 popular crates they don't, so there it stays HIGH.
+- Code that runs because the parent starts. For npm and PyPI: a dependency the new version's
+  import-time code loads (`require('dep')` at the top of a file, `import dep` outside a
+  function) has its import-time code checked too, since it runs as soon as the parent is
+  imported. Only calls count there: a function bound or referenced at import time
+  (`promisify(cp.execFile)`, `t = window.fetch`) runs when called. That is the shape of
+  event-stream loading flatmap-stream (2018), though flatmap-stream's loader itself hides behind
+  hex-decoded names the JS analyzer doesn't follow yet. For crates: a dependency that the
+  crate's own startup code (`#[ctor]`) calls has its library code checked as startup code
+  (uniswap-utils calling evm-units, 2025).
+
+A crate look-alike whose payload runs on call (rustdecimal, 2022) is caught by its name and age.
+A young package (first published less than 90 days before the parent's release) keeps full
+severity, up to HIGH; an established one is MEDIUM at most, except for the strong signals above
+and npm install hooks (HIGH whatever their age). An established npm or PyPI package's
+import-time code is LOW: `Function('return this')`, a bundler's `require(name)` or a client
+built at import are everyday there (115 of the 902 npm packages), so it is shown, not raised.
+npm's version lists for installs carry no dates, so a package's age comes from its full version
+list, fetched only when an age would change a finding.
 
 ## 6. Capabilities (facts)
 
