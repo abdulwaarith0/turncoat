@@ -38,6 +38,26 @@ pub struct Crate {
     /// Name -> (table, requirement as written), for every dependency table, target-specific
     /// ones included.
     pub dependencies: BTreeMap<String, (String, String)>,
+    /// The same dependencies, parsed.
+    pub deps: BTreeMap<String, Dependency>,
+}
+
+/// One dependency of a crate, by the name of the crate it pulls in.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Dependency {
+    /// The table it is in: `dependencies`, `target.'cfg(unix)'.build-dependencies`, ...
+    pub field: String,
+    /// The version requirement, if any.
+    pub version: Option<String>,
+    /// Where it comes from when not crates.io: `git = <url>`, `path = <dir>`, `registry = <r>`.
+    pub source: Option<String>,
+}
+
+impl Dependency {
+    /// Only used to test or build examples: never compiled into a dependent's build.
+    pub fn dev_only(&self) -> bool {
+        self.field.ends_with("dev-dependencies")
+    }
 }
 
 /// Dependency tables of a manifest, and of each `[target.'cfg(..)']` section.
@@ -83,6 +103,7 @@ pub fn detect(tree: &FileTree) -> Result<Crate, Error> {
         });
 
     let mut dependencies = BTreeMap::new();
+    let mut deps = BTreeMap::new();
     let mut tables: Vec<(String, &toml::Table)> = DEP_TABLES
         .iter()
         .filter_map(|t| Some((t.to_string(), manifest.get(*t)?.as_table()?)))
@@ -103,9 +124,12 @@ pub fn detect(tree: &FileTree) -> Result<Crate, Error> {
                 .as_table()
                 .and_then(|t| string(t, "package"))
                 .unwrap_or_else(|| key.clone());
+            // A crate in several tables counts once, in the first (normal before build before
+            // dev); a later table only fills in what the first lacked.
             dependencies
-                .entry(real)
+                .entry(real.clone())
                 .or_insert_with(|| (field.clone(), requirement(spec)));
+            deps.entry(real).or_insert_with(|| dependency(&field, spec));
         }
     }
 
@@ -117,7 +141,25 @@ pub fn detect(tree: &FileTree) -> Result<Crate, Error> {
         lib,
         links: string(package, "links"),
         dependencies,
+        deps,
     })
+}
+
+fn dependency(field: &str, spec: &toml::Value) -> Dependency {
+    let get = |key: &str| {
+        spec.as_table()
+            .and_then(|t| t.get(key))
+            .and_then(toml::Value::as_str)
+            .map(str::to_string)
+    };
+    let source = ["git", "path", "registry"]
+        .iter()
+        .find_map(|k| get(k).map(|v| format!("{k} = {v}")));
+    Dependency {
+        field: field.to_string(),
+        version: spec.as_str().map(str::to_string).or_else(|| get("version")),
+        source,
+    }
 }
 
 /// A dependency's requirement as one line: `1.0`, `git = https://..`, `path = ../x`.
@@ -284,6 +326,15 @@ winapi = "0.3"
                 "syn dependencies 2",
                 "winapi target.'cfg(windows)'.dependencies 0.3",
             ]
+        );
+        let parsed = &c.deps["winapi"];
+        assert_eq!(
+            (
+                parsed.version.as_deref(),
+                parsed.source.as_deref(),
+                parsed.dev_only()
+            ),
+            (Some("0.3"), None, false)
         );
         let entries = entry_tiers(&c, &t);
         assert_eq!(entries["build.rs"].tier, Tier::Install);
