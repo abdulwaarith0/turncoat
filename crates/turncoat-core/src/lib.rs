@@ -266,7 +266,9 @@ pub fn inspect(source: &Source, options: &Options, strict: bool) -> Result<Repor
                 Source::Crates(spec) => crate_age(&crates, &spec.name, today()),
                 _ => None,
             };
-            diff::crate_arrival_findings(&package, age)
+            // A crate with no library is used only by installing its command.
+            let binaries = package.cargo.as_ref().is_some_and(|c| c.lib.is_none());
+            diff::crate_arrival_findings(&package, age, binaries)
         }
     };
     let mut findings = findings;
@@ -1252,7 +1254,8 @@ fn inspect_cargo_lock_change(change: &lockfile::LockChange, ctx: &CargoLockCtx<'
         )
     });
     match compared {
-        Some((_, Ok(report))) => {
+        Some((_, Ok(mut report))) => {
+            diff::crate_as_dependency(&mut report.findings);
             package.files = Some(report.files);
             package.findings.extend(report.findings);
         }
