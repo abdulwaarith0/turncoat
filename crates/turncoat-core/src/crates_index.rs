@@ -6,6 +6,7 @@
 //! `TURNCOAT_CRATES_API_URL` (a mirror, or a test server). A `file://` URL reads a directory
 //! laid out the same way.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
 
@@ -113,6 +114,28 @@ struct VersionJson {
 struct User {
     login: String,
 }
+
+/// One page of `/api/v1/crates/{name}/versions`.
+#[derive(Deserialize)]
+struct VersionsPage {
+    versions: Vec<VersionRow>,
+    meta: PageMeta,
+}
+
+#[derive(Deserialize)]
+struct VersionRow {
+    num: String,
+    created_at: String,
+    published_by: Option<User>,
+}
+
+#[derive(Deserialize)]
+struct PageMeta {
+    next_page: Option<String>,
+}
+
+/// At most this many pages of 100 versions are read to learn who published before.
+const MAX_VERSION_PAGES: usize = 20;
 
 #[derive(Deserialize)]
 struct TrustPub {
@@ -321,6 +344,54 @@ impl Index {
                 format!("{}:{place}", t.provider)
             }),
         })
+    }
+}
+
+impl Index {
+    /// Every account that published a version of the crate before `spec` (crates.io records
+    /// the account from 2019 on). Cached: it never changes.
+    pub fn earlier_publishers(&self, spec: &Spec) -> Result<BTreeSet<String>, Error> {
+        let cache = self.cache_path(&[
+            "publishers",
+            &normalize_name(&spec.name),
+            &format!("{}.json", spec.version),
+        ]);
+        if let Some(set) = cache
+            .as_deref()
+            .and_then(|p| fs::read(p).ok())
+            .and_then(|b| serde_json::from_slice(&b).ok())
+        {
+            return Ok(set);
+        }
+        let base = format!("{}/crates/{}/versions", self.api, spec.name);
+        let mut query = "?per_page=100&sort=date".to_string();
+        let mut rows = Vec::new();
+        for _ in 0..MAX_VERSION_PAGES {
+            let bytes = self.get(&format!("{base}{query}"), None, true, &spec.name)?;
+            let page: VersionsPage = serde_json::from_slice(&bytes).map_err(|e| {
+                Error::BadManifest(format!("crates.io versions of {}: {e}", spec.name))
+            })?;
+            rows.extend(page.versions);
+            match page.meta.next_page {
+                Some(next) => query = next,
+                None => break,
+            }
+        }
+        let at = rows
+            .iter()
+            .find(|r| r.num == spec.version)
+            .map(|r| r.created_at.clone())
+            .ok_or_else(|| Error::BadSpec(format!("{spec} is not on crates.io")))?;
+        // RFC 3339 times in UTC sort as text.
+        let set: BTreeSet<String> = rows
+            .into_iter()
+            .filter(|r| r.created_at < at)
+            .filter_map(|r| r.published_by.map(|u| u.login))
+            .collect();
+        if let (Some(path), Ok(json)) = (&cache, serde_json::to_vec(&set)) {
+            write_atomic(path, &json);
+        }
+        Ok(set)
     }
 }
 
