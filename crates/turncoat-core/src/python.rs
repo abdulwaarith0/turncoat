@@ -32,6 +32,37 @@ use crate::model::{Capability, Fact};
 
 pub const API_DECODED_EXEC: &str = "runs code decoded at runtime";
 pub const API_PYARMOR: &str = "PyArmor-protected code";
+/// `_ = eval("eval")`: a code-running builtin fetched by evaluating its name, so later calls
+/// through `_` don't name it. One obfuscator template in the 2022-2026 first-release malware
+/// opens this way; no clean code needs it.
+pub const API_EVALUATED_NAME: &str = "builtin fetched by evaluating its name";
+
+/// Builtins whose name, evaluated, hands back a way to run or reach any code.
+const HIDDEN_BUILTINS: &[&str] = &[
+    "eval",
+    "exec",
+    "compile",
+    "execfile",
+    "__import__",
+    "getattr",
+    "globals",
+    "__builtins__",
+];
+
+/// `eval("os.system")`: the dotted name a string evaluates to, if it is only that.
+fn evaluated_name(expr: &Expr) -> Option<String> {
+    let text = string_value(expr)?;
+    let text = text.trim();
+    let ok = !text.is_empty()
+        && text.split('.').all(|part| {
+            let mut chars = part.chars();
+            chars
+                .next()
+                .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+                && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+        });
+    ok.then(|| text.to_string())
+}
 
 /// Whether turncoat analyzes this path as Python.
 pub fn is_python_path(path: &str) -> bool {
@@ -780,6 +811,28 @@ fn static_path(expr: &Expr, names: &HashMap<String, BTreeSet<String>>) -> Vec<St
                     .into_iter()
                     .collect();
             }
+            // `eval('os.system')` is that name's value.
+            if funcs.iter().any(|f| f == "eval")
+                && let Some(name) = call.arguments.args.first().and_then(evaluated_name)
+            {
+                let (head, rest) = name
+                    .split_once('.')
+                    .map_or((name.as_str(), ""), |(h, r)| (h, r));
+                let heads = match names.get(head) {
+                    Some(paths) => paths.iter().cloned().collect(),
+                    None => vec![head.to_string()],
+                };
+                return heads
+                    .into_iter()
+                    .map(|h| {
+                        if rest.is_empty() {
+                            h
+                        } else {
+                            format!("{h}.{rest}")
+                        }
+                    })
+                    .collect();
+            }
             // `getattr(os, 'system')`
             if funcs.iter().any(|f| f == "getattr")
                 && let [obj, attr, ..] = call.arguments.args.as_ref()
@@ -1195,6 +1248,18 @@ impl Detector<'_> {
         }
         for func in &funcs {
             match func.as_str() {
+                "eval"
+                    if first
+                        .and_then(evaluated_name)
+                        .is_some_and(|n| HIDDEN_BUILTINS.contains(&n.as_str())) =>
+                {
+                    self.push(
+                        Capability::CodeObfuscated,
+                        API_EVALUATED_NAME.into(),
+                        start,
+                        false,
+                    );
+                }
                 // Running a fixed string (`eval('__IPYTHON__')`) runs code that is right there.
                 "exec" | "eval" | "compile" | "execfile"
                     if first.is_some_and(|a| string_value(a).is_some()) => {}
@@ -1552,6 +1617,35 @@ mod tests {
         v.sort();
         v.dedup();
         v
+    }
+
+    #[test]
+    fn builtins_fetched_by_evaluating_their_names() {
+        // The shape of one obfuscator template (inert): an alias of eval made by evaluating
+        // "eval", builtins rebuilt through it, then a decoded string run.
+        let src = "import base64\n_____ = eval('eval')\n__ = _____('exec')\n\
+                   __(base64.b64decode(b'cGFzcw==').decode())\n";
+        assert_eq!(
+            apis(src),
+            vec![
+                "code.dynamic exec",
+                "code.obfuscated builtin fetched by evaluating its name",
+                "code.obfuscated runs code decoded at runtime",
+            ]
+        );
+        // Through the alias, a name resolves like the name itself.
+        assert_eq!(
+            apis("e = eval('eval')\nrun = e('os.system')\nimport os\nrun('id')\n"),
+            vec![
+                "code.obfuscated builtin fetched by evaluating its name",
+                "exec.process os.system",
+            ]
+        );
+        // Fixed strings that aren't a code-running builtin stay quiet.
+        assert!(
+            apis("in_ipython = eval('__IPYTHON__')\nx = eval('1 + 1')\ny = eval('math.pi')\n")
+                .is_empty()
+        );
     }
 
     #[test]
