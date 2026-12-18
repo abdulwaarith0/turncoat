@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::Error;
+use crate::cargo;
 use crate::graph;
 use crate::js::{self, JsAnalysis};
 use crate::model::{
@@ -11,6 +12,7 @@ use crate::model::{
 use crate::npm::{self, DepSource, Hook, Manifest};
 use crate::pypi;
 use crate::python;
+use crate::rust;
 use crate::tree::{FileTree, Fnv1a};
 
 /// JS files above this size are not parsed. They are reported as "behavior unknown" when new
@@ -39,6 +41,8 @@ pub struct PackageAnalysis {
     pub ecosystem: Ecosystem,
     /// For PyPI: the release's packaging (wheel or sdist), startup files and build backend.
     pub pypi: Option<pypi::Distribution>,
+    /// For crates.io: the manifest's build script, proc-macro flag and native link.
+    pub cargo: Option<cargo::Crate>,
     pub hooks: Vec<Hook>,
     /// Real files, plus one pseudo-file per install hook command (see [`hook_key`]).
     pub files: BTreeMap<String, FileInfo>,
@@ -54,6 +58,7 @@ pub struct PackageAnalysis {
 pub enum Ecosystem {
     Npm,
     Pypi,
+    Crates,
 }
 
 impl Ecosystem {
@@ -61,6 +66,7 @@ impl Ecosystem {
         match self {
             Ecosystem::Npm => "npm",
             Ecosystem::Pypi => "pypi",
+            Ecosystem::Crates => "crates",
         }
     }
 }
@@ -135,6 +141,7 @@ pub fn analyze_npm_with(
         },
         ecosystem: Ecosystem::Npm,
         pypi: None,
+        cargo: None,
         hook_lookalikes,
         hooks,
         files,
@@ -150,12 +157,14 @@ enum Lang {
     Python,
     /// A `.pth` file: its `import` lines are Python run on startup.
     Pth,
+    Rust,
 }
 
 fn analyze_source(lang: Lang, path: &str, source: &str) -> JsAnalysis {
     match lang {
         Lang::Js => js::analyze(path, source),
         Lang::Python => python::analyze(source),
+        Lang::Rust => rust::analyze(source),
         Lang::Pth => python::pth_code(source)
             .map(|code| python::analyze(&code))
             .unwrap_or(JsAnalysis {
@@ -378,6 +387,35 @@ pub fn analyze_pypi(tree: &FileTree) -> Result<PackageAnalysis, Error> {
         files,
         registry: None,
         hook_lookalikes: Vec::new(),
+        cargo: None,
+    })
+}
+
+pub fn analyze_crate(tree: &FileTree) -> Result<PackageAnalysis, Error> {
+    let krate = cargo::detect(tree)?;
+    let entries = cargo::entry_tiers(&krate, tree);
+    let files = build_files(
+        tree,
+        entries
+            .into_iter()
+            .map(|(path, e)| (path, (e.tier, e.reached_from)))
+            .collect(),
+        |path| rust::is_rust_path(path).then_some(Lang::Rust),
+        |path, spec| cargo::resolve(path, spec, tree),
+    );
+    Ok(PackageAnalysis {
+        id: PackageId {
+            name: krate.name.clone(),
+            version: krate.version.clone(),
+        },
+        ecosystem: Ecosystem::Crates,
+        dependencies: krate.dependencies.clone(),
+        pypi: None,
+        cargo: Some(krate),
+        hooks: Vec::new(),
+        files,
+        registry: None,
+        hook_lookalikes: Vec::new(),
     })
 }
 
@@ -509,7 +547,177 @@ pub fn diff(old: &PackageAnalysis, new: &PackageAnalysis) -> Report {
     match new.ecosystem {
         Ecosystem::Npm => diff_npm(old, new),
         Ecosystem::Pypi => diff_pypi(old, new),
+        Ecosystem::Crates => diff_crates(old, new),
     }
+}
+
+pub fn diff_crates(old: &PackageAnalysis, new: &PackageAnalysis) -> Report {
+    let mut findings = Vec::new();
+    diff_crate_manifest(old, new, &mut findings);
+    diff_crate_dependencies(old, new, &mut findings);
+    diff_native(old, new, &mut findings);
+    let files = diff_files(old, new, &mut findings);
+    sort_findings(&mut findings);
+    Report {
+        ecosystem: "crates",
+        old: old.id.clone(),
+        new: new.id.clone(),
+        files,
+        findings,
+    }
+}
+
+/// A finding about the crate's manifest.
+fn crate_finding(
+    rule: &str,
+    severity: Severity,
+    change: Change,
+    message: String,
+    snippet: Option<String>,
+) -> Finding {
+    pypi_finding(rule, severity, change, message, "Cargo.toml", snippet)
+}
+
+/// Code that starts running at compile time: a new build script, a crate turned proc-macro, a
+/// new native link. What that code does is reported from the files themselves.
+fn diff_crate_manifest(old: &PackageAnalysis, new: &PackageAnalysis, out: &mut Vec<Finding>) {
+    let (Some(o), Some(n)) = (&old.cargo, &new.cargo) else {
+        return;
+    };
+    if let (None, Some(build)) = (&o.build, &n.build) {
+        out.push(crate_finding(
+            "crate.build-script.added",
+            Severity::Low,
+            Change::Added,
+            format!("New build script `{build}`: it runs on every machine that compiles the crate"),
+            Some(format!("build = \"{build}\"")),
+        ));
+    }
+    if n.proc_macro && !o.proc_macro {
+        out.push(crate_finding(
+            "crate.proc-macro.added",
+            Severity::Low,
+            Change::Added,
+            "The crate is now a proc-macro: its library runs inside the compiler wherever its macros are used".into(),
+            Some("proc-macro = true".into()),
+        ));
+    }
+    if let Some(links) = &n.links
+        && o.links.as_ref() != Some(links)
+    {
+        out.push(crate_finding(
+            "crate.links.added",
+            Severity::Low,
+            Change::Added,
+            format!("Now links the native library `{links}`"),
+            Some(format!("links = \"{links}\"")),
+        ));
+    }
+}
+
+fn diff_crate_dependencies(old: &PackageAnalysis, new: &PackageAnalysis, out: &mut Vec<Finding>) {
+    for (name, (field, req)) in &new.dependencies {
+        let snippet = Some(format!("{field}: {name} {req}"));
+        let unregistered = req.contains("git = ") || req.contains("path = ");
+        match old.dependencies.get(name) {
+            None => {
+                let (rule, severity, message) = if unregistered {
+                    (
+                        "crate.dependency.added-unregistered",
+                        Severity::Medium,
+                        format!("New dependency `{name}` comes from outside crates.io ({req})"),
+                    )
+                } else if field.ends_with("dev-dependencies") {
+                    (
+                        "crate.dependency.added",
+                        Severity::Info,
+                        format!("New dev-dependency `{name}`: used only to test or build examples"),
+                    )
+                } else if field.ends_with("build-dependencies") {
+                    (
+                        "crate.build-dependency.added",
+                        Severity::Low,
+                        format!(
+                            "New build dependency `{name}`: compiled and run when the crate is built"
+                        ),
+                    )
+                } else {
+                    (
+                        "crate.dependency.added",
+                        Severity::Low,
+                        format!("New dependency `{name}`: compiled into every build"),
+                    )
+                };
+                out.push(crate_finding(
+                    rule,
+                    severity,
+                    Change::Added,
+                    message,
+                    snippet,
+                ));
+            }
+            Some((old_field, old_req)) if old_req != req || old_field != field => {
+                out.push(crate_finding(
+                    "crate.dependency.changed",
+                    Severity::Info,
+                    Change::Changed,
+                    format!("Dependency `{name}` changed (was {old_field}: {old_req})"),
+                    snippet,
+                ));
+            }
+            Some(_) => {}
+        }
+    }
+    for (name, (field, req)) in &old.dependencies {
+        if !new.dependencies.contains_key(name) {
+            out.push(crate_finding(
+                "crate.dependency.removed",
+                Severity::Info,
+                Change::Removed,
+                format!("Dependency `{name}` removed"),
+                Some(format!("{field}: {name} {req}")),
+            ));
+        }
+    }
+}
+
+/// What a crate runs as it arrives, for a crate that wasn't there before: its build script,
+/// its proc-macro library and the code they reach, HIGH at most.
+pub fn crate_arrival_findings(dep: &PackageAnalysis) -> Vec<Finding> {
+    let empty = PackageAnalysis {
+        id: PackageId {
+            name: dep.id.name.clone(),
+            version: "0.0.0".into(),
+        },
+        ecosystem: dep.ecosystem,
+        pypi: None,
+        cargo: dep.cargo.as_ref().map(|c| cargo::Crate {
+            version: "0.0.0".into(),
+            dependencies: BTreeMap::new(),
+            ..c.clone()
+        }),
+        hooks: Vec::new(),
+        files: BTreeMap::new(),
+        dependencies: BTreeMap::new(),
+        registry: None,
+        hook_lookalikes: Vec::new(),
+    };
+    let mut out: Vec<Finding> = diff_crates(&empty, dep)
+        .findings
+        .into_iter()
+        .filter(|f| {
+            f.rule == "file.executable.disguised"
+                || (f.tier == Some(Tier::Install)
+                    && f.severity >= Severity::Medium
+                    && !f.rule.starts_with("crate."))
+        })
+        .map(|mut f| {
+            f.severity = f.severity.min(Severity::High);
+            f
+        })
+        .collect();
+    sort_findings(&mut out);
+    out
 }
 
 pub fn diff_pypi(old: &PackageAnalysis, new: &PackageAnalysis) -> Report {
@@ -875,6 +1083,7 @@ pub fn npm_arrival_findings(dep: &PackageAnalysis) -> Vec<Finding> {
         dependencies: BTreeMap::new(),
         registry: None,
         hook_lookalikes: Vec::new(),
+        cargo: None,
     };
     let native_build = |f: &Finding| {
         f.rule == "npm.install-hook.added"
@@ -962,6 +1171,7 @@ pub fn pypi_arrival_findings(dep: &PackageAnalysis, age_days: Option<i64>) -> Ve
         dependencies: BTreeMap::new(),
         registry: None,
         hook_lookalikes: Vec::new(),
+        cargo: None,
     };
     let young = age_days.is_none_or(|d| d < YOUNG_DEPENDENCY_DAYS);
     let drop_box = |f: &Finding| f.message.ends_with(DROP_BOX_NOTE);
@@ -1484,9 +1694,12 @@ fn diff_files(old: &PackageAnalysis, new: &PackageAnalysis, out: &mut Vec<Findin
                     verb(fact.capability)
                 ),
                 (Change::Added, _) if drop_box => {
-                    format!("{}; {DROP_BOX_NOTE}", message_for(fact, tier, change))
+                    format!(
+                        "{}; {DROP_BOX_NOTE}",
+                        message_for(fact, tier, change, new.ecosystem)
+                    )
                 }
-                _ => message_for(fact, tier, change),
+                _ => message_for(fact, tier, change, new.ecosystem),
             };
             out.push(Finding {
                 rule: format!("{rule}.{}", fact.capability),
@@ -1627,11 +1840,13 @@ fn verb(cap: Capability) -> &'static str {
     }
 }
 
-fn message_for(fact: &Fact, tier: Tier, change: Change) -> String {
-    let when = match tier {
-        Tier::Install => "Install-time code",
-        Tier::Import => "Code that runs on import",
-        Tier::Call => "Code",
+fn message_for(fact: &Fact, tier: Tier, change: Change, ecosystem: Ecosystem) -> String {
+    let when = match (tier, ecosystem) {
+        (Tier::Install, Ecosystem::Crates) => "Code that runs at compile time",
+        (Tier::Install, _) => "Install-time code",
+        (Tier::Import, Ecosystem::Crates) => "Code that runs when a program using the crate starts",
+        (Tier::Import, _) => "Code that runs on import",
+        (Tier::Call, _) => "Code",
     };
     match change {
         Change::Moved => format!(
