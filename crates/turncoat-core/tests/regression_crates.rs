@@ -119,7 +119,7 @@ fn new_dependencies_are_inspected() {
         "{rules:?}"
     );
     assert!(
-        !rules.iter().any(|r| *r == "crate.dependency.not-inspected"),
+        !rules.contains(&"crate.dependency.not-inspected"),
         "{:#?}",
         report.findings
     );
