@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Run the evaluation with the isolation flags.
-# Usage: eval/run.sh build|fetch|probe|newdeps|fetch-deps|analyze|benign|report
+# Usage: eval/run.sh build|fetch|probe|newdeps|fetch-deps|analyze|benign|report|arrivals [label]
 #        eval/run.sh pypi-fetch|pypi-analyze|pypi-benign|pypi-report
 #        eval/run.sh intent-fetch|intent-analyze|intent-benign|intent-report
 #
@@ -10,7 +10,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-IMAGE=turncoat-eval
+IMAGE="${IMAGE:-turncoat-eval}"
 VOLUME=turncoat-eval
 mkdir -p eval/results
 RESULTS="$(pwd)/eval/results"
@@ -54,6 +54,14 @@ case "${1:-}" in
     ;;
   report)
     docker run "${hardened[@]}" --network none -v "$RESULTS:/out" "$IMAGE" report
+    ;;
+  arrivals)
+    # Network on: clean registry versions only (the benign phase's pairs), each diffed and
+    # inspected. Opens no sample. Optional label: results go to arrivals-npm[-label].jsonl.
+    docker run "${hardened[@]}" -v "$VOLUME:/data" -v "$RESULTS:/out" \
+      -e TURNCOAT_CACHE=/data/arrivals-cache -e THREADS="${THREADS:-4}" \
+      --entrypoint python3 "$IMAGE" /opt/eval/harness_arrivals.py \
+      turncoat "/out/arrivals-npm${2:+-$2}.jsonl" npm /out/benign.jsonl
     ;;
   pypi-fetch)
     # Network on: the encrypted PyPI samples and the clean baselines. Opens no sample.
