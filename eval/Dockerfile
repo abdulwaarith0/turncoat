@@ -13,6 +13,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=build /src/target/release/turncoat /usr/local/bin/turncoat
 COPY eval/harness.py eval/harness_pypi.py eval/harness_intent.py eval/harness_arrivals.py /opt/eval/
+COPY eval/benign-crates-300.txt eval/benign-crates-bins.txt /opt/eval/
 # Never run as root; /data is the only writable place in the fetch phase.
 RUN useradd --create-home --uid 10001 eval && mkdir /data /out && chown eval /data /out
 USER eval
