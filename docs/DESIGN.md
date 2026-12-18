@@ -74,7 +74,7 @@ For each ecosystem we enumerate **entry surfaces**, ranked by how automatically 
 |------|---------|-----|------|-----------|
 | T0 **install/build time** | runs on install or build, no import needed | `preinstall`/`install`/`postinstall` scripts; `binding.gyp` (implicit `node-gyp rebuild` when no install script); `prepare` for git deps | `setup.py` (sdist builds); in-tree build backends (`backend-path`); `.pth` files in wheels (run on *every* interpreter start) | `build.rs` (or `package.build` path); proc-macro crates (`proc-macro = true`) of any dependency |
 | T1 **import time** | runs when the package is loaded | `main`/`exports` module top level | `__init__.py` top level | program start: `#[ctor]`/`#[dtor]` functions and statics in `.init_array`, `__mod_init_func` or `.CRT$XC*`/`.CRT$XI*` (Rust has no other load-time code) |
-| T2 **on call** | runs only when the user calls it | everything else reachable from exports | everything else | everything else |
+| T2 **on call** | runs only when the user calls it | everything else reachable from exports | everything else | everything else, including binaries (`src/main.rs`, `src/bin/`, `[[bin]]`): they run when the installed command is run, and never for a crate used as a dependency |
 | Meta | not code, but changes trust | new/removed deps, `optionalDependencies`, bundled binaries (`.node`, `.so`, `.exe`), publisher change (`_npmUser`), provenance dropped | new deps, new maintainers, wheel-only binaries | new deps, `links` key, `include_bytes!` of opaque blobs |
 
 A finding's severity = *capability risk* x *tier* x *novelty*. A new network call reachable from
@@ -84,10 +84,14 @@ host the old version never named (`net.send`), which is how call-time key theft 
 `@solana/web3.js`).
 
 For crates the import graph is the module tree: `mod x;`, `#[path]` and `include!` from the
-build script and the library root. Code Cargo never builds for a dependent is left out:
-items marked `#[test]` or `#[cfg(test)]`, and `tests/`, `examples/` and `benches/` files that
-nothing reaches (LOW). Only those directories: a file the module tree misses elsewhere (a `mod`
-declared by a macro) keeps its severity, so hiding code that way doesn't lower it.
+build script, the library root and each binary root. Code Cargo never builds for a dependent is
+left out: items marked `#[test]` or `#[cfg(test)]`, and `tests/`, `examples/` and `benches/`
+files that nothing reaches (LOW). Only those directories: a file the module tree misses
+elsewhere (a `mod` declared by a macro) keeps its severity, so hiding code that way doesn't
+lower it. Code only binaries reach runs for whoever installs the crate's command: a `diff`
+keeps its severity, a new dependency skips it, a `Cargo.lock` update makes it LOW, and
+`inspect` keeps it only when the crate has no library. A file the library also reaches counts
+as library code.
 
 **Reachability in v1** is the module import graph from each entry surface (file-level), not a
 full call graph. Good enough to separate "postinstall pulls in `lib/x.js` which opens a socket"
