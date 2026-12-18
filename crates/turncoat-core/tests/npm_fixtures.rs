@@ -133,3 +133,23 @@ fn install_tier_reaches_through_imports() {
     );
     assert_eq!(net.reached_from, vec!["main", "postinstall"]);
 }
+
+#[test]
+fn call_time_send_to_a_new_host_is_high() {
+    let r = diff("call-time-send");
+    // Sending to a host the old version never named stays HIGH even in code that runs on
+    // call; sending to a host it already used is an ordinary call-time change.
+    let sends: Vec<_> = r
+        .findings
+        .iter()
+        .filter(|f| f.rule == "behavior.added.net.send")
+        .map(|f| (f.severity, f.tier, f.line))
+        .collect();
+    assert_eq!(
+        sends,
+        [
+            (Severity::High, Some(Tier::Call), Some(10)),
+            (Severity::Medium, Some(Tier::Call), Some(6)),
+        ]
+    );
+}
