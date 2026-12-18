@@ -114,9 +114,11 @@ are listed:
   import-time code loads (`require('dep')` at the top of a file, `import dep` outside a
   function) has its import-time code checked too, since it runs as soon as the parent is
   imported. Only calls count there: a function bound or referenced at import time
-  (`promisify(cp.execFile)`, `t = window.fetch`) runs when called. That is the shape of
-  event-stream loading flatmap-stream (2018), though flatmap-stream's loader itself hides behind
-  hex-decoded names the JS analyzer doesn't follow yet. For crates: a dependency that the
+  (`promisify(cp.execFile)`, `t = window.fetch`) runs when called. That is how event-stream
+  3.3.6 ran flatmap-stream (2018): its loader called `require` through another name with
+  hex-decoded module and property names, and compiled the decrypted payload with
+  `new module.constructor`; the JS analyzer reports names decoded at run time as hidden code
+  and module compiling as dynamic code. For crates: a dependency that the
   crate's own startup code (`#[ctor]`) calls has its library code checked as startup code
   (uniswap-utils calling evm-units, 2025).
 
