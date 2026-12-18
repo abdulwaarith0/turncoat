@@ -1,0 +1,7 @@
+[package]
+name = "sui-indexer-lite"
+version = "0.3.1"
+edition = "2021"
+
+[dependencies]
+mysten-metrics = "0.7"
