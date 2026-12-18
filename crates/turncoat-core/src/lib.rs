@@ -233,7 +233,21 @@ pub fn inspect(source: &Source, options: &Options, strict: bool) -> Result<Repor
     };
     let package = load(source, &registry, &index, &crates, kind)?;
     let findings = match package.ecosystem {
-        diff::Ecosystem::Npm => diff::npm_arrival_findings(&package),
+        // A package being vetted is one the project would load: its import-time code counts.
+        diff::Ecosystem::Npm => {
+            let unknown = diff::npm_arrival_findings(&package, None, true);
+            let age = match source {
+                _ if strict => None,
+                Source::Npm(spec) if age_matters(&unknown) => {
+                    npm_age(&registry, &spec.name, &spec.version, today())
+                }
+                _ => None,
+            };
+            match age {
+                Some(_) => diff::npm_arrival_findings(&package, age, true),
+                None => unknown,
+            }
+        }
         diff::Ecosystem::Pypi => {
             let age = match source {
                 _ if strict => None,
@@ -244,7 +258,7 @@ pub fn inspect(source: &Source, options: &Options, strict: bool) -> Result<Repor
                     .map(|first| today() - first),
                 _ => None,
             };
-            diff::pypi_arrival_findings(&package, age)
+            diff::pypi_arrival_findings(&package, age, true)
         }
         diff::Ecosystem::Crates => {
             let age = match source {
@@ -293,6 +307,18 @@ fn inspect_new_dependencies(
             npm::registry_request(name, spec).map(|(real, range)| (name.as_str(), real, range))
         })
         .collect();
+    // Ages count from the day the new version was published, or from today for a local
+    // package; looked up only when an age changes a finding.
+    let parent_day = std::cell::OnceCell::new();
+    let day = || {
+        *parent_day.get_or_init(|| {
+            new.registry
+                .as_ref()
+                .and_then(|_| registry.publish_days(&new.id.name, &new.id.version).ok())
+                .and_then(|days| days.get(&new.id.version).copied())
+                .unwrap_or_else(today)
+        })
+    };
     let mut out = Vec::new();
     for (i, &(name, real, range)) in added.iter().enumerate() {
         if i == MAX_NEW_DEPENDENCIES {
@@ -308,7 +334,10 @@ fn inspect_new_dependencies(
             break;
         }
         match inspect_dependency(registry, real, range) {
-            Ok(Inspected::Package(dep)) => out.extend(diff::new_dependency_findings(name, &dep)),
+            Ok(Inspected::Package(dep)) => {
+                let loaded = diff::loads_at_start(new, &BTreeSet::from([name.to_string()]));
+                out.extend(npm_dependency_findings(registry, name, &dep, loaded, day));
+            }
             Ok(Inspected::TakenDown) => out.push(diff::dependency_taken_down(name, real)),
             Err(e) => out.push(diff::dependency_not_inspected(
                 name,
@@ -320,6 +349,46 @@ fn inspect_new_dependencies(
         }
     }
     out
+}
+
+/// [`diff::new_dependency_findings`] of an npm package, its age looked up only when it changes
+/// a finding (`day`: the day ages count from).
+fn npm_dependency_findings(
+    registry: &fetch::Registry,
+    name: &str,
+    dep: &diff::PackageAnalysis,
+    loaded: bool,
+    day: impl FnOnce() -> i64,
+) -> Vec<Finding> {
+    let unknown = diff::new_dependency_findings(name, dep, None, loaded);
+    if !age_matters(&unknown) {
+        return unknown;
+    }
+    match npm_age(registry, &dep.id.name, &dep.id.version, day()) {
+        Some(age) => diff::new_dependency_findings(name, dep, Some(age), loaded),
+        None => unknown,
+    }
+}
+
+/// Whether an npm package's age could lower one of its arrival findings: those past install
+/// time are capped by age (see [`diff::npm_arrival_findings`]).
+fn age_matters(findings: &[Finding]) -> bool {
+    findings
+        .iter()
+        .any(|f| f.tier != Some(Tier::Install) && f.severity >= Severity::Medium)
+}
+
+/// How many days before `day` an npm package was first published; `None` when the registry
+/// can't say (offline without the dates cached, or a mirror without them).
+fn npm_age(registry: &fetch::Registry, name: &str, version: &str, day: i64) -> Option<i64> {
+    let days = registry.publish_days(name, version).ok()?;
+    let first = days.get("created").copied().or_else(|| {
+        days.iter()
+            .filter(|(k, _)| *k != "modified")
+            .map(|(_, d)| *d)
+            .min()
+    })?;
+    Some(day - first)
 }
 
 /// Findings for every PyPI requirement `new` adds over `old` that pip installs from the index
@@ -363,10 +432,20 @@ fn inspect_new_pypi_dependencies(
             break;
         }
         match inspect_pypi_dependency(index, name, &req.specifier) {
-            Ok((dep, first_day)) => out.extend(diff::new_pypi_dependency_findings(
-                &dep,
-                first_day.map(|d| release_day - d),
-            )),
+            Ok((dep, first_day)) => {
+                // What an import of it starts with, minus the parent's own modules.
+                let own = diff::python_top_modules(new);
+                let modules: BTreeSet<String> = diff::python_top_modules(&dep)
+                    .into_iter()
+                    .filter(|m| !own.contains(m))
+                    .collect();
+                let loaded = diff::loads_at_start(new, &modules);
+                out.extend(diff::new_pypi_dependency_findings(
+                    &dep,
+                    first_day.map(|d| release_day - d),
+                    loaded,
+                ))
+            }
             Err(Error::BadSpec(m)) if m.ends_with("is not on PyPI") => {
                 out.push(diff::pypi_dependency_missing(
                     name,
@@ -843,7 +922,7 @@ fn inspect_lock_change(
             let installed = format!("{}/", new.path);
             let generic = format!("node_modules/{}/", new.alias);
             package.findings.extend(
-                diff::new_dependency_findings(&new.alias, &new_analysis)
+                npm_dependency_findings(registry, &new.alias, &new_analysis, false, today)
                     .into_iter()
                     .map(|mut f| {
                         f.file = f.file.map(|p| p.replacen(&generic, &installed, 1));
@@ -1407,6 +1486,7 @@ fn inspect_py_lock_change(change: &lockfile::LockChange, ctx: &PyLockCtx<'_>) ->
                 Ok(dep) => package.findings.extend(diff::new_pypi_dependency_findings(
                     &dep,
                     first_day.map(|d| ctx.today - d),
+                    false,
                 )),
                 Err(e) => package.findings.push(finding(
                     "lockfile.package.not-inspected",
