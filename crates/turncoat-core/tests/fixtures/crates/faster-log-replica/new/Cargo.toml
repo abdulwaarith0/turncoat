@@ -1,0 +1,8 @@
+[package]
+name = "log-shipper"
+version = "1.2.1"
+edition = "2021"
+
+[dependencies]
+log = "0.4"
+faster_log = "1.7"
