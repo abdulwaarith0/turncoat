@@ -6,7 +6,7 @@ Give turncoat two versions of a package. It tells you what the new version *does
 one didn't (network calls, new processes, dynamically built code, new install hooks), *when*
 that code runs, and the exact lines as evidence. It never executes the code it analyzes.
 
-> Status: pre-alpha. npm and PyPI. See [docs/DESIGN.md](docs/DESIGN.md) for the plan and
+> Status: pre-alpha. npm, PyPI and crates.io. See [docs/DESIGN.md](docs/DESIGN.md) for the plan and
 > [docs/MILESTONES.md](docs/MILESTONES.md) for what has been verified so far.
 
 ## Why
@@ -60,22 +60,29 @@ turncoat diff npm:axios@1.7.9 npm:axios@1.8.4
 turncoat diff pypi:requests@2.32.2..2.32.3
 turncoat diff pypi:pyyaml@6.0.1..6.0.2#sdist
 
-# Unpacked package directories, archives (.tgz, .tar.gz, .whl, .zip), or a mix:
+# Two crates.io versions (.crate files checked against the index's sha256):
+turncoat diff crates:serde@1.0.229..1.0.230
+
+# Unpacked package directories, archives (.tgz, .tar.gz, .whl, .zip, .crate), or a mix:
 turncoat diff ./old-dir ./new-dir
 turncoat diff npm:left-pad@1.3.0 ./my-patched-left-pad
 turncoat diff pypi:requests@2.32.3 ./requests-2.32.3-py3-none-any.whl
 
-# Every package that changed between two lockfiles: npm (package-lock.json v2/v3) or Python
-# (uv.lock, poetry.lock, requirements.txt pinned with hashes), recognized by their contents:
+# Every package that changed between two lockfiles: npm (package-lock.json v2/v3), Python
+# (uv.lock, poetry.lock, requirements.txt pinned with hashes) or Rust (Cargo.lock), recognized
+# by their contents:
 turncoat lock old/package-lock.json new/package-lock.json
 turncoat lock --base main                      # package-lock.json vs its copy on `main`
 turncoat lock --base origin/main app/package-lock.json
 turncoat lock --base main uv.lock
+turncoat lock --base main Cargo.lock
 
 # One package on its own, as if it were a new dependency: what it runs as it arrives
-# (install hooks, setup.py, .pth files), to vet a package before adding it:
+# (install hooks, setup.py, .pth files, build scripts, proc-macros), to vet a package before
+# adding it:
 turncoat inspect pypi:somepkg@1.0.0
 turncoat inspect npm:somepkg@1.0.0
+turncoat inspect crates:somecrate@1.0.0
 turncoat inspect --strict pypi:setuptools@75.6.0   # full severity, even for established projects
 
 Options:
@@ -139,7 +146,33 @@ What it checks today (PyPI):
   A project first published less than 90 days before the release keeps full severity; an
   established one is MEDIUM at most unless it hides code, sends data out or starts a file it
   made executable. A new dependency that isn't on PyPI at all is flagged on its own
-- on both: machine code (PE, ELF, Mach-O) behind a source file's name, a package that starts
+What it checks today (crates.io):
+
+- code that runs when the crate is compiled: the build script (`build.rs`, or `package.build`)
+  and a proc-macro library, with everything they reach through `mod`, `#[path]` and
+  `include!`. A rustc version probe or a call to a compiler, `pkg-config`, `cmake` and the like
+  is MEDIUM at most: most `-sys` crates do it
+- in the library itself, code that runs when a program using the crate starts (`#[ctor]`,
+  `#[dtor]`, statics in `.init_array` and its macOS and Windows equivalents); everything else
+  runs only when called
+- the same network, process, dynamic-loading and data-sending checks, in Rust
+  (`std::process::Command`, `TcpStream`, `reqwest`, `ureq`, `libloading`), including code
+  inside macro calls; test-only code (`#[test]`, `#[cfg(test)]`) and `tests/`, `examples/` and
+  `benches/` files nothing builds for a dependent are skipped or LOW
+- a new build script, proc-macro or `links` key, dependencies from git or a path, and a
+  different publisher: dropping trusted publishing is HIGH; an account that never published
+  the crate before is MEDIUM, a co-owner taking a turn LOW
+- dependencies the new version adds: turncoat picks the version Cargo would (semver, no
+  yanked), downloads it and reports what its build script and proc-macro run, like PyPI
+  (young crates keep full severity). A young crate named like one of the 1,000 most downloaded
+  (`proc-macro1` for `proc-macro2`, `rustdecimal` for `rust_decimal`) is HIGH, and one that
+  isn't on crates.io is flagged
+- in lockfile mode (`Cargo.lock`): every updated crate gets the full diff, every newly locked
+  one is checked like a new dependency, and checksums are checked: a version whose checksum
+  changed, one that differs from what crates.io serves, a crate crates.io no longer has, and
+  yanked versions. Git and other-registry crates are listed, not inspected
+
+- on all three: machine code (PE, ELF, Mach-O) behind a source file's name, a package that starts
   shipping executables, code that makes a file executable and then starts it (`os.chmod(p,
   0o755)` then `subprocess.Popen([p, ...])`, `fs.chmodSync` then `spawn`), and new references
   to request catchers, tunnels and paste sites (`webhook.site`, `*.oast.fun`, `ngrok`) that
