@@ -69,6 +69,7 @@ pub fn analyze(source: &str) -> JsAnalysis {
         docstrings: HashSet::new(),
         pyarmor: None,
         droppers,
+        callees: HashSet::new(),
     };
     detector.note_docstring(&module.body);
     detector.visit_body(&module.body);
@@ -1097,6 +1098,10 @@ struct Detector<'s> {
     pyarmor: Option<Fact>,
     /// Process calls that start a file made executable just before (`dropper_calls`).
     droppers: HashSet<u32>,
+    /// Ranges of the expressions called (`os.system` in `os.system(c)`): a reference anywhere
+    /// else (`class S(socket.socket)`, an annotation, `run = subprocess.run`) only names the
+    /// function.
+    callees: HashSet<(u32, u32)>,
 }
 
 impl Detector<'_> {
@@ -1137,7 +1142,25 @@ impl Detector<'_> {
             if let Some(cap) = classify(&path)
                 && seen.insert(path.clone())
             {
-                self.push(cap, path, expr.range().start().to_u32(), false);
+                let range = expr.range();
+                let start = range.start().to_u32();
+                if self.callees.contains(&(start, range.end().to_u32())) {
+                    self.push(cap, path, start, false);
+                } else {
+                    // Kept (the name may be called later) but marked as naming the function,
+                    // not using it; it runs when the code around it does.
+                    let (line, column) = self.lines.position(start);
+                    let snippet = self.lines.line_text(self.source, line);
+                    self.facts.push(Fact {
+                        capability: cap,
+                        api: path,
+                        line,
+                        column,
+                        snippet,
+                        binding_site: true,
+                        deferred: !self.ctx.executing,
+                    });
+                }
             }
         }
     }
@@ -1421,6 +1444,9 @@ impl<'a> Visitor<'a> for Detector<'_> {
                 }
             }
             Expr::Call(call) => {
+                let func = call.func.range();
+                self.callees
+                    .insert((func.start().to_u32(), func.end().to_u32()));
                 self.call(call);
                 if is_message_call(call) {
                     self.quiet += 1;
@@ -1572,6 +1598,38 @@ mod tests {
                 "code.dynamic exec",
                 "code.obfuscated runs code decoded at runtime",
             ]
+        );
+    }
+
+    #[test]
+    fn references_are_not_calls() {
+        let src = "import socket, subprocess\n\
+                   class S(socket.socket):\n    pass\n\
+                   run = subprocess.run\n\
+                   socket.socket()\n\
+                   subprocess.run(['ls'])\n";
+        let got: Vec<(String, u32, bool)> = analyze(src)
+            .facts
+            .iter()
+            .filter(|f| f.capability != Capability::NetHost)
+            .map(|f| (f.api.clone(), f.line, f.binding_site))
+            .collect();
+        let at = |line: u32| {
+            got.iter()
+                .filter(|f| f.1 == line)
+                .map(|f| f.2)
+                .collect::<Vec<_>>()
+        };
+        // The import lines are bindings, the base class and the alias references, the calls uses.
+        assert_eq!(at(2), [true], "{got:?}");
+        assert_eq!(at(4), [true], "{got:?}");
+        assert_eq!(at(5), [false], "{got:?}");
+        assert_eq!(at(6), [false], "{got:?}");
+        // A reference made while the module loads still runs on import for a diff.
+        let f = analyze(src);
+        assert!(
+            f.facts.iter().any(|f| f.line == 2 && !f.deferred),
+            "{got:?}"
         );
     }
 
