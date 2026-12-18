@@ -83,6 +83,9 @@ pub struct RegistryInfo {
     /// crates.io: the repository that published through trusted publishing
     /// (`github:owner/repo`), if it did.
     pub trusted_repository: Option<String>,
+    /// crates.io: the accounts that published earlier versions, when looked up (only when
+    /// the publisher changed).
+    pub earlier_publishers: Option<BTreeSet<String>>,
 }
 
 /// Pseudo-file key under which an install hook's shell command is analyzed.
@@ -154,7 +157,7 @@ pub fn analyze_npm_with(
 }
 
 /// Languages turncoat analyzes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Lang {
     Js,
     Python,
@@ -162,6 +165,33 @@ enum Lang {
     Pth,
     Rust,
 }
+
+/// Analyses already made, by language, path, content hash and size.
+type Memo = std::sync::Arc<std::sync::Mutex<HashMap<(Lang, String, u64, usize), JsAnalysis>>>;
+
+thread_local! {
+    static MEMO: std::cell::RefCell<Option<Memo>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Run `f` remembering every file analysis it makes, so a file whose bytes are the same in
+/// both versions of a diff is parsed once. Nested calls share the outer memory.
+pub fn remembering<R>(f: impl FnOnce() -> R) -> R {
+    if MEMO.with(|m| m.borrow().is_some()) {
+        return f();
+    }
+    MEMO.with(|m| *m.borrow_mut() = Some(Memo::default()));
+    struct Forget;
+    impl Drop for Forget {
+        fn drop(&mut self) {
+            MEMO.with(|m| *m.borrow_mut() = None);
+        }
+    }
+    let _forget = Forget;
+    f()
+}
+
+/// Below this much source in a package, files are analyzed on one thread.
+const PARALLEL_BYTES: usize = 512 << 10;
 
 fn analyze_source(lang: Lang, path: &str, source: &str) -> JsAnalysis {
     match lang {
@@ -189,20 +219,74 @@ fn build_files<'t>(
         parsed: false,
         ..JsAnalysis::default()
     };
-    let mut analyses: BTreeMap<&'t str, Option<JsAnalysis>> = tree
+    // Machine code named like source is reported as such, not parsed as source.
+    let work: Vec<(&'t str, &'t [u8], Option<Lang>)> = tree
         .iter()
         .map(|(path, bytes)| {
-            // Machine code named like source is reported as such, not parsed as source.
             let lang = lang_of(path).filter(|_| native_format(bytes).is_none());
-            let analysis = lang.map(|lang| {
-                if bytes.len() as u64 > MAX_ANALYZED_BYTES {
-                    unparsed()
-                } else {
-                    analyze_source(lang, path, &String::from_utf8_lossy(bytes))
-                }
-            });
-            (path, analysis)
+            (path, bytes, lang)
         })
+        .collect();
+    let memo = MEMO.with(|m| m.borrow().clone());
+    fn lock(
+        m: &Memo,
+    ) -> std::sync::MutexGuard<'_, HashMap<(Lang, String, u64, usize), JsAnalysis>> {
+        m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+    let analyze = |path: &str, bytes: &[u8], lang: Lang| {
+        if bytes.len() as u64 > MAX_ANALYZED_BYTES {
+            return unparsed();
+        }
+        let key = (lang, path.to_string(), Fnv1a::hash(bytes), bytes.len());
+        if let Some(a) = memo.as_ref().and_then(|m| lock(m).get(&key).cloned()) {
+            return a;
+        }
+        let a = analyze_source(lang, path, &String::from_utf8_lossy(bytes));
+        if let Some(m) = &memo {
+            lock(m).insert(key, a.clone());
+        }
+        a
+    };
+    let source_bytes: usize = work
+        .iter()
+        .filter(|(_, _, lang)| lang.is_some())
+        .map(|(_, b, _)| b.len())
+        .sum();
+    let threads = if source_bytes < PARALLEL_BYTES {
+        1
+    } else {
+        std::thread::available_parallelism().map_or(1, |n| n.get().min(8))
+    };
+    let results: Vec<Option<JsAnalysis>> = if threads == 1 {
+        work.iter()
+            .map(|&(path, bytes, lang)| lang.map(|l| analyze(path, bytes, l)))
+            .collect()
+    } else {
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let done = std::sync::Mutex::new(vec![None; work.len()]);
+        std::thread::scope(|scope| {
+            for _ in 0..threads {
+                scope.spawn(|| {
+                    loop {
+                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(&(path, bytes, lang)) = work.get(i) else {
+                            break;
+                        };
+                        let Some(lang) = lang else { continue };
+                        let a = analyze(path, bytes, lang);
+                        done.lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)[i] = Some(a);
+                    }
+                });
+            }
+        });
+        done.into_inner()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    };
+    let mut analyses: BTreeMap<&'t str, Option<JsAnalysis>> = work
+        .iter()
+        .zip(results)
+        .map(|(&(path, _, _), a)| (path, a))
         .collect();
     let oversized: BTreeMap<&str, _> = tree.oversized().collect();
     for &path in oversized.keys() {
@@ -656,12 +740,22 @@ fn diff_crate_registry(old: &PackageAnalysis, new: &PackageAnalysis, out: &mut V
     if let (Some(op), Some(np)) = (&o.publisher, &n.publisher)
         && op != np
     {
+        // Co-owners taking turns is routine; an account publishing the crate for the first
+        // time is what an added owner (or a takeover through one) looks like.
+        let (severity, note) = match &n.earlier_publishers {
+            Some(e) if e.contains(np) => (Severity::Low, ", who published earlier versions too"),
+            Some(_) => (
+                Severity::Medium,
+                ", publishing this crate for the first time",
+            ),
+            None => (Severity::Medium, ""),
+        };
         out.push(crate_finding(
             "crate.publisher.changed",
-            Severity::Medium,
+            severity,
             Change::Changed,
             format!(
-                "Published by a different crates.io account: `{np}` (previous version: `{op}`)"
+                "Published by a different crates.io account: `{np}`{note} (previous version: `{op}`)"
             ),
             None,
         ));
@@ -1830,7 +1924,22 @@ fn diff_files(old: &PackageAnalysis, new: &PackageAnalysis, out: &mut Vec<Findin
                     "behavior.added",
                 ),
             };
+            // Cargo builds `tests/`, `examples/` and `benches/` only for the crate's own
+            // `cargo test`, `cargo run --example` or `cargo bench`; a dependent never compiles
+            // them (unless the build reaches them, which the chain would show).
+            let crate_dev_target = new.ecosystem == Ecosystem::Crates
+                && info.chain.is_empty()
+                && cargo::is_dev_target(path);
+            let severity = if crate_dev_target && change == Change::Added {
+                severity.min(Severity::Low)
+            } else {
+                severity
+            };
             let message = match (change, same_module) {
+                _ if crate_dev_target && change == Change::Added => format!(
+                    "{}, in a test, example or benchmark (built only for the crate's own development)",
+                    message_for(fact, tier, change, new.ecosystem)
+                ),
                 (Change::Changed, Some((_, before))) => format!(
                     "Now calls {} where the old version called {before}; it already {}",
                     fact.api,
@@ -2006,6 +2115,55 @@ mod tests {
     use super::*;
 
     #[test]
+    fn crate_tests_and_examples_are_low() {
+        let manifest = "[package]\nname = \"x\"\nversion = \"1.0.0\"\n";
+        let mut old = FileTree::new();
+        old.insert("Cargo.toml", manifest);
+        old.insert("src/lib.rs", "pub fn f() {}\n");
+        let mut new = old.clone();
+        new.insert(
+            "tests/it.rs",
+            "#[test]\nfn t() {}\nfn h() { std::process::Command::new(\"sh\").status().ok(); }\n",
+        );
+        new.insert(
+            "examples/demo.rs",
+            "fn main() { std::net::TcpStream::connect(\"a:1\").ok(); }\n",
+        );
+        // A file the library reaches is not a dev target, wherever it sits.
+        new.insert(
+            "src/lib.rs",
+            "#[path = \"../tests/shared.rs\"]\nmod shared;\npub fn f() {}\n",
+        );
+        new.insert(
+            "tests/shared.rs",
+            "pub fn g() { std::process::Command::new(\"sh\").status().ok(); }\n",
+        );
+        let report = diff(&analyze_crate(&old).unwrap(), &analyze_crate(&new).unwrap());
+        let got: Vec<String> = report
+            .findings
+            .iter()
+            .map(|f| {
+                format!(
+                    "{} {} {}",
+                    f.severity,
+                    f.rule,
+                    f.file.as_deref().unwrap_or("")
+                )
+            })
+            .collect();
+        assert_eq!(
+            got,
+            [
+                "MEDIUM behavior.added.exec.process tests/shared.rs",
+                "LOW behavior.added.net.outbound examples/demo.rs",
+                "LOW behavior.added.exec.process tests/it.rs",
+            ],
+            "{:#?}",
+            report.findings
+        );
+    }
+
+    #[test]
     fn crate_publishers() {
         let mut tree = FileTree::new();
         tree.insert(
@@ -2040,6 +2198,22 @@ mod tests {
         );
         assert_eq!(
             rules(&with(Some("a"), None), &with(Some("b"), None)),
+            ["MEDIUM crate.publisher.changed"]
+        );
+        let after = |earlier: &[&str]| PackageAnalysis {
+            registry: Some(RegistryInfo {
+                publisher: Some("b".into()),
+                earlier_publishers: Some(earlier.iter().map(|s| s.to_string()).collect()),
+                ..Default::default()
+            }),
+            ..base.clone()
+        };
+        assert_eq!(
+            rules(&with(Some("a"), None), &after(&["a", "b"])),
+            ["LOW crate.publisher.changed"]
+        );
+        assert_eq!(
+            rules(&with(Some("a"), None), &after(&["a"])),
             ["MEDIUM crate.publisher.changed"]
         );
         assert_eq!(
