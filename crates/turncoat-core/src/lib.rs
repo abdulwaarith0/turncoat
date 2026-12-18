@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+pub mod cargo;
 pub mod diff;
 pub mod fetch;
 pub mod graph;
@@ -20,6 +21,7 @@ pub mod pylock;
 pub mod pypi;
 pub mod pypi_index;
 pub mod python;
+pub mod rust;
 pub mod tree;
 
 pub use model::{Capability, Change, Finding, LockPackage, LockReport, Report, Severity, Tier};
@@ -169,6 +171,7 @@ pub fn diff(old: &Source, new: &Source, options: &Options) -> Result<Report, Err
                 .unwrap_or_else(today);
                 inspect_new_pypi_dependencies(&old, &new, &index, day)
             }
+            diff::Ecosystem::Crates => Vec::new(),
         };
         report.findings.extend(found);
     }
@@ -208,6 +211,7 @@ pub fn inspect(source: &Source, options: &Options, strict: bool) -> Result<Repor
             };
             diff::pypi_arrival_findings(&package, age)
         }
+        diff::Ecosystem::Crates => diff::crate_arrival_findings(&package),
     };
     let mut findings = findings;
     diff::sort_findings(&mut findings);
@@ -449,15 +453,19 @@ pub fn analyze_tree(tree: &tree::FileTree) -> Result<diff::PackageAnalysis, Erro
         p.strip_suffix("/METADATA")
             .is_some_and(|d| d.ends_with(".dist-info") && !d.contains('/'))
     });
+    // `cargo package` adds `Cargo.toml.orig`: a published crate, whatever else it ships.
+    let published_crate = tree.contains("Cargo.toml") && tree.contains("Cargo.toml.orig");
     if wheel || tree.contains("PKG-INFO") {
         diff::analyze_pypi(tree)
+    } else if published_crate || (tree.contains("Cargo.toml") && !tree.contains("package.json")) {
+        diff::analyze_crate(tree)
     } else if tree.contains("package.json") {
         diff::analyze_npm(tree)
     } else if tree.contains("setup.py") || tree.contains("pyproject.toml") {
         diff::analyze_pypi(tree)
     } else {
         Err(Error::BadManifest(
-            "no package.json, wheel METADATA, PKG-INFO, setup.py or pyproject.toml at the package root"
+            "no package.json, Cargo.toml, wheel METADATA, PKG-INFO, setup.py or pyproject.toml at the package root"
                 .into(),
         ))
     }
