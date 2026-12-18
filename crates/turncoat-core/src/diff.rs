@@ -735,8 +735,15 @@ fn diff_crate_dependencies(old: &PackageAnalysis, new: &PackageAnalysis, out: &m
 }
 
 /// What a crate runs as it arrives, for a crate that wasn't there before: its build script,
-/// its proc-macro library and the code they reach, HIGH at most.
-pub fn crate_arrival_findings(dep: &PackageAnalysis) -> Vec<Finding> {
+/// its proc-macro library and the code they reach. `age_days`: how long before the parent's
+/// version the crate was first published (`None`: unknown, or not asked).
+///
+/// As for PyPI (see [`new_pypi_dependency_findings`]): a young or undated crate keeps its
+/// severity, up to HIGH, since the attack is a crate published days earlier that runs code at
+/// build time (arrayref's `proc-macro1`). An established crate (build scripts running pkg-config
+/// or wrappers around the C compiler are everywhere) is MEDIUM at most, unless it hides code,
+/// sends data to a hardcoded host, starts a file it made executable, or contacts a drop box.
+pub fn crate_arrival_findings(dep: &PackageAnalysis, age_days: Option<i64>) -> Vec<Finding> {
     let empty = PackageAnalysis {
         id: PackageId {
             name: dep.id.name.clone(),
@@ -755,6 +762,7 @@ pub fn crate_arrival_findings(dep: &PackageAnalysis) -> Vec<Finding> {
         registry: None,
         hook_lookalikes: Vec::new(),
     };
+    let young = age_days.is_none_or(|d| d < YOUNG_DEPENDENCY_DAYS);
     let mut out: Vec<Finding> = diff_crates(&empty, dep)
         .findings
         .into_iter()
@@ -767,12 +775,84 @@ pub fn crate_arrival_findings(dep: &PackageAnalysis) -> Vec<Finding> {
                     && !f.rule.starts_with("crate."))
         })
         .map(|mut f| {
-            f.severity = f.severity.min(Severity::High);
+            let strong = f.message.ends_with(DROP_BOX_NOTE)
+                || matches!(
+                    f.rule.as_str(),
+                    "file.executable.disguised"
+                        | "behavior.added.code.obfuscated"
+                        | "behavior.added.net.send"
+                        | "behavior.added.exec.dropped"
+                );
+            let cap = if young || strong {
+                Severity::High
+            } else {
+                Severity::Medium
+            };
+            f.severity = f.severity.min(cap);
             f
         })
         .collect();
     sort_findings(&mut out);
     out
+}
+
+/// [`crate_arrival_findings`] of a dependency the new version adds, as findings against the
+/// parent.
+pub fn new_crate_dependency_findings(dep: &PackageAnalysis, age_days: Option<i64>) -> Vec<Finding> {
+    let label = format!("`{}@{}`", dep.id.name, dep.id.version);
+    let age = match age_days {
+        Some(d) if d < YOUNG_DEPENDENCY_DAYS => format!(", first published {d} days before"),
+        Some(_) => String::new(),
+        None => ", publish date unknown".to_string(),
+    };
+    crate_arrival_findings(dep, age_days)
+        .into_iter()
+        .map(|mut f| {
+            f.rule = format!("dependency.{}", f.rule);
+            f.message = format!("In new dependency {label}{age}: {}", f.message);
+            f.file = f
+                .file
+                .map(|file| format!("{}-{}/{file}", dep.id.name, dep.id.version));
+            f
+        })
+        .collect()
+}
+
+/// A new dependency whose name imitates a popular crate, itself published recently.
+pub fn crate_dependency_look_alike(name: &str, popular: &str, snippet: Option<String>) -> Finding {
+    crate_finding(
+        "crate.dependency.look-alike",
+        Severity::High,
+        Change::Added,
+        format!(
+            "New dependency `{name}` is named like the popular crate `{popular}` and was published recently: the arrayref attack added `proc-macro1`, a look-alike of `proc-macro2`, whose build ran on every machine compiling it"
+        ),
+        snippet,
+    )
+}
+
+/// A new dependency crates.io has no crate for.
+pub fn crate_dependency_missing(name: &str, snippet: Option<String>) -> Finding {
+    crate_finding(
+        "crate.dependency.missing",
+        Severity::High,
+        Change::Added,
+        format!(
+            "New dependency `{name}` is not on crates.io: crates.io deletes malicious crates, and a name nobody holds can be registered by anyone, whose build would then run on every machine compiling this one"
+        ),
+        snippet,
+    )
+}
+
+/// A new crate dependency that could not be looked inside, and why.
+pub fn crate_dependency_not_inspected(name: &str, reason: &str) -> Finding {
+    crate_finding(
+        "crate.dependency.not-inspected",
+        Severity::Low,
+        Change::Added,
+        format!("New dependency `{name}` was not inspected: {reason}"),
+        None,
+    )
 }
 
 pub fn diff_pypi(old: &PackageAnalysis, new: &PackageAnalysis) -> Report {
