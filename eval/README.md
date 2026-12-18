@@ -29,6 +29,9 @@ The suites:
   version run through `turncoat inspect`, as a project vetting it would. It measures what new
   dependencies' import-time and call-time code adds.
   `python -I eval/harness_arrivals.py target/release/turncoat arrivals-npm.jsonl npm eval/results/benign.jsonl`
+  In Docker, on the Linux build: `eval/run.sh arrivals [label]` (network on, clean packages
+  only) writes `results/arrivals-npm[-label].jsonl`; `IMAGE=<tag>` picks another image, such as
+  one built from an earlier commit to compare against.
 
 ## Safety rules
 
@@ -67,6 +70,7 @@ eval/run.sh newdeps     # offline: dependencies each sample adds -> eval/results
 eval/run.sh fetch-deps  # network: cache them; add the dataset's copies of removed malware
 eval/run.sh analyze     # offline: decrypt + diff each sample    -> eval/results/results.jsonl
 eval/run.sh benign      # network: ~900 clean updates, false alarms -> eval/results/benign.jsonl
+eval/run.sh arrivals    # network: those updates diffed + inspected -> eval/results/arrivals-npm.jsonl
 eval/run.sh report      # summarize                               -> eval/results/RESULTS.md
 
 eval/run.sh pypi-fetch    # network: PyPI samples, their clean baselines (wheel and sdist)
