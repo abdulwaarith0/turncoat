@@ -63,6 +63,10 @@ pub enum Capability {
     /// the package, chosen when it runs.
     #[serde(rename = "pkg.install")]
     PkgInstall,
+    /// Starts a download program (`curl`, `wget`, PowerShell's `iwr`, `certutil`) on a URL
+    /// written into the code: how a dropper fetches its payload without an HTTP library.
+    #[serde(rename = "exec.download")]
+    ExecDownload,
 }
 
 impl Capability {
@@ -76,6 +80,7 @@ impl Capability {
             Capability::NetSend => "net.send",
             Capability::ExecDropped => "exec.dropped",
             Capability::PkgInstall => "pkg.install",
+            Capability::ExecDownload => "exec.download",
         }
     }
 }
