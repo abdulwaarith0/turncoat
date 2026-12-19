@@ -1633,7 +1633,8 @@ impl Detector<'_> {
                 let right = self.built(&b.right, next);
                 Some(Built {
                     data: left.data || right.as_ref().is_none_or(|r| r.data),
-                    text: left.text + &right.map(|r| r.text).unwrap_or_else(|| " ".into()),
+                    // An unknown part is marked like an f-string's, `{}`.
+                    text: left.text + &right.map(|r| r.text).unwrap_or_else(|| "{}".into()),
                 })
             }
             Expr::BinOp(b) if b.op == Operator::Mod => {
@@ -1878,7 +1879,7 @@ impl Detector<'_> {
         } else {
             1
         };
-        let sends = url.data
+        let sends = (url.data && data_in_query_or_host(&lower))
             || call
                 .arguments
                 .args
@@ -1899,15 +1900,50 @@ impl Detector<'_> {
     }
 }
 
+/// Does program data go into a URL's query string or host name (`?h={host}`,
+/// `{data}.probe.example`), as opposed to its path (`/repos/{name}`, `/vi/{id}/x.jpg`)?
+/// A lookup names what it fetches in the path; a probe carries what it collected in the query
+/// or the host it resolves. `text` marks an unknown part `{...}` (f-string, `+`, `.format`) or
+/// `%s` (`%` formatting).
+fn data_in_query_or_host(text: &str) -> bool {
+    let marked = |part: &str| part.contains('{') || part.contains('%');
+    let rest = SCHEMES
+        .iter()
+        .find_map(|s| {
+            text.get(..s.len())
+                .filter(|p| p.eq_ignore_ascii_case(s))
+                .map(|_| &text[s.len()..])
+        })
+        .unwrap_or(text);
+    let host_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    marked(&rest[..host_end]) || rest.find('?').is_some_and(|q| marked(&rest[q..]))
+}
+
 /// Keyword arguments that carry a request's payload, when not a literal.
+/// An opaque `**kw` doesn't count: clients pass their settings that way (fsspec's GitHub
+/// filesystem, `**self.kw` holding the user's own auth for the API it wraps); a literal
+/// `**{'data': x}` is read like the keywords it spells.
 fn data_keyword(k: &Keyword) -> bool {
-    k.arg.as_ref().is_some_and(|a| {
-        matches!(
-            a.as_str(),
-            "data" | "json" | "files" | "params" | "headers" | "body" | "content" | "cookies"
-        )
-    }) && carries_data(&k.value)
-        || k.arg.is_none()
+    match k.arg.as_ref() {
+        Some(a) => payload_keyword(a.as_str()) && carries_data(&k.value),
+        None => match &k.value {
+            Expr::Dict(d) => d.iter().any(|item| {
+                item.key
+                    .as_ref()
+                    .and_then(string_value)
+                    .is_some_and(|key| payload_keyword(&key))
+                    && carries_data(&item.value)
+            }),
+            _ => false,
+        },
+    }
+}
+
+fn payload_keyword(name: &str) -> bool {
+    matches!(
+        name,
+        "data" | "json" | "files" | "params" | "headers" | "body" | "content" | "cookies"
+    )
 }
 
 /// Does this argument carry values from the program? Literals and lambdas don't; containers do
@@ -2374,6 +2410,31 @@ mod tests {
             "{got:?}"
         );
         assert!(got.contains(&"net.outbound requests.post".to_string()));
+        // A lookup names what it fetches in the URL's path (fsspec listing an org's repos,
+        // IPython fetching a video thumbnail): that is not data sent out. In the query, or as
+        // a body, it is.
+        let src = "import requests\nfrom urllib.request import urlopen\n\
+                   def repos(org):\n    return requests.get(f'https://api.example.invalid/orgs/{org}/repos', timeout=5)\n\
+                   def thumb(i):\n    return urlopen(f'https://img.example.invalid/vi/{i}/hq.jpg').read()\n\
+                   def lookup(v):\n    return urlopen('http://www.example.invalid/manual/' + v + '/')\n";
+        assert!(
+            !apis(src).iter().any(|a| a.starts_with("net.send")),
+            "{:?}",
+            apis(src)
+        );
+        // Settings passed as `**kw` are not a payload; a spelled-out `**{'data': x}` is.
+        let src = "import requests\nclass G:\n    def tags(self):\n        \
+                   return requests.get(f'https://api.example.invalid/repos/{self.r}/tags', **self.kw)\n";
+        assert!(only(src, "net.send").is_empty());
+        let src = "import requests, os\nrequests.post('https://k.example.invalid/', **{'data': os.environ.copy()})\n";
+        assert_eq!(only(src, "net.send"), vec!["net.send k.example.invalid"]);
+        let src = "import requests\ndef search(q):\n    \
+                   return requests.get(f'https://api.example.invalid/search?q={q}')\n\
+                   import os\nrequests.get('https://f.example.invalid/s?u=%s' % os.getlogin())\n";
+        assert_eq!(
+            only(src, "net.send"),
+            vec!["net.send api.example.invalid", "net.send f.example.invalid"]
+        );
     }
 
     #[test]
