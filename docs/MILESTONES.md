@@ -1110,7 +1110,7 @@ The one sample lost, robloxapiaccess (2023), was caught only for an IP-geolocati
 stay at 0 HIGH. npm has no HIGH send on its clean side (an established package's send is
 MEDIUM), so the JS rule is unchanged.
 
-## Release 0.1 prepared (2026-12-19)
+## Release 0.1 (done 2026-12-19)
 
 - [docs/INCIDENTS.md](INCIDENTS.md) replays the incidents: turncoat's findings on the real
   compromised npm and PyPI releases (Shai-Hulud's @ctrl/tinycolor, s1ngularity's @nx/devkit,
@@ -1121,12 +1121,16 @@ MEDIUM), so the JS rule is unchanged.
 - Writing it turned up one wrong message: every crate look-alike finding explained itself with
   the arrayref attack (`proc-macro1` for `proc-macro2`), rustdecimal's included. It now names
   both incidents as examples.
-- Workspace version 0.1.0, README action pinned to `@v0.1.0`. The tag (which builds and
-  publishes the five platform binaries) waits for the owner.
+- Workspace version 0.1.0, README action pinned to `@v0.1.0`.
+- Released 2026-12-19 (owner's OK): tag `v0.1.0` on `13f5f74`, after CI passed on it. All five
+  platform builds passed their smoke tests and the release is published with `SHA256SUMS`.
+  Checked again: the downloaded archives match their checksums, and the Linux binary, run in a
+  container with no network, reports `turncoat 0.1.0` and diffs the `setup-cmdclass` and
+  `hook-to-curl` fixtures as CRITICAL. The Windows binary was smoke-tested by the release
+  workflow on its own runner, not run locally (Defender's ML scanner flagged a local build).
 
 ## Next
 
 - First-release malware: 148 misses left (8.2%); most show nothing at any severity (no
   network, process or `exec` call at all: partial samples), the rest are call-time code that
   isn't a strong signal.
-- Release 0.1: push the `v0.1.0` tag once the owner says so.
