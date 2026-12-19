@@ -105,9 +105,10 @@ Mostly, what a new dependency runs on its own arrival is listed (install hooks, 
 `.pth` files, build scripts, proc-macros, startup code), not its call-time code: every library
 calls something, and listing it all would bury the signal. In every ecosystem, two more cases
 are listed:
-- Call-time code that sends program data to a hardcoded host, runs a file it wrote, or hides
-  what it does (faster_log, 2025, posted wallet keys from its log packer). A send to this
-  machine (`127.0.0.1`) or from a test file nothing loads doesn't count. An established package
+- Call-time code that sends program data to a hardcoded host, runs a file it wrote or
+  downloaded, runs a download program on a hardcoded URL, or hides what it does (faster_log,
+  2025, posted wallet keys from its log packer). A send to this machine (`127.0.0.1`), to the
+  cloud metadata service (`169.254.169.254`) or from a test file nothing loads doesn't count. An established package
   sending to a host its own manifest names (bugsnag to `notify.bugsnag.com`) is MEDIUM, as an
   API client's would be; the manifest is the publisher's claim, so a young package gets no such
   allowance. On npm and PyPI any established package's send is MEDIUM: across the 902 npm
@@ -146,8 +147,9 @@ that reach it.
 |-----------------|-----------------------------------------------------------------|
 | `net.outbound`  | `http(s).request`, `fetch`, `net.connect`, `dns.*`, WebSocket; literal hosts/IPs/URLs extracted |
 | `exec.process`  | `child_process.*`, `Bun.spawn`, `Deno.Command`                  |
-| `exec.dropped`  | a process started from a file the same function made executable (`fs.chmodSync(p, 0o755)` then `spawn(p)`) |
+| `exec.dropped`  | a process started from a file the same function made executable (`fs.chmodSync(p, 0o755)` then `spawn(p)`), or, in Python, from a file saved from the network anywhere in the module (`urlretrieve(u, p)`, `open(p, 'wb').write(resp.content)`, then `Popen([p])`) |
 | `pkg.install`   | installs other packages from code (`pip.main`, `pip._internal.main`, setuptools' `fetch_build_eggs`): code that isn't in the package, chosen when it runs |
+| `exec.download` | starts a download program (`curl`, `wget`, PowerShell's `iwr`/`irm`, `certutil`, `bitsadmin`) on a URL written into the code (Python: the command followed through variables and lists); how a dropper fetches its payload without an HTTP library |
 | `code.dynamic`  | `eval`, `new Function`, `vm.run*`, `require(<non-literal>)`     |
 | `code.obfuscated`| long base64/hex blobs, high-entropy strings, packed/minified-only-in-new-version, `\x`-heavy strings |
 | `fs.sensitive`  | reads of `~/.npmrc`, `~/.ssh`, `~/.aws`, browser profiles, wallet keystores, `.env` |
