@@ -1075,7 +1075,7 @@ pub fn crate_dependency_look_alike(name: &str, popular: &str, snippet: Option<St
         Severity::High,
         Change::Added,
         format!(
-            "New dependency `{name}` is named like the popular crate `{popular}` and was published recently: the arrayref attack added `proc-macro1`, a look-alike of `proc-macro2`, whose build ran on every machine compiling it"
+            "New dependency `{name}` is named like the popular crate `{popular}` and was published recently: a look-alike name is how malicious crates get added (arrayref's `proc-macro1` in 2026, `rustdecimal` in 2022), and its code then runs in every build and program using this crate"
         ),
         snippet,
     )
