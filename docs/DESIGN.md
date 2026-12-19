@@ -108,7 +108,11 @@ are listed:
 - Call-time code that sends program data to a hardcoded host, runs a file it wrote or
   downloaded, runs a download program on a hardcoded URL, or hides what it does (faster_log,
   2025, posted wallet keys from its log packer). A send to this machine (`127.0.0.1`), to the
-  cloud metadata service (`169.254.169.254`) or from a test file nothing loads doesn't count. An established package
+  cloud metadata service (`169.254.169.254`) or from a test file nothing loads doesn't count.
+  In Python, a value interpolated into a URL's path is a lookup, not data sent (fsspec listing
+  `/orgs/{org}/repos`, IPython fetching `/vi/{id}/hqdefault.jpg`): only the query string, the
+  host name, the body or a payload keyword (`data=`, `json=`, a spelled-out `**{'data': x}`)
+  carry data; an opaque `**kw` is a client's settings. An established package
   sending to a host its own manifest names (bugsnag to `notify.bugsnag.com`) is MEDIUM, as an
   API client's would be; the manifest is the publisher's claim, so a young package gets no such
   allowance. On npm and PyPI any established package's send is MEDIUM: across the 902 npm
