@@ -145,7 +145,8 @@ What it checks today (PyPI):
   (`Fernet(key).decrypt`) and then run, a process started with a base64-decoded command, and
   data sent to a host kept in a variable or as base64 (`urllib.request.Request(url,
   data=...)` included). In code that only runs when called, a send needs its URL written in
-  the call: SDKs keep their service's URL in a variable
+  the call: SDKs keep their service's URL in a variable. A value in a URL's path is a lookup
+  (`/repos/{name}`), not data sent; in its query string, host name or body it is
 - a release that drops its wheel (pip then builds the sdist, running its build code), a new
   in-tree build backend, and new dependencies, build requirements and direct URL requirements
 - PEP 740 provenance: who attested each compared file, from PyPI's integrity API. A release
