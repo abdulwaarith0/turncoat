@@ -1623,7 +1623,7 @@ checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
 
 [[package]]
 name = "turncoat-cli"
-version = "0.0.2"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -1634,7 +1634,7 @@ dependencies = [
 
 [[package]]
 name = "turncoat-core"
-version = "0.0.2"
+version = "0.1.0"
 dependencies = [
  "base64",
  "flate2",
