@@ -1110,10 +1110,23 @@ The one sample lost, robloxapiaccess (2023), was caught only for an IP-geolocati
 stay at 0 HIGH. npm has no HIGH send on its clean side (an established package's send is
 MEDIUM), so the JS rule is unchanged.
 
+## Release 0.1 prepared (2026-12-19)
+
+- [docs/INCIDENTS.md](INCIDENTS.md) replays the incidents: turncoat's findings on the real
+  compromised npm and PyPI releases (Shai-Hulud's @ctrl/tinycolor, s1ngularity's @nx/devkit,
+  eslint-config-prettier, debug, @solana/web3.js, xrpl, axios 1.14.1, ultralytics, litellm,
+  elementary-data, durabletask, telnyx, num2words), quoted without the samples' code, and its
+  output on the crate replicas (arrayref, rustdecimal, faster_log, evm-units, mysten-metrics)
+  and the event-stream replica.
+- Writing it turned up one wrong message: every crate look-alike finding explained itself with
+  the arrayref attack (`proc-macro1` for `proc-macro2`), rustdecimal's included. It now names
+  both incidents as examples.
+- Workspace version 0.1.0, README action pinned to `@v0.1.0`. The tag (which builds and
+  publishes the five platform binaries) waits for the owner.
+
 ## Next
 
 - First-release malware: 148 misses left (8.2%); most show nothing at any severity (no
   network, process or `exec` call at all: partial samples), the rest are call-time code that
   isn't a strong signal.
-- Release 0.1: crates.io support in a tagged release, plus the write-up replaying the
-  incidents.
+- Release 0.1: push the `v0.1.0` tag once the owner says so.
