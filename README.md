@@ -139,6 +139,13 @@ What it checks today (PyPI):
   `e = eval("eval")`), followed through import aliases and the
   package's import graph; code in a function nothing calls while the module loads counts as
   run-on-call, not run-on-import
+- what a Python payload does, followed through the variables that hold its URL or command:
+  a download program (`curl`, `wget`, PowerShell's `iwr`, `certutil`) run on a hardcoded URL,
+  a file saved from the network and then started, code that is downloaded or decrypted
+  (`Fernet(key).decrypt`) and then run, a process started with a base64-decoded command, and
+  data sent to a host kept in a variable or as base64 (`urllib.request.Request(url,
+  data=...)` included). In code that only runs when called, a send needs its URL written in
+  the call: SDKs keep their service's URL in a variable
 - a release that drops its wheel (pip then builds the sdist, running its build code), a new
   in-tree build backend, and new dependencies, build requirements and direct URL requirements
 - PEP 740 provenance: who attested each compared file, from PyPI's integrity API. A release
@@ -154,7 +161,7 @@ What it checks today (PyPI):
   skipping yanked and pre-releases), downloads it (sha256-checked) and reports what it runs
   without being imported (`.pth` files, `sitecustomize`, an sdist's `setup.py`), one level deep,
   plus import-time and call-time code that sends data to a hardcoded host, starts a file it
-  wrote or hides code (unlike npm, other import-time code isn't raised: on PyPI it flagged 8.4%
+  wrote or downloaded, runs a download program on a hardcoded URL or hides code (unlike npm, other import-time code isn't raised: on PyPI it flagged 8.4%
   of popular projects taken as new). A project first published less than
   90 days before the release keeps full severity; an established one is MEDIUM at most unless it
   hides code, starts a file it made executable or sends data out as it installs. A new
