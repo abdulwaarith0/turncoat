@@ -1086,12 +1086,34 @@ downloaded", mistralai and ultralytics "run a download program on a hardcoded UR
 npm and crates are untouched: their analyzers emit none of the new facts, and no npm or crates
 eval finding sends to `169.254.*`. The live suites pass (npm 5/5, PyPI 4/4, crates 5/5).
 
+## PyPI call-time sends: lookups are not sends (done 2026-12-19)
+
+The popular projects still HIGH when taken as new included four for call-time "sends": reading
+their code, four of the five were lookups that put a name in the URL's path (pygments reading
+`www.lua.org/manual/{version}/` in a maintenance helper, fsspec listing
+`api.github.com/orgs/{org}/repos`, IPython's `YouTubeVideo` thumbnail at
+`img.youtube.com/vi/{id}/hqdefault.jpg`, textual's demo updating star counts from
+`api.github.com/repos/{repo}`), and fsspec's other one passed `**self.kw`, the user's own auth for
+the GitHub API it wraps. A probe carries what it collected in the query string
+(`?h={hostname}`), the host name it resolves, or the body. Python now counts a value in a URL as
+data only in the query string or the host, and a `**` spread only when it spells out a payload
+keyword (`**{'data': x}`). IPython's `%pastebin` (POSTing the user's code to dpaste.com) stays:
+that is a send.
+
+| First-release eval | Malware HIGH+ (1,805) | Popular projects as new HIGH+ (489) |
+|---|---|---|
+| Before | 1658 (91.9%) | 7 (1.4%) |
+| **After** | **1657 (91.8%)** | **4 (0.8%)**: setuptools and coverage (`.pth` files), awscli (downloads and runs the CodeDeploy agent installer), ipython (`%pastebin`) |
+
+The one sample lost, robloxapiaccess (2023), was caught only for an IP-geolocation lookup
+(`ipapi.co/{ip}/json`). PyPI compromised releases stay 28/28 and the 489 clean PyPI updates
+stay at 0 HIGH. npm has no HIGH send on its clean side (an established package's send is
+MEDIUM), so the JS rule is unchanged.
+
 ## Next
 
-- First-release malware: 147 misses left (8.1%); 121 show nothing at any severity (most have
-  no network, process or `exec` call: partial samples), the rest are call-time code that isn't
-  a strong signal.
-- PyPI call-time sends in young packages: pygments, fsspec, ipython and textual are HIGH when
-  taken as new; worth a look at what they send.
+- First-release malware: 148 misses left (8.2%); most show nothing at any severity (no
+  network, process or `exec` call at all: partial samples), the rest are call-time code that
+  isn't a strong signal.
 - Release 0.1: crates.io support in a tagged release, plus the write-up replaying the
   incidents.
