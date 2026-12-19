@@ -914,8 +914,8 @@ fn runs_on_arrival(f: &Finding, own_rules: &str) -> bool {
 
 /// What stolen data or a dropped payload looks like, reported even from code that runs only
 /// when called (faster_log sent wallet keys from a library function): a drop box, data sent to
-/// a hardcoded host, a file it wrote then started, hidden code, an executable disguised as
-/// another kind of file.
+/// a hardcoded host, a file it wrote then started, a download program run on a hardcoded URL,
+/// hidden code, an executable disguised as another kind of file.
 fn strong_signal(f: &Finding) -> bool {
     f.message.ends_with(DROP_BOX_NOTE)
         || matches!(
@@ -923,9 +923,11 @@ fn strong_signal(f: &Finding) -> bool {
             "file.executable.disguised"
                 | "behavior.added.code.obfuscated"
                 | "behavior.added.exec.dropped"
+                | "behavior.added.exec.download"
         )
-        // Data sent to this machine (a local dev server) leaves nothing.
-        || (f.rule == "behavior.added.net.send" && !sent_to(f).is_some_and(is_loopback))
+        // Data sent to this machine (a local dev server) or to the cloud instance it runs on
+        // (the link-local metadata service) leaves nothing.
+        || (f.rule == "behavior.added.net.send" && !sent_to(f).is_some_and(stays_local))
 }
 
 /// The host a `behavior.added.net.send` finding names: it comes last in the message, `(host)`.
@@ -933,9 +935,11 @@ fn sent_to(f: &Finding) -> Option<&str> {
     f.message.rsplit_once('(')?.1.strip_suffix(')')
 }
 
-fn is_loopback(host: &str) -> bool {
+/// This machine (loopback) or its link-local network (169.254.169.254, a cloud metadata service).
+fn stays_local(host: &str) -> bool {
     matches!(host, "localhost" | "0.0.0.0" | "::1" | "[::1]")
         || host.starts_with("127.")
+        || host.starts_with("169.254.")
         || host.ends_with(".localhost")
 }
 
@@ -2340,6 +2344,7 @@ fn verb(cap: Capability) -> &'static str {
         Capability::NetSend => "sends data to a hardcoded host",
         Capability::ExecDropped => "starts a file it made executable",
         Capability::PkgInstall => "installs other packages",
+        Capability::ExecDownload => "runs a download program on a hardcoded URL",
     }
 }
 
@@ -2354,6 +2359,7 @@ fn message_for(fact: &Fact, tier: Tier, change: Change, ecosystem: Ecosystem) ->
     // A file written and then run (`write then exec`) need not have been made executable.
     let does = match fact.capability {
         Capability::ExecDropped if fact.api.starts_with("write") => "runs a file it wrote",
+        Capability::ExecDropped if fact.api.starts_with("download") => "runs a file it downloaded",
         cap => verb(cap),
     };
     match change {
