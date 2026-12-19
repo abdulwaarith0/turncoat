@@ -121,6 +121,7 @@ fn a_setuptools_command_runs_when_the_sdist_is_installed() {
     assert_eq!(
         summary(&r, Severity::Info),
         vec![
+            "CRITICAL Added T0 behavior.added.exec.download",
             "CRITICAL Added T0 behavior.added.exec.process",
             "HIGH Added T0 behavior.added.net.host",
         ]
