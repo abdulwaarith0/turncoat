@@ -6,7 +6,8 @@ Give turncoat two versions of a package. It tells you what the new version *does
 one didn't (network calls, new processes, dynamically built code, new install hooks), *when*
 that code runs, and the exact lines as evidence. It never executes the code it analyzes.
 
-> Status: pre-alpha. npm, PyPI and crates.io. See [docs/DESIGN.md](docs/DESIGN.md) for the plan and
+> Status: pre-alpha. npm, PyPI and crates.io. See [docs/DESIGN.md](docs/DESIGN.md) for the plan,
+> [docs/INCIDENTS.md](docs/INCIDENTS.md) for what it says about real attacks, and
 > [docs/MILESTONES.md](docs/MILESTONES.md) for what has been verified so far.
 
 ## Why
@@ -227,7 +228,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: abdulwaarith0/turncoat@v0.0.2
+      - uses: abdulwaarith0/turncoat@v0.1.0
         with:
           lockfile: package-lock.json   # default
           fail-on: high                 # default; `none` never fails
