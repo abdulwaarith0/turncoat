@@ -17,6 +17,7 @@ pub mod fetch;
 pub mod graph;
 pub mod js;
 pub mod lockfile;
+pub mod mcp;
 pub mod model;
 pub mod npm;
 pub mod openvsx;
@@ -706,7 +707,12 @@ pub fn analyze_tree(tree: &tree::FileTree) -> Result<diff::PackageAnalysis, Erro
         None => {}
     }
     if skill::is_skill_tree(tree) {
-        return diff::analyze_skill(tree);
+        // A published npm package can be a plugin too: npm installs it, so npm's rules apply.
+        return if tree.contains("package.json") && skill::is_plugin(tree) {
+            diff::analyze_npm(tree)
+        } else {
+            diff::analyze_skill(tree)
+        };
     }
     let wheel = tree.paths().any(|p| {
         p.strip_suffix("/METADATA")
