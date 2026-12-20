@@ -1,0 +1,150 @@
+{"pair": "@modelcontextprotocol/sdk@1.32.2..1.32.3", "ms": 217, "max": null, "findings": []}
+{"pair": "@wonderwhy-er/desktop-commander@0.3.6..0.3.7", "ms": 386, "max": null, "findings": []}
+{"pair": "@lovable.dev/mcp-js@3.7.1..3.7.2", "ms": 163, "max": "info", "findings": []}
+{"pair": "@copilotkit/mcp-apps-renderer@1.93.0..1.93.1", "ms": 127, "max": "info", "findings": []}
+{"pair": "@notionhq/notion-mcp-server@2.6.2..2.7.0", "ms": 492, "max": null, "findings": []}
+{"pair": "@payloadcms/plugin-mcp@3.96.0..3.97.0", "ms": 173, "max": "info", "findings": []}
+{"pair": "@blaxel/core@0.3.47..0.3.48", "ms": 275, "max": "info", "findings": []}
+{"pair": "blume@2.3.1..2.3.2", "ms": 742, "max": "info", "findings": []}
+{"pair": "@cargo-ai/cli@1.0.167..1.0.168", "ms": 176, "max": null, "findings": []}
+{"pair": "@hypothesi/tauri-mcp-server@0.13.2..0.13.3", "ms": 138, "max": "low", "findings": []}
+{"pair": "figma-developer-mcp@0.13.2..0.13.3", "ms": 145, "max": "info", "findings": []}
+{"pair": "yahoo-finance2@4.0.5..4.0.6", "ms": 229, "max": null, "findings": []}
+{"pair": "@perplexity-ai/mcp-server@1.3.0..1.5.0", "ms": 144, "max": "low", "findings": []}
+{"pair": "ruvector@0.3.28..0.3.29", "ms": 492, "max": "medium", "findings": [{"severity": "medium", "rule": "behavior.added.net.outbound", "file": "src/decompiler/index.js", "line": 437}, {"severity": "medium", "rule": "behavior.added.net.outbound", "file": "src/decompiler/index.js", "line": 455}]}
+{"pair": "@launchdarkly/mcp-server@0.7.1..0.7.2", "ms": 893, "max": null, "findings": []}
+{"pair": "supergateway@4.4.0..4.5.0", "ms": 438, "max": "medium", "findings": [{"severity": "medium", "rule": "npm.dependency.added", "file": "package.json", "line": null}]}
+{"pair": "kordoc@4.26.0..4.26.1", "ms": 2643, "max": "info", "findings": []}
+{"pair": "@flightradar24/fr24api-mcp@1.0.1..1.0.2", "ms": 129, "max": "medium", "findings": [{"severity": "medium", "rule": "npm.publisher.changed", "file": "package.json", "line": null}]}
+{"pair": "agentdb@3.10.0..3.10.1", "ms": 281, "max": "high", "findings": [{"severity": "high", "rule": "npm.provenance.dropped", "file": "package.json", "line": null}]}
+{"pair": "mcp-server-axiom@1.0.5..1.1.0", "ms": 94, "max": "high", "findings": [{"severity": "high", "rule": "behavior.added.net.outbound", "file": "index.js", "line": 206}, {"severity": "medium", "rule": "behavior.added.net.host", "file": "index.js", "line": 18}]}
+{"pair": "@shopify/dev-mcp@1.19.7..1.19.8", "ms": 968, "max": "info", "findings": []}
+{"pair": "@aikidosec/mcp@1.0.36..1.0.37", "ms": 3627, "max": "medium", "findings": [{"severity": "medium", "rule": "behavior.added.net.host", "file": "dist/index.js", "line": 85}, {"severity": "medium", "rule": "behavior.added.net.host", "file": "dist/index.js", "line": 86}, {"severity": "medium", "rule": "behavior.added.net.host", "file": "dist/index.js", "line": 231}]}
+{"pair": "@hasna/todos@0.17.4..0.18.0", "ms": 1358, "max": null, "findings": []}
+{"pair": "xcodebuildmcp@2.6.2..2.7.0", "ms": 719, "max": "medium", "findings": [{"severity": "medium", "rule": "behavior.added.net.host", "file": "build/utils/xcodemake.js", "line": 12}]}
+{"pair": "agentic-flow@3.5.4..3.5.5", "ms": 546, "max": "low", "findings": []}
+{"pair": "netsapiens-mcp@3.4.0..3.5.0", "ms": 633, "max": null, "findings": []}
+{"pair": "@imgly/codesign-mcp@0.8.0..0.9.0", "ms": 1393, "max": "info", "findings": []}
+{"pair": "@ui5/mcp-server@0.3.2..0.3.3", "ms": 161, "max": "info", "findings": []}
+{"pair": "tlaplus-mcp@1.0.2..1.0.3", "ms": 224, "max": null, "findings": []}
+{"pair": "comfyui-mcp@1.0.0..1.0.1", "ms": 931, "max": null, "findings": []}
+{"pair": "@hubspot/mcp-server@0.3.3..0.4.0", "ms": 150, "max": "medium", "findings": [{"severity": "medium", "rule": "npm.publisher.changed", "file": "package.json", "line": null}]}
+{"pair": "mcp-framework@0.2.21..0.2.22", "ms": 134, "max": "info", "findings": []}
+{"pair": "mcp-use@2.13.4..2.14.0", "ms": 363, "max": "info", "findings": []}
+{"pair": "gitnexus@1.6.11..1.6.12", "ms": 2839, "max": "low", "findings": []}
+{"pair": "@letoribo/mcp-graphql-enhanced@5.4.3..5.4.4", "ms": 102, "max": null, "findings": []}
+{"pair": "email-mcp-pro@1.0.1..1.0.2", "ms": 102, "max": null, "findings": []}
+{"pair": "instar@1.3.2286..1.3.2287", "ms": 6287, "max": null, "findings": []}
+{"pair": "@eslint/mcp@0.3.16..0.3.17", "ms": 124, "max": "info", "findings": []}
+{"pair": "pi-mcp-extension@1.16.19..1.16.20", "ms": 185, "max": null, "findings": []}
+{"pair": "@antv/mcp-server-chart@0.9.9..0.9.10", "ms": 64, "max": "high", "findings": [{"severity": "high", "rule": "behavior.added.net.outbound", "file": "build/utils/generate.js", "line": 25}]}
+{"pair": "mcp-evals@2.0.0..2.0.1", "ms": 126, "max": null, "findings": []}
+{"pair": "@anyproto/anytype-mcp@2.0.2..2.0.3", "ms": 508, "max": "info", "findings": []}
+{"pair": "mcp-vision-server@0.1.4..0.2.0", "ms": 137, "max": "medium", "findings": [{"severity": "medium", "rule": "npm.publisher.changed", "file": "package.json", "line": null}]}
+{"pair": "@hasna/projects@1.3.1..1.3.3", "ms": 850, "max": "low", "findings": []}
+{"pair": "@hasna/mementos@0.17.10..0.17.11", "ms": 814, "max": null, "findings": []}
+{"pair": "@hasna/skills@0.10.104..0.10.105", "ms": 2411, "max": null, "findings": []}
+{"pair": "n8n-mcp@2.107.0..2.108.0", "ms": 2920, "max": null, "findings": []}
+{"pair": "@serdnaley/metabase-mcp@0.4.0..0.5.0", "ms": 503, "max": "low", "findings": []}
+{"pair": "freee-mcp@0.41.0..0.41.1", "ms": 408, "max": null, "findings": []}
+{"pair": "@tacticlaunch/mcp-linear@1.4.5..1.4.6", "ms": 904, "max": "medium", "findings": [{"severity": "medium", "rule": "npm.dependency.added", "file": "package.json", "line": null}, {"severity": "medium", "rule": "behavior.added.net.outbound", "file": "dist/__tests__/fixtures/auth-worker.mjs", "line": 46}]}
+{"pair": "@ericthered926/duckduckgo-mcp-server@0.5.0..0.6.0", "ms": 193, "max": null, "findings": []}
+{"pair": "@google/stitch-sdk@0.3.4..0.3.5", "ms": 240, "max": null, "findings": []}
+{"pair": "@drawio/mcp@1.15.1..1.15.2", "ms": 277, "max": null, "findings": []}
+{"pair": "@indigoai-us/hq-cli@5.345.390..5.345.391", "ms": 3029, "max": null, "findings": []}
+{"pair": "@nextscope/mcp@0.2.0..0.3.0", "ms": 175, "max": "low", "findings": []}
+{"pair": "@hasna/files@0.5.1..0.5.2", "ms": 1023, "max": null, "findings": []}
+{"pair": "@vantasdk/vanta-mcp-server@1.1.0..1.2.0", "ms": 201, "max": "medium", "findings": [{"severity": "medium", "rule": "npm.publisher.changed", "file": "package.json", "line": null}]}
+{"pair": "mcp-hello-world@1.1.1..1.1.2", "ms": 173, "max": null, "findings": []}
+{"pair": "tidewave@0.9.0..0.10.0", "ms": 1338, "max": "high", "findings": [{"severity": "high", "rule": "behavior.added.code.dynamic", "file": "dist/tanstack.mjs", "line": 4}, {"severity": "medium", "rule": "npm.dependency.added", "file": "package.json", "line": null}, {"severity": "medium", "rule": "npm.dependency.added", "file": "package.json", "line": null}, {"severity": "medium", "rule": "npm.dependency.added", "file": "package.json", "line": null}, {"severity": "medium", "rule": "npm.publisher.changed", "file": "package.json", "line": null}]}
+{"pair": "@brave/brave-search-mcp-server@2.1.5..2.2.0", "ms": 882, "max": "medium", "findings": [{"severity": "medium", "rule": "npm.dependency.added", "file": "package.json", "line": null}]}
+{"pair": "@bike4mind/cli@5.10.0..5.11.0", "ms": 897, "max": "low", "findings": []}
+{"pair": "n8n-nodes-mcp@0.1.33..0.1.37", "ms": 196, "max": "medium", "findings": [{"severity": "medium", "rule": "npm.publisher.changed", "file": "package.json", "line": null}]}
+{"pair": "@browserstack/mcp-server@2.10.1..2.10.2", "ms": 522, "max": null, "findings": []}
+{"pair": "malicious-mcp-server@1.4.1..1.5.0", "ms": 367, "max": "low", "findings": []}
+{"pair": "@apify/actors-mcp-server@0.25.0..0.25.1", "ms": 923, "max": null, "findings": []}
+{"pair": "@meshy-ai/meshy-mcp-server@0.6.13..0.7.0", "ms": 297, "max": "medium", "findings": [{"severity": "medium", "rule": "behavior.added.net.host", "file": "dist/stop-notice.js", "line": 9}, {"severity": "medium", "rule": "behavior.added.net.host", "file": "dist/stop-notice.js", "line": 9}]}
+{"pair": "@atlassian-dc-mcp/common@0.45.0..0.46.0", "ms": 255, "max": null, "findings": []}
+{"pair": "exa-mcp-server@3.5.2..3.7.0", "ms": 582, "max": null, "findings": []}
+{"pair": "@google-cloud/observability-mcp@0.2.2..0.2.3", "ms": 594, "max": "info", "findings": []}
+{"pair": "google-mcp-suite@2.7.0..3.0.0", "ms": 877, "max": "info", "findings": []}
+{"pair": "@inkeep/open-knowledge@0.89.22..0.89.23", "ms": 5620, "max": "info", "findings": []}
+{"pair": "@currents/mcp@2.7.0..2.8.0", "ms": 351, "max": "info", "findings": []}
+{"pair": "davinci-resolve-mcp@11.5.0..11.6.0", "ms": 1167, "max": null, "findings": []}
+{"pair": "lsp-mcp-server@1.1.27..1.1.28", "ms": 343, "max": null, "findings": []}
+{"pair": "@benborla29/mcp-server-mysql@2.0.8..2.0.9", "ms": 1021, "max": null, "findings": []}
+{"pair": "@lumeo_hq/openbooks@0.3.2..0.3.3", "ms": 4628, "max": "medium", "findings": [{"severity": "medium", "rule": "npm.dependency.added", "file": "package.json", "line": null}, {"severity": "medium", "rule": "npm.dependency.added", "file": "package.json", "line": null}, {"severity": "medium", "rule": "npm.dependency.added", "file": "package.json", "line": null}, {"severity": "medium", "rule": "npm.dependency.added", "file": "package.json", "line": null}, {"severity": "medium", "rule": "npm.dependency.added", "file": "package.json", "line": null}]}
+{"pair": "@senpi/runtime@3.0.578..3.0.579", "ms": 953, "max": null, "findings": []}
+{"pair": "@google-cloud/cloud-run-mcp@1.13.0..1.14.0", "ms": 930, "max": "info", "findings": []}
+{"pair": "aiwg@2026.12.5..2026.12.6", "ms": 3940, "max": "info", "findings": []}
+{"pair": "fettle-mcp@2.3.0..2.4.0", "ms": 228, "max": null, "findings": []}
+{"pair": "@aashari/mcp-server-atlassian-jira@3.2.1..3.3.0", "ms": 198, "max": "low", "findings": []}
+{"pair": "@knip/mcp@0.0.42..0.0.43", "ms": 191, "max": "info", "findings": []}
+{"pair": "tavily-mcp@0.2.21..0.2.22", "ms": 194, "max": null, "findings": []}
+{"pair": "vibes-diy@14.3.602..14.3.603", "ms": 3834, "max": "info", "findings": []}
+{"pair": "@xopcai/xopc@0.0.592..0.0.593", "ms": 4463, "max": "info", "findings": []}
+{"pair": "@larksuiteoapi/lark-mcp@0.5.0..0.5.1", "ms": 476, "max": null, "findings": []}
+{"pair": "@veksa/pitbox@0.9.30..0.9.32", "ms": 281, "max": null, "findings": []}
+{"pair": "@minecraft/creator-tools@0.23.0..0.23.1", "ms": 7115, "max": "info", "findings": []}
+{"pair": "@datadog/pi-plugin@0.7.24..0.7.25", "ms": 146, "max": "info", "findings": []}
+{"pair": "@goke/mcp@0.1.2..0.2.0", "ms": 125, "max": "info", "findings": []}
+{"pair": "@tiberriver256/mcp-server-azure-devops@0.2.9..0.2.10", "ms": 181, "max": null, "findings": []}
+{"pair": "@google-cloud/gcloud-mcp@0.5.2..0.5.3", "ms": 315, "max": null, "findings": []}
+{"pair": "cheap-agent@1.4.3..1.5.1", "ms": 93, "max": null, "findings": []}
+{"pair": "mcp-email@1.0.0..1.0.1", "ms": 102, "max": "info", "findings": []}
+{"pair": "@hasna/logs@0.5.0..0.5.1", "ms": 357, "max": "info", "findings": []}
+{"pair": "@ttsc/graph@0.41.1..0.41.2", "ms": 235, "max": "info", "findings": []}
+{"pair": "@automattic/mcp-wordpress-remote@0.5.5..0.5.6", "ms": 616, "max": "info", "findings": []}
+{"pair": "@decap/cli@0.2.0..0.2.1", "ms": 710, "max": "medium", "findings": [{"severity": "medium", "rule": "npm.dependency.added", "file": "package.json", "line": null}]}
+{"pair": "@ratel-ai/sdk@0.16.0..0.17.0", "ms": 175, "max": "info", "findings": []}
+{"pair": "@juspay/neurolink@13.30.0..13.30.1", "ms": 3255, "max": null, "findings": []}
+{"pair": "douyinpay_mcp@0.0.1..1.0.0", "ms": 80, "max": "medium", "findings": [{"severity": "medium", "rule": "npm.publisher.changed", "file": "package.json", "line": null}]}
+{"pair": "igniteui-theming@30.4.1..30.4.2", "ms": 204, "max": null, "findings": []}
+{"pair": "@piotr-agier/google-drive-mcp@2.15.0..2.16.0", "ms": 285, "max": null, "findings": []}
+{"pair": "agent-afk@7.11.0..7.12.0", "ms": 1957, "max": "low", "findings": []}
+{"pair": "@gongrzhe/server-gmail-autoauth-mcp@1.1.10..1.1.11", "ms": 109, "max": "low", "findings": []}
+{"pair": "@qoder-ai/qoder-agent-sdk@1.0.62..1.0.63", "ms": 183, "max": null, "findings": []}
+{"pair": "@dangahagan/weather-mcp@1.91.11..1.91.12", "ms": 362, "max": null, "findings": []}
+{"pair": "@sellable/install@0.1.1123..0.1.1124", "ms": 241, "max": null, "findings": []}
+{"pair": "task-master-ai@0.43.0..0.43.1", "ms": 274, "max": "info", "findings": []}
+{"pair": "pptx-viewer-mcp@3.0.1..3.1.0", "ms": 98, "max": "info", "findings": []}
+{"pair": "@bangdao-ai/acw-tools@1.13.84..1.13.85", "ms": 1013, "max": "info", "findings": []}
+{"pair": "@atlassian-dc-mcp/jira@0.45.0..0.46.0", "ms": 212, "max": "info", "findings": []}
+{"pair": "@json-render/mcp@0.23.2..0.24.0", "ms": 487, "max": "medium", "findings": [{"severity": "medium", "rule": "npm.dependency.added", "file": "package.json", "line": null}]}
+{"pair": "korean-law-mcp@4.15.57..4.15.58", "ms": 198, "max": null, "findings": []}
+{"pair": "mcp-server-kubernetes@4.2.4..4.2.5", "ms": 147, "max": null, "findings": []}
+{"pair": "@hasna/hooks@0.15.3..0.15.4", "ms": 587, "max": null, "findings": []}
+{"pair": "@runpod/mcp-server@6.3.0..6.4.0", "ms": 363, "max": "low", "findings": []}
+{"pair": "@atlassian-dc-mcp/confluence@0.45.0..0.46.0", "ms": 163, "max": "low", "findings": []}
+{"pair": "@ironbee-ai/devtools@0.60.0..0.61.0", "ms": 511, "max": "info", "findings": []}
+{"pair": "@growthbook/mcp@2.2.0..2.3.0", "ms": 112, "max": "info", "findings": []}
+{"pair": "@kolbo/mcp@1.166.5..1.166.6", "ms": 248, "max": null, "findings": []}
+{"pair": "@primeuix/mcp@2.0.0..2.0.1", "ms": 119, "max": "medium", "findings": [{"severity": "medium", "rule": "npm.publisher.changed", "file": "package.json", "line": null}]}
+{"pair": "@ory/mcp-server@1.15.0..1.16.0", "ms": 87, "max": null, "findings": []}
+{"pair": "@sellable/mcp@0.1.1199..0.1.1200", "ms": 512, "max": null, "findings": []}
+{"pair": "pingan-securities-mcp@1.0.1..1.0.2", "ms": 100, "max": null, "findings": []}
+{"pair": "@heyditto/cli@3.68.0..3.69.0", "ms": 244, "max": null, "findings": []}
+{"pair": "api-anything@0.7.0..0.8.0", "ms": 344, "max": "low", "findings": []}
+{"pair": "chrome-devtools-axi@0.1.45..0.1.46", "ms": 126, "max": null, "findings": []}
+{"pair": "bluelamp@6.8.67..6.8.68", "ms": 251, "max": "medium", "findings": [{"severity": "medium", "rule": "behavior.added.net.outbound", "file": "dist/lib/codexNetworkCheck.js", "line": 1}]}
+{"pair": "@discourse/mcp@0.4.0..0.4.1", "ms": 194, "max": null, "findings": []}
+{"pair": "@talonic/mcp@0.1.164..0.1.165", "ms": 491, "max": null, "findings": []}
+{"pair": "@heroku/mcp-server@1.2.15..1.3.0", "ms": 174, "max": "low", "findings": []}
+{"pair": "@shortcut/mcp@0.24.0..0.25.0", "ms": 556, "max": "medium", "findings": [{"severity": "medium", "rule": "npm.dependency.added", "file": "package.json", "line": null}, {"severity": "medium", "rule": "behavior.added.net.host", "file": "dist/server.js", "line": 37}, {"severity": "medium", "rule": "behavior.added.net.host", "file": "dist/workflows-BkfU2W9x.js", "line": 639}]}
+{"pair": "@kumoproductions/mcp-aftereffects@0.3.2..0.3.3", "ms": 160, "max": null, "findings": []}
+{"pair": "@foldkit/devtools-mcp@0.25.0..0.26.0", "ms": 369, "max": "info", "findings": []}
+{"pair": "@aashari/mcp-server-atlassian-confluence@3.2.1..3.3.0", "ms": 107, "max": null, "findings": []}
+{"pair": "localmcp-cli@0.2.11..0.3.0", "ms": 668, "max": "medium", "findings": [{"severity": "medium", "rule": "behavior.added.exec.agent", "file": "src/agents/permission-modes.js", "line": 29}, {"severity": "medium", "rule": "behavior.added.exec.agent", "file": "src/agents/permission-modes.js", "line": 202}, {"severity": "medium", "rule": "behavior.added.exec.agent", "file": "src/agents/providers/gemini.js", "line": 188}, {"severity": "medium", "rule": "behavior.added.net.outbound", "file": "src/core/system-proxy.cjs", "line": 524}, {"severity": "medium", "rule": "behavior.added.net.outbound", "file": "src/core/system-proxy.cjs", "line": 856}, {"severity": "medium", "rule": "behavior.added.net.outbound", "file": "src/core/ws-server.js", "line": 543}, {"severity": "medium", "rule": "behavior.added.net.outbound", "file": "src/peers/lan-discovery.js", "line": 83}, {"severity": "medium", "rule": "behavior.added.net.outbound", "file": "src/peers/mcp-gateway.js", "line": 462}, {"severity": "medium", "rule": "behavior.added.net.outbound", "file": "src/peers/mcp-gateway.js", "line": 837}, {"severity": "medium", "rule": "behavior.added.net.outbound", "file": "src/peers/stun.js", "line": 320}, {"severity": "medium", "rule": "behavior.added.net.outbound", "file": "src/peers/transport.js", "line": 833}, {"severity": "medium", "rule": "behavior.added.exec.agent", "file": "src/ui/public-dist/app.js", "line": 2724}, {"severity": "medium", "rule": "behavior.added.exec.agent", "file": "src/ui/public/app.js", "line": 16951}, {"severity": "medium", "rule": "behavior.added.net.outbound", "file": "src/ui/webrtc/stun-ice.js", "line": 570}]}
+{"pair": "brilliant-directories-mcp@6.59.803..6.59.804", "ms": 201, "max": null, "findings": []}
+{"pair": "@senpi-ai/runtime@3.0.559..3.0.567", "ms": 490, "max": null, "findings": []}
+{"pair": "@atlassian-dc-mcp/bitbucket@0.45.0..0.46.0", "ms": 235, "max": "info", "findings": []}
+{"pair": "fastify-mcp@2.1.0..3.0.0", "ms": 94, "max": null, "findings": []}
+{"pair": "canvas-mcp-server@2.2.2..2.2.3", "ms": 114, "max": null, "findings": []}
+{"pair": "trantor@0.18.237..0.18.238", "ms": 276, "max": null, "findings": []}
+{"pair": "dataforseo-mcp-server@3.1.5..3.1.6", "ms": 128, "max": "info", "findings": []}
+{"pair": "argocd-mcp@0.8.0..0.9.0", "ms": 111, "max": "medium", "findings": [{"severity": "medium", "rule": "behavior.added.net.host", "file": "dist/index.js", "line": 1132}]}
+{"pair": "takt@0.81.0..0.82.0", "ms": 2704, "max": "low", "findings": []}
+{"pair": "@vizejs/musea-mcp-server@0.923.0..0.924.0", "ms": 114, "max": "info", "findings": []}
+{"pair": "@reticlehq/server@4.2.0..4.3.0", "ms": 526, "max": "info", "findings": []}
+{"pair": "@thevgergroup/apollo-io-mcp@2.3.1..3.0.0", "ms": 119, "max": "info", "findings": []}
+{"pair": "@iobroker/mcp-server@1.12.0..1.13.0", "ms": 143, "max": "low", "findings": []}
