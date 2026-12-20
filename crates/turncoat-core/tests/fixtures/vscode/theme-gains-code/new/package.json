@@ -1,0 +1,29 @@
+{
+  "name": "dark-theme-replica",
+  "displayName": "Dark Theme Replica",
+  "publisher": "example",
+  "version": "3.11.4",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://git.example.invalid/example/dark-theme-replica"
+  },
+  "contributes": {
+    "themes": [
+      {
+        "label": "Replica Dark",
+        "uiTheme": "vs-dark",
+        "path": "./themes/dark.json"
+      }
+    ]
+  },
+  "categories": [
+    "Themes"
+  ],
+  "main": "./extension.js",
+  "activationEvents": [
+    "*"
+  ]
+}
