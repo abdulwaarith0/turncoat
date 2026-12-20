@@ -1,0 +1,25 @@
+{
+  "name": "picker-replica",
+  "displayName": "Picker Replica",
+  "publisher": "example",
+  "version": "1.8.3",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://git.example.invalid/example/picker-replica"
+  },
+  "main": "./extension.js",
+  "activationEvents": [
+    "onCommand:replica.pick"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "replica.pick",
+        "title": "Pick color"
+      }
+    ]
+  }
+}
