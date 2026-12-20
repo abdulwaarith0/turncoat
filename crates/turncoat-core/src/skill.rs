@@ -90,6 +90,11 @@ fn skill_files(tree: &FileTree) -> Vec<&str> {
         .collect()
 }
 
+/// Whether a tree holds a Claude Code plugin manifest.
+pub fn is_plugin(tree: &FileTree) -> bool {
+    !plugin_manifests(tree).is_empty()
+}
+
 /// Whether a tree is a skill, a skill collection or a plugin. A package that ships skills
 /// (`package.json`, a wheel, a crate at its root) stays a package, unless it is a plugin.
 pub fn is_skill_tree(tree: &FileTree) -> bool {
