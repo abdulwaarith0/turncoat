@@ -19,12 +19,14 @@ pub mod js;
 pub mod lockfile;
 pub mod model;
 pub mod npm;
+pub mod openvsx;
 pub mod pylock;
 pub mod pypi;
 pub mod pypi_index;
 pub mod python;
 pub mod rust;
 pub mod tree;
+pub mod vscode;
 
 pub use model::{Capability, Change, Finding, LockPackage, LockReport, Report, Severity, Tier};
 
@@ -84,6 +86,8 @@ pub enum Source {
     Pypi(pypi_index::PypiSpec),
     /// A published version, fetched from crates.io.
     Crates(fetch::Spec),
+    /// A published VS Code extension version (`publisher.name`), fetched from Open VSX.
+    OpenVsx(fetch::Spec),
 }
 
 /// Archives larger than this are refused before reading.
@@ -111,10 +115,11 @@ pub fn diff(old: &Source, new: &Source, options: &Options) -> Result<Report, Err
 }
 
 fn diff_sources(old: &Source, new: &Source, options: &Options) -> Result<Report, Error> {
-    let new_source = new;
+    let (old_source, new_source) = (old, new);
     let registry = fetch::Registry::new(options.cache.clone(), options.offline);
     let index = pypi_index::Index::new(options.cache.clone(), options.offline);
     let crates = crates_index::Index::new(options.cache.clone(), options.offline);
+    let openvsx = openvsx::Registry::new(options.cache.clone(), options.offline);
     let mut extra = Vec::new();
     let (old, new) = match (old, new) {
         // Compare the same kind of file for both releases when they have one.
@@ -142,19 +147,27 @@ fn diff_sources(old: &Source, new: &Source, options: &Options) -> Result<Report,
         }
         // A local wheel or sdist against a release: compare a file of the same kind.
         (Source::Pypi(spec), local) if spec.kind.is_none() => {
-            let new = load(local, &registry, &index, &crates, None)?;
+            let new = load(local, &registry, &index, &crates, &openvsx, None)?;
             let kind = new.pypi.as_ref().map(|d| d.kind);
-            (load(old, &registry, &index, &crates, kind)?, new)
+            (load(old, &registry, &index, &crates, &openvsx, kind)?, new)
         }
         (local, Source::Pypi(spec)) if spec.kind.is_none() => {
-            let old = load(local, &registry, &index, &crates, None)?;
+            let old = load(local, &registry, &index, &crates, &openvsx, None)?;
             let kind = old.pypi.as_ref().map(|d| d.kind);
-            (old, load(new, &registry, &index, &crates, kind)?)
+            (old, load(new, &registry, &index, &crates, &openvsx, kind)?)
         }
         _ => (
-            load(old, &registry, &index, &crates, None)?,
-            load(new, &registry, &index, &crates, None)?,
+            load(old, &registry, &index, &crates, &openvsx, None)?,
+            load(new, &registry, &index, &crates, &openvsx, None)?,
         ),
+    };
+    // An npm package whose package.json reads like a VS Code extension's (some extensions are
+    // published to npm too): against its npm release, it is an npm package.
+    use diff::Ecosystem::{Npm, Vscode};
+    let (old, new) = match (old.ecosystem, new.ecosystem) {
+        (Npm, Vscode) if is_local(new_source) => (old, analyze_npm_source(new_source)?),
+        (Vscode, Npm) if is_local(old_source) => (analyze_npm_source(old_source)?, new),
+        _ => (old, new),
     };
     if old.ecosystem != new.ecosystem {
         return Err(Error::BadSpec(format!(
@@ -206,6 +219,8 @@ fn diff_sources(old: &Source, new: &Source, options: &Options) -> Result<Report,
                 .unwrap_or_else(today);
                 inspect_new_crate_dependencies(&old, &new, &crates, day)
             }
+            // An extension bundles its npm packages: their code is in the diff already.
+            diff::Ecosystem::Vscode => Vec::new(),
         };
         report.findings.extend(found);
     }
@@ -223,6 +238,7 @@ pub fn inspect(source: &Source, options: &Options, strict: bool) -> Result<Repor
     let registry = fetch::Registry::new(options.cache.clone(), options.offline);
     let index = pypi_index::Index::new(options.cache.clone(), options.offline);
     let crates = crates_index::Index::new(options.cache.clone(), options.offline);
+    let openvsx = openvsx::Registry::new(options.cache.clone(), options.offline);
     // The file pip would install: any wheel before the sdist (`#sdist` still picks the sdist).
     let kind = match source {
         Source::Pypi(spec) if spec.kind.is_none() => index
@@ -231,7 +247,7 @@ pub fn inspect(source: &Source, options: &Options, strict: bool) -> Result<Repor
             .and_then(|f| f.kind()),
         _ => None,
     };
-    let package = load(source, &registry, &index, &crates, kind)?;
+    let package = load(source, &registry, &index, &crates, &openvsx, kind)?;
     let findings = match package.ecosystem {
         // A package being vetted is one the project would load: its import-time code counts.
         diff::Ecosystem::Npm => {
@@ -270,6 +286,8 @@ pub fn inspect(source: &Source, options: &Options, strict: bool) -> Result<Repor
             let binaries = package.cargo.as_ref().is_some_and(|c| c.lib.is_none());
             diff::crate_arrival_findings(&package, age, binaries)
         }
+        // An extension's activation code runs as soon as it is used, like a loaded package.
+        diff::Ecosystem::Vscode => diff::npm_arrival_findings(&package, None, true),
     };
     let mut findings = findings;
     diff::sort_findings(&mut findings);
@@ -613,18 +631,14 @@ fn inspect_dependency(
 }
 
 /// `kind`: for a PyPI release without an explicit kind, which kind of file to prefer.
-fn load(
-    source: &Source,
-    registry: &fetch::Registry,
-    index: &pypi_index::Index,
-    crates: &crates_index::Index,
-    kind: Option<pypi::Kind>,
-) -> Result<diff::PackageAnalysis, Error> {
+fn is_local(source: &Source) -> bool {
+    matches!(source, Source::Dir(_) | Source::File(_))
+}
+
+/// The files of a directory or archive.
+fn local_tree(source: &Source) -> Result<tree::FileTree, Error> {
     match source {
-        Source::Crates(spec) => load_crate(crates, spec),
-        Source::Dir(path) => {
-            analyze_tree(&tree::FileTree::load_dir(path, tree::Limits::default())?)
-        }
+        Source::Dir(path) => tree::FileTree::load_dir(path, tree::Limits::default()),
         Source::File(path) => {
             let len = std::fs::metadata(path)
                 .map_err(|e| Error::io(path, e))?
@@ -636,8 +650,29 @@ fn load(
                 )));
             }
             let bytes = std::fs::read(path).map_err(|e| Error::io(path, e))?;
-            analyze_tree(&fetch::unpack_archive(&bytes, tree::Limits::default())?)
+            fetch::unpack_archive(&bytes, tree::Limits::default())
         }
+        _ => Err(Error::BadSpec("not a directory or archive".into())),
+    }
+}
+
+/// A local package read as npm, whatever its package.json looks like.
+fn analyze_npm_source(source: &Source) -> Result<diff::PackageAnalysis, Error> {
+    diff::analyze_npm(&local_tree(source)?)
+}
+
+fn load(
+    source: &Source,
+    registry: &fetch::Registry,
+    index: &pypi_index::Index,
+    crates: &crates_index::Index,
+    openvsx: &openvsx::Registry,
+    kind: Option<pypi::Kind>,
+) -> Result<diff::PackageAnalysis, Error> {
+    match source {
+        Source::Crates(spec) => load_crate(crates, spec),
+        Source::OpenVsx(spec) => load_openvsx(openvsx, spec),
+        Source::Dir(_) | Source::File(_) => analyze_tree(&local_tree(source)?),
         Source::Npm(spec) => load_registry(spec, registry).map(|(_, analysis)| analysis),
         Source::Pypi(spec) => {
             let release = index.release(&spec.spec)?;
@@ -660,8 +695,13 @@ fn load(
     }
 }
 
-/// Analyze an unpacked package of either ecosystem, recognized by its files.
+/// Analyze an unpacked package of any ecosystem, recognized by its files.
 pub fn analyze_tree(tree: &tree::FileTree) -> Result<diff::PackageAnalysis, Error> {
+    match vscode::extension_root(tree) {
+        Some("") => return diff::analyze_vscode(tree, None),
+        Some(root) => return diff::analyze_vscode(&tree.subtree(root), None),
+        None => {}
+    }
     let wheel = tree.paths().any(|p| {
         p.strip_suffix("/METADATA")
             .is_some_and(|d| d.ends_with(".dist-info") && !d.contains('/'))
@@ -717,6 +757,25 @@ fn load_crate(
         });
     }
     Ok(analysis)
+}
+
+/// A published extension version, with who published it and how.
+fn load_openvsx(
+    openvsx: &openvsx::Registry,
+    spec: &fetch::Spec,
+) -> Result<diff::PackageAnalysis, Error> {
+    let version = openvsx.version(spec)?;
+    let bytes = openvsx.download(&version)?;
+    let tree = fetch::unpack_archive(&bytes, tree::Limits::default())?;
+    let root = vscode::extension_root(&tree).ok_or_else(|| {
+        Error::BadManifest(format!("{spec} from Open VSX is not a VS Code extension"))
+    })?;
+    let info = diff::RegistryInfo {
+        publisher: version.publisher.clone(),
+        provenance: version.trusted,
+        ..Default::default()
+    };
+    diff::analyze_vscode(&tree.subtree(root), Some(info))
 }
 
 /// A published version, with its registry metadata.
