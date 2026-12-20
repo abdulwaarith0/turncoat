@@ -29,6 +29,18 @@ The suites:
   `eval/results/RESULTS-vscode.md`. Extensions with a native binary run to 200 MB per version,
   so a cold run downloads about 7.5 GB.
   `python -I eval/harness_crates.py eval/benign-vscode-300.txt target/release/turncoat eval/results/results-vscode.jsonl openvsx`
+- **Agent skills and plugins, false alarms** (`harness_skills.py`, no malware involved, so it
+  runs outside Docker): every plugin and skill in 11 popular skill repositories
+  (`skill-repos.txt`: Anthropic's, OpenAI's, Hugging Face's, Microsoft's, Trail of Bits',
+  GitHub's awesome-copilot and others). Each unit's latest commit is diffed against the commit
+  before it, and run through `turncoat inspect --strict` as if newly added. Results go to
+  `eval/results/RESULTS-skills.md`.
+  `python -I eval/harness_skills.py eval/skill-repos.txt target/release/turncoat eval/results/results-skills.jsonl`
+- **Agent skills, recall** (`harness_skills_intent.py`, in Docker): the 204 skills in the
+  dataset's `samples/ai-skills/malicious_intent`, published to do harm (ClawHub campaigns,
+  stealers, proof-of-concept attack skills). With no clean version to diff against, each is
+  run through `turncoat inspect --strict --offline`. Results go to
+  `eval/results/RESULTS-skills-intent.md`.
 - **Arriving packages** (`harness_arrivals.py`, no malware involved, so it runs outside Docker):
   the clean updates the npm and PyPI evals chose (`results/benign.jsonl`,
   `results/benign-pypi.jsonl`), or a pairs list (`name@old..new` per line, such as
@@ -86,6 +98,10 @@ eval/run.sh pypi-fetch    # network: PyPI samples, their clean baselines (wheel 
 eval/run.sh pypi-analyze  # offline: decrypt + diff each sample    -> eval/results/results-pypi.jsonl
 eval/run.sh pypi-benign   # network: top-500 latest releases, false alarms -> eval/results/benign-pypi.jsonl
 eval/run.sh pypi-report   # summarize                               -> eval/results/RESULTS-pypi.md
+
+eval/run.sh skills-fetch    # network: the dataset's malicious skills (opens none)
+eval/run.sh skills-analyze  # offline: decrypt + inspect each skill -> eval/results/results-skills-intent.jsonl
+eval/run.sh skills-report   # summarize                             -> eval/results/RESULTS-skills-intent.md
 ```
 
 To remove every sample afterwards: `docker volume rm turncoat-eval`.
