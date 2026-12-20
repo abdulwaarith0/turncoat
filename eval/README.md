@@ -23,6 +23,12 @@ The suites:
   `eval/results/RESULTS-crates.md`. `benign-crates.txt` (25 of them) runs in CI
   (`crates/turncoat-core/tests/regression_crates.rs`).
   `python -I eval/harness_crates.py eval/benign-crates-300.txt target/release/turncoat eval/results/results-crates.jsonl`
+- **VS Code false alarms** (`harness_crates.py` with the `openvsx` prefix; no malware
+  involved, so it runs outside Docker): the latest two versions of the 300 most downloaded
+  extensions on Open VSX (`benign-vscode-300.txt`, made by `vscode_pairs.py`). Results go to
+  `eval/results/RESULTS-vscode.md`. Extensions with a native binary run to 200 MB per version,
+  so a cold run downloads about 7.5 GB.
+  `python -I eval/harness_crates.py eval/benign-vscode-300.txt target/release/turncoat eval/results/results-vscode.jsonl openvsx`
 - **Arriving packages** (`harness_arrivals.py`, no malware involved, so it runs outside Docker):
   the clean updates the npm and PyPI evals chose (`results/benign.jsonl`,
   `results/benign-pypi.jsonl`), or a pairs list (`name@old..new` per line, such as
