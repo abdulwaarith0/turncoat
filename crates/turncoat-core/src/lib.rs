@@ -25,6 +25,7 @@ pub mod pypi;
 pub mod pypi_index;
 pub mod python;
 pub mod rust;
+pub mod skill;
 pub mod tree;
 pub mod vscode;
 
@@ -220,7 +221,7 @@ fn diff_sources(old: &Source, new: &Source, options: &Options) -> Result<Report,
                 inspect_new_crate_dependencies(&old, &new, &crates, day)
             }
             // An extension bundles its npm packages: their code is in the diff already.
-            diff::Ecosystem::Vscode => Vec::new(),
+            diff::Ecosystem::Vscode | diff::Ecosystem::Skill => Vec::new(),
         };
         report.findings.extend(found);
     }
@@ -287,7 +288,9 @@ pub fn inspect(source: &Source, options: &Options, strict: bool) -> Result<Repor
             diff::crate_arrival_findings(&package, age, binaries)
         }
         // An extension's activation code runs as soon as it is used, like a loaded package.
-        diff::Ecosystem::Vscode => diff::npm_arrival_findings(&package, None, true),
+        diff::Ecosystem::Vscode | diff::Ecosystem::Skill => {
+            diff::npm_arrival_findings(&package, None, true)
+        }
     };
     let mut findings = findings;
     diff::sort_findings(&mut findings);
@@ -701,6 +704,9 @@ pub fn analyze_tree(tree: &tree::FileTree) -> Result<diff::PackageAnalysis, Erro
         Some("") => return diff::analyze_vscode(tree, None),
         Some(root) => return diff::analyze_vscode(&tree.subtree(root), None),
         None => {}
+    }
+    if skill::is_skill_tree(tree) {
+        return diff::analyze_skill(tree);
     }
     let wheel = tree.paths().any(|p| {
         p.strip_suffix("/METADATA")
