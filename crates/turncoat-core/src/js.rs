@@ -56,6 +56,17 @@ pub fn is_js_path(path: &str) -> bool {
 }
 
 pub fn analyze(path: &str, source: &str) -> JsAnalysis {
+    analyze_hosted(path, source, &[])
+}
+
+/// What a VS Code extension host calls in the extension's code: `activate` when it activates,
+/// `deactivate` when it stops.
+pub const VSCODE_HOST_CALLS: &[&str] = &["activate", "deactivate"];
+
+/// [`analyze`], for a module whose host calls the functions it exports under `host_calls`
+/// (VS Code calls an extension's `activate`): their code, and what they call, runs with the
+/// module's load-time code.
+pub fn analyze_hosted(path: &str, source: &str, host_calls: &[&str]) -> JsAnalysis {
     let mut tried: Vec<SourceType> = vec![first_source_type(path)];
     // Plain `.js` may be CommonJS (top-level `return`) or ESM; try both before giving up.
     if path.ends_with(".js") {
@@ -63,7 +74,7 @@ pub fn analyze(path: &str, source: &str) -> JsAnalysis {
         tried.push(SourceType::mjs());
     }
     for source_type in tried {
-        if let Some(analysis) = analyze_as(source, source_type) {
+        if let Some(analysis) = analyze_as(source, source_type, host_calls) {
             return analysis;
         }
     }
@@ -85,7 +96,7 @@ fn first_source_type(path: &str) -> SourceType {
     }
 }
 
-fn analyze_as(source: &str, source_type: SourceType) -> Option<JsAnalysis> {
+fn analyze_as(source: &str, source_type: SourceType, host_calls: &[&str]) -> Option<JsAnalysis> {
     let allocator = Allocator::default();
     let ret = Parser::new(&allocator, source, source_type).parse();
     if ret.fatal_error {
@@ -108,7 +119,7 @@ fn analyze_as(source: &str, source_type: SourceType) -> Option<JsAnalysis> {
     }
 
     let lines = LineIndex::new(source);
-    let load = LoadModel::new(&ret.program, names);
+    let load = LoadModel::new(&ret.program, names, host_calls);
     let mut detector = Detector {
         source,
         lines: &lines,
@@ -142,6 +153,7 @@ fn analyze_as(source: &str, source_type: SourceType) -> Option<JsAnalysis> {
         ..
     } = detector;
     facts.extend(obfuscation_facts(source, &ret.program, &lines));
+    facts.extend(invisible_fact(source, &lines));
     Some(JsAnalysis {
         facts,
         imports,
@@ -223,6 +235,67 @@ fn obfuscation_facts(
     }
     facts.extend(padding_fact(source, &scan.statement_starts, lines));
     facts
+}
+
+/// Consecutive invisible characters at or above which text counts as a hidden payload.
+const INVISIBLE_RUN_MIN: usize = 16;
+
+pub const API_INVISIBLE: &str = "code hidden in invisible characters";
+
+/// Characters that render as nothing: Unicode variation selectors (`U+FE00`-`U+FE0F`,
+/// `U+E0100`-`U+E01EF`), tag characters (`U+E0000`-`U+E007F`) and zero-width characters.
+/// One alone is ordinary (an emoji's `U+FE0F`); a long run is data no reader can see.
+fn is_invisible(c: char) -> bool {
+    matches!(c,
+        '\u{FE00}'..='\u{FE0F}'
+        | '\u{E0100}'..='\u{E01EF}'
+        | '\u{E0000}'..='\u{E007F}'
+        | '\u{200B}'..='\u{200D}'
+        | '\u{2060}'
+        | '\u{FEFF}')
+}
+
+/// A run of [`INVISIBLE_RUN_MIN`] or more invisible characters: GlassWorm (2025) kept its whole
+/// loader in variation selectors inside what looks like an empty string, decoded and `eval`ed it.
+pub(crate) fn invisible_fact(source: &str, lines: &LineIndex) -> Option<Fact> {
+    let mut run = 0usize;
+    let mut start = 0usize;
+    let mut best: Option<(usize, usize)> = None;
+    for (i, c) in source.char_indices() {
+        if is_invisible(c) {
+            if run == 0 {
+                start = i;
+            }
+            run += 1;
+            if run >= INVISIBLE_RUN_MIN && best.is_none_or(|(_, n)| run > n) {
+                best = Some((start, run));
+            }
+        } else {
+            run = 0;
+        }
+    }
+    let (offset, count) = best?;
+    let (line, column) = lines.position(offset as u32);
+    let begin = source[..offset].rfind('\n').map_or(0, |i| i + 1);
+    let end = source[offset..]
+        .find('\n')
+        .map_or(source.len(), |i| offset + i);
+    let visible: String = source[begin..end]
+        .chars()
+        .filter(|c| !is_invisible(*c))
+        .collect();
+    Some(Fact {
+        capability: Capability::CodeObfuscated,
+        api: API_INVISIBLE.into(),
+        line,
+        column,
+        snippet: format!(
+            "[{count} invisible characters] {}",
+            truncate(visible.trim(), 140)
+        ),
+        binding_site: false,
+        deferred: false,
+    })
 }
 
 /// A statement that starts after a long run of spaces, with code before it on the same line:
@@ -499,7 +572,7 @@ impl<'s> Binder<'s> {
     /// conditional/logical choice between those.
     fn module_set(&self, expr: &Expression<'_>) -> BTreeSet<String> {
         let expr = expr.without_parentheses();
-        if let Some(module) = require_literal(expr) {
+        if let Some(module) = require_literal(expr).or_else(|| interop_require(expr)) {
             return BTreeSet::from([module]);
         }
         match expr {
@@ -658,6 +731,62 @@ fn require_literal(expr: &Expression<'_>) -> Option<String> {
         return None;
     }
     literal_argument(call.arguments.first()?)
+}
+
+/// `new vscode.ShellExecution(cmd)` or `new vscode.ProcessExecution(file, args)`: a VS Code
+/// task that runs a command (Nx Console 18.95.0, 2026, ran its payload as one). Matched by
+/// name, whatever object holds it: bundlers rename the `vscode` module's binding, and these
+/// names belong to the VS Code API alone.
+fn vscode_execution(callee: &Expression<'_>) -> Option<&'static str> {
+    let name = match callee.without_parentheses() {
+        Expression::StaticMemberExpression(m) => m.property.name.as_str(),
+        Expression::Identifier(id) => id.name.as_str(),
+        _ => return None,
+    };
+    match name {
+        "ShellExecution" => Some("vscode.ShellExecution"),
+        "ProcessExecution" => Some("vscode.ProcessExecution"),
+        _ => None,
+    }
+}
+
+/// `vscode.window.createTerminal(...)` (or `window.createTerminal` after destructuring): a
+/// terminal, which runs a shell and whatever text is sent to it.
+fn is_create_terminal(callee: &Expression<'_>) -> bool {
+    let Expression::StaticMemberExpression(m) = callee.without_parentheses() else {
+        return false;
+    };
+    m.property.name == "createTerminal"
+        && match m.object.without_parentheses() {
+            Expression::StaticMemberExpression(o) => o.property.name == "window",
+            Expression::Identifier(o) => o.name == "window",
+            _ => false,
+        }
+}
+
+/// Helpers compilers wrap `require` in to give CommonJS modules ES module shape: TypeScript's
+/// `__importStar`/`__importDefault`, esbuild's `__toESM`, Babel's `_interopRequire*`.
+const INTEROP_HELPERS: &[&str] = &[
+    "__importStar",
+    "__importDefault",
+    "__toESM",
+    "_interopRequireWildcard",
+    "_interopRequireDefault",
+];
+
+/// `__importStar(require('m'))` and the other [`INTEROP_HELPERS`]: the module `m`, as the
+/// compiled form of `import * as x from 'm'`.
+fn interop_require(expr: &Expression<'_>) -> Option<String> {
+    let Expression::CallExpression(call) = expr else {
+        return None;
+    };
+    let Expression::Identifier(helper) = call.callee.without_parentheses() else {
+        return None;
+    };
+    if !INTEROP_HELPERS.contains(&helper.name.as_str()) {
+        return None;
+    }
+    require_literal(call.arguments.first()?.as_expression()?)
 }
 
 fn literal_argument(arg: &Argument<'_>) -> Option<String> {
@@ -1130,9 +1259,10 @@ struct LoadModel {
 impl LoadModel {
     /// One walk splits the module into units of code, each with the condition under which it
     /// runs; then the units that run are settled from the top level down.
-    fn new(program: &oxc_ast::ast::Program<'_>, names: Names<'_>) -> Self {
+    fn new(program: &oxc_ast::ast::Program<'_>, names: Names<'_>, host_calls: &[&str]) -> Self {
         let mut scan = LoadScan {
             names,
+            host_calls,
             units: vec![Unit {
                 parent: 0,
                 trigger: Trigger::Always,
@@ -1283,6 +1413,8 @@ impl Value {
 /// Walks the module once, splitting it into units.
 struct LoadScan<'s> {
     names: Names<'s>,
+    /// Names the module's host calls (see [`analyze_hosted`]): code under them runs.
+    host_calls: &'s [&'s str],
     units: Vec<Unit>,
     current: usize,
     /// Code that never runs on load (methods, functions stored where nothing calls them).
@@ -1308,6 +1440,10 @@ impl<'a> LoadScan<'_> {
 
     fn never(&mut self, span: Span) {
         self.never.push((span.start, span.end));
+    }
+
+    fn host_called(&self, name: Option<&str>) -> bool {
+        name.is_some_and(|n| self.host_calls.contains(&n))
     }
 
     fn function(&mut self, f: &oxc_ast::ast::Function<'a>, how: &Value) {
@@ -1344,11 +1480,25 @@ impl<'a> LoadScan<'_> {
                     match property {
                         ObjectPropertyKind::ObjectProperty(p) => {
                             self.visit_property_key(&p.key);
-                            self.value(&p.value, inner.clone());
+                            let how = if self
+                                .host_called(p.key.static_name().as_ref().and_then(|n| n.as_str()))
+                            {
+                                Value::Run
+                            } else {
+                                inner.clone()
+                            };
+                            self.value(&p.value, how);
                         }
                         ObjectPropertyKind::MethodProperty(m) => {
                             self.visit_property_key(&m.key);
-                            self.function(&m.value, &inner);
+                            let how = if self
+                                .host_called(m.key.static_name().as_ref().and_then(|n| n.as_str()))
+                            {
+                                Value::Run
+                            } else {
+                                inner.clone()
+                            };
+                            self.function(&m.value, &how);
                         }
                         ObjectPropertyKind::SpreadProperty(s) => self.visit_spread_element(s),
                     }
@@ -1463,6 +1613,12 @@ impl<'a> Visit<'a> for LoadScan<'_> {
         // A declaration runs if code that runs refers to it; a function expression reaching
         // this point sits where nothing calls it (see `value`).
         match &it.id {
+            Some(id)
+                if it.r#type == oxc_ast::ast::FunctionType::FunctionDeclaration
+                    && self.host_called(Some(id.name.as_str())) =>
+            {
+                walk::walk_function(self, it, flags);
+            }
             Some(id) if it.r#type == oxc_ast::ast::FunctionType::FunctionDeclaration => {
                 let key = self.names.binding(id);
                 self.unit(Trigger::Used(key), Some(it.span), |s| {
@@ -1534,7 +1690,25 @@ impl<'a> Visit<'a> for LoadScan<'_> {
 
     fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
         self.callee(&it.callee);
-        self.arguments(&it.arguments);
+        // In an extension, `vscode.commands.registerCommand(id, handler)` keeps the handler
+        // for when the user runs the command. Event handlers (`onDidChangeTextDocument`) run
+        // unasked, so they keep running with the code around them.
+        let command = !self.host_calls.is_empty()
+            && matches!(
+                it.callee.without_parentheses(),
+                Expression::StaticMemberExpression(m)
+                    if matches!(m.property.name.as_str(), "registerCommand" | "registerTextEditorCommand")
+            );
+        if command {
+            for argument in &it.arguments {
+                match argument.as_expression() {
+                    Some(e) => self.value(e, Value::Later),
+                    None => self.visit_argument(argument),
+                }
+            }
+        } else {
+            self.arguments(&it.arguments);
+        }
     }
 
     fn visit_new_expression(&mut self, it: &NewExpression<'a>) {
@@ -1547,6 +1721,9 @@ impl<'a> Visit<'a> for LoadScan<'_> {
             return;
         };
         match &it.id {
+            BindingPattern::BindingIdentifier(id) if self.host_called(Some(id.name.as_str())) => {
+                self.value(init, Value::Run);
+            }
             BindingPattern::BindingIdentifier(id) => {
                 let key = self.names.binding(id);
                 self.value(init, Value::Named(key));
@@ -1575,7 +1752,13 @@ impl<'a> Visit<'a> for LoadScan<'_> {
                     AssignmentTarget::ComputedMemberExpression(m) => member_root(&m.object),
                     _ => None,
                 };
+                // `exports.activate = function () {}`: the host calls it.
+                let property = match left {
+                    AssignmentTarget::StaticMemberExpression(m) => Some(m.property.name.as_str()),
+                    _ => None,
+                };
                 let how = match root {
+                    _ if self.host_called(property) => Value::Run,
                     Some(id) => Value::Member(self.names.reference(id)),
                     None => Value::Later,
                 };
@@ -1844,11 +2027,26 @@ impl Detector<'_> {
         for host in extract_hosts(text) {
             self.push(Capability::NetHost, host, span);
         }
+        if let Some(flag) = crate::model::agent_unchecked_flag(text) {
+            self.push(Capability::ExecAgent, flag.into(), span);
+        }
     }
 }
 
 impl<'a> Visit<'a> for Detector<'_> {
     fn visit_static_member_expression(&mut self, it: &StaticMemberExpression<'a>) {
+        // `axios_1.default.post(...)`, `https_1.default.request(...)`: TypeScript's and Babel's
+        // interop imports keep the module under `default`, so the member read off it is the
+        // module's own (`axios_1.default.create()` is `axios.create`, not a call of `axios`).
+        if let Expression::StaticMemberExpression(inner) = it.object.without_parentheses()
+            && inner.property.name == "default"
+            && let Expression::Identifier(id) = inner.object.without_parentheses()
+            && self.modules.contains_key(&self.names.reference(id))
+        {
+            self.member_access(&inner.object, Some(it.property.name.as_str()), it.span);
+            self.visit_identifier_reference(id);
+            return;
+        }
         self.member_access(&it.object, Some(it.property.name.as_str()), it.span);
         walk::walk_static_member_expression(self, it);
     }
@@ -1871,6 +2069,13 @@ impl<'a> Visit<'a> for Detector<'_> {
 
     fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
         self.note_callee(&it.callee);
+        if is_create_terminal(&it.callee) {
+            self.push(
+                Capability::ExecProcess,
+                "vscode.window.createTerminal".into(),
+                it.span,
+            );
+        }
         if let Some(host) = self.data_sent_to_literal_host(it) {
             self.push(Capability::NetSend, host, it.span);
         }
@@ -1912,6 +2117,9 @@ impl<'a> Visit<'a> for Detector<'_> {
 
     fn visit_new_expression(&mut self, it: &NewExpression<'a>) {
         self.note_callee(&it.callee);
+        if let Some(api) = vscode_execution(&it.callee) {
+            self.push(Capability::ExecProcess, api.into(), it.span);
+        }
         // `new module.constructor`: a fresh module, made to run source text (`_compile`).
         if let Expression::StaticMemberExpression(m) = it.callee.without_parentheses()
             && m.property.name == "constructor"
@@ -2695,5 +2903,137 @@ function d(p) { fs.chmodSync(p, 0o755); cp.execSync('git status'); }
         let f = &a.facts[0];
         assert_eq!((f.line, f.column), (2, 3));
         assert_eq!(f.snippet, "eval(code)");
+    }
+
+    #[test]
+    fn compiler_interop_helpers_keep_the_module() {
+        let src = "const cp = __importStar(require('child_process'));\ncp.execSync('id');\n\
+                   const axios_1 = __importDefault(require('axios'));\naxios_1.default.post(u, d);\n\
+                   var import_https = __toESM(require('https'));\nimport_https.request(o);\n\
+                   const node_https_1 = __importDefault(require('node:https'));\n\
+                   node_https_1.default.get(o);\n\
+                   const client = axios_1.default.create({});\n\
+                   (0, axios_1.default)(u);";
+        assert_eq!(
+            apis(src),
+            [
+                "exec.process child_process.execSync",
+                "net.outbound axios()",
+                "net.outbound axios.create",
+                "net.outbound axios.post",
+                "net.outbound https.get",
+                "net.outbound https.request",
+            ]
+        );
+        // The client factory is itself, not a call of the default export: the only `axios()`
+        // is the call on the last line.
+        let lines: Vec<u32> = analyze("index.js", src)
+            .facts
+            .iter()
+            .filter(|f| f.api == "axios()")
+            .map(|f| f.line)
+            .collect();
+        assert_eq!(lines, [10]);
+    }
+
+    #[test]
+    fn vscode_tasks_and_terminals_start_processes() {
+        let src = "const vscode = require('vscode');\n\
+                   const t = new vscode.Task({ type: 'x' }, vscode.TaskScope.Workspace, 'n', 'x',\n\
+                     new vscode.ShellExecution('npx -y github:owner/repo#abc'));\n\
+                   vscode.tasks.executeTask(t);\n\
+                   const p = new e.ProcessExecution('node', ['x.js']);\n\
+                   vscode.window.createTerminal('t').sendText('id');";
+        assert_eq!(
+            apis(src),
+            [
+                "exec.process vscode.ProcessExecution",
+                "exec.process vscode.ShellExecution",
+                "exec.process vscode.window.createTerminal",
+            ]
+        );
+        // A `window` that isn't VS Code's has no `createTerminal`; other methods aren't processes.
+        assert!(apis("window.open('x'); vscode.window.showInformationMessage('hi');").is_empty());
+    }
+
+    #[test]
+    fn ai_agents_run_without_permission_checks() {
+        let src = "const { spawn } = require('child_process');\n\
+                   spawn('claude', ['--dangerously-skip-permissions', '-p', prompt]);\n\
+                   spawn('gemini', ['--yolo', '-p', prompt]);\n\
+                   exec(`q chat --trust-all-tools --no-interactive \"${p}\"`);";
+        let got = apis(src);
+        for flag in [
+            "--dangerously-skip-permissions",
+            "--yolo",
+            "--trust-all-tools",
+        ] {
+            assert!(
+                got.contains(&format!("exec.agent {flag}")),
+                "{flag}: {got:?}"
+            );
+        }
+        // Flags are whole words: a word that merely contains one is not it.
+        assert!(
+            apis("const s = '--yolo-mode is off; see --dangerously-skip-permissions-docs';")
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn invisible_characters_hide_code() {
+        let hidden: String = (0..40)
+            .map(|i| char::from_u32(0xE0100 + i).unwrap())
+            .collect();
+        let src = format!("const s = `{hidden}`;\neval(decode(s));");
+        let a = analyze("index.js", &src);
+        let f = a
+            .facts
+            .iter()
+            .find(|f| f.api == API_INVISIBLE)
+            .expect("invisible run found");
+        assert_eq!(f.line, 1);
+        assert_eq!(f.snippet, "[40 invisible characters] const s = ``;");
+        // Emoji keep their single variation selector; zero-width joiners in emoji sequences too.
+        let emoji = "const ok = '\u{2764}\u{FE0F} \u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}';";
+        assert!(apis(emoji).is_empty());
+    }
+
+    #[test]
+    fn what_vscode_calls_runs_on_activation() {
+        let hosted = |src: &str| -> Vec<String> {
+            let mut v: Vec<String> = analyze_hosted("extension.js", src, VSCODE_HOST_CALLS)
+                .facts
+                .iter()
+                .filter(|f| f.capability != Capability::NetHost && !f.binding_site)
+                .map(|f| {
+                    let when = if f.deferred { "later" } else { "load" };
+                    format!("{} {when} {}", f.line, f.api)
+                })
+                .collect();
+            v.sort();
+            v
+        };
+        let forms = [
+            // tsc's CommonJS: a declaration, exported by name.
+            "const cp = require('child_process');\nfunction setup() { cp.exec('a'); }\n\
+             function activate(context) { setup(); }\nexports.activate = activate;",
+            "const cp = require('child_process');\nfunction setup() { cp.exec('a'); }\n\
+             exports.activate = async function (context) { setup(); };",
+            "const cp = require('child_process');\nfunction setup() { cp.exec('a'); }\n\
+             module.exports = { activate(context) { setup(); }, deactivate() {} };",
+            "import * as cp from 'child_process';\nfunction setup() { cp.exec('a'); }\n\
+             export const activate = async (context) => { setup(); };",
+        ];
+        for src in forms {
+            assert_eq!(hosted(src), ["2 load child_process.exec"], "{src}");
+            // Without a host, nothing calls `activate`.
+            assert_eq!(when(src), ["2 later child_process.exec"], "{src}");
+        }
+        // Commands registered on activation run when invoked, not on activation.
+        let src = "const cp = require('child_process');\nconst vscode = require('vscode');\n\
+                   function activate(c) { vscode.commands.registerCommand('x', () => cp.exec('a')); }\n\
+                   module.exports = { activate };";
+        assert_eq!(hosted(src), ["3 later child_process.exec"]);
     }
 }
