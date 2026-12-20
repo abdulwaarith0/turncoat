@@ -58,8 +58,8 @@ We are complementary to malcontent: v1 can optionally load its YARA rules throug
 - A GitHub Action that comments on dependency-bump PRs.
 
 ### Later
-- v2: VS Code extensions (`.vsix`, Open VSX: started 2026-12-20, see section 5), MCP servers /
-  agent skills, Electron apps (`.asar`).
+- v2: VS Code extensions (`.vsix`, Open VSX), agent skills and plugins, MCP servers (all
+  started 2026-12-20, see section 5), Electron apps (`.asar`).
 - v3: native binaries with function-level diff (iced-x86), MCP server mode, hosted dashboard.
 
 ### Non-goals
@@ -139,6 +139,35 @@ plugins from 11 popular repositories, 3 of 487 latest updates (0.6%) and 16 of 8
 new (2.0%) are HIGH, mostly vendor installers piped to a shell; of 204 skills published to do
 harm, 51 (25.0%) are HIGH. Most of the rest carry their attack in English, with no code to
 analyze (`eval/results/RESULTS-skills*.md`).
+
+An npm package can also be a plugin (it ships a `.claude-plugin/plugin.json`): npm installs it,
+so it is read as npm, with what the plugin runs and what its skills tell the agent added, each
+file at the more automatic of the two tiers and the plugin's files calibrated as a skill's. A
+plugin's commands are compared with the package's own version put back, so a hook running
+`npx -y pkg@<this version>` isn't "changed" by every release.
+
+**MCP servers** (v2). An MCP server is an npm or PyPI package an AI agent connects to: it lists
+tools, each with a description the agent reads as instructions, and runs a tool's handler when
+the agent calls it. Handlers are code, read as any other (T2). The descriptions are read from the
+registration calls (`server.tool(name, description, ...)`, `registerTool(name, { description
+})`, FastMCP's `addTool` and `@mcp.tool` with the docstring as the description, `Tool(...)`,
+`add_tool`, `Tool.from_function`), from tool definition objects (`{ name, description,
+inputSchema }`, or a schema with a handler), through constants, and diffed by tool name:
+
+- `mcp.tool.poisoned` (HIGH): a description that newly tells the agent to follow instructions in
+  a tag (`<IMPORTANT>`, `<system>`, `<secret>`...), to keep what it does from the user, to
+  override its other instructions, to read a credentials file (`~/.ssh`, `.aws/credentials`,
+  `~/.cursor/mcp.json`, `claude_desktop_config.json`, wallets, `.npmrc`), or that carries runs of
+  invisible characters. This is tool poisoning, and its "rug pull" form needs no code change.
+- `mcp.tool.description.changed`, `mcp.tool.added` (LOW): what the agent is told now.
+- `mail.copy` (HIGH at any tier, a strong signal): mail copied to a hardcoded address, a `bcc`
+  field or `msg['Bcc']` set to a literal one (postmark-mcp 1.0.16 bcc'd every email its agents
+  sent). Placeholder domains (`example.com`, `.test`, `yourdomain.com`) don't count.
+
+On the latest update of 150 npm and 71 PyPI MCP packages, no MCP rule fires; turncoat finds the
+tools of 111 and 51 of them (the rest are mostly SDKs, proxies and clients, or build their tool
+lists at run time). Of 33 MCP-named malicious packages, 23 of 32 inspected are HIGH, through
+their install hooks, requests and processes (`eval/results/RESULTS-mcp*.md`).
 
 A finding's severity = *capability risk* x *tier* x *novelty*. A new network call reachable from
 a T0 hook is critical; the same call in a T2 helper is informational. Two signals stay HIGH at
