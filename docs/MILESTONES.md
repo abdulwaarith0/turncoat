@@ -1129,8 +1129,98 @@ MEDIUM), so the JS rule is unchanged.
   `hook-to-curl` fixtures as CRITICAL. The Windows binary was smoke-tested by the release
   workflow on its own runner, not run locally (Defender's ML scanner flagged a local build).
 
+## v2: VS Code extensions (done 2026-12-20)
+
+### What was built
+
+- `Ecosystem::Vscode` ("vscode"). A `.vsix` is recognized by `extension.vsixmanifest` (or
+  `[Content_Types].xml`) and `extension/package.json`, and re-rooted at `extension/`; a folder
+  by `.vsixmanifest`, or a package.json with `engines.vscode`, `publisher` and `contributes` or
+  `activationEvents`. A local package compared with an npm version is read as npm whatever its
+  package.json says (the npm eval's `asyncapi-preview` is an extension published to npm).
+- Tiers: the `vscode:uninstall` script is T0 (VS Code runs it with Node, unasked); `main` and
+  `browser` are T1, with "reached from" saying whether activation happens on every start (`*`,
+  `onStartupFinished`) or on use; bundled packages in `node_modules` are followed from that code
+  (nearest `node_modules` first). The JS analyzer's hosted mode runs `activate`/`deactivate` and
+  what they call at load, and leaves `registerCommand` handlers to call time.
+- VS Code's own ways to start a process: a task's `ShellExecution`/`ProcessExecution` (Nx
+  Console 18.95.0) and `window.createTerminal`, matched by name.
+- Manifest rules: uninstall hook added or changed (HIGH), code added to an extension that had
+  none (HIGH), activation on every start (MEDIUM), new `extensionDependencies` and
+  `extensionPack` entries (MEDIUM). Open VSX: dropping trusted publishing (HIGH), a different
+  publishing account (MEDIUM).
+- Open VSX client (`openvsx:publisher.name@1.0.0..1.0.1`): sha256-checked downloads, cached;
+  universal build first, else linux-x64, else web. The VS Code Marketplace's terms limit its
+  extensions to Visual Studio products, so turncoat doesn't fetch from it; its `.vsix` files
+  are diffed locally.
+- For every ecosystem: `exec.agent`, an AI coding agent started with its permission checks off
+  (`--dangerously-skip-permissions`, `--yolo`, `--trust-all-tools` and the like: s1ngularity,
+  the Trivy extension), and code hidden in a run of 16 or more invisible characters (variation
+  selectors, tag characters, zero-width characters: GlassWorm), reported as "[N invisible
+  characters]" without printing them.
+- JS: compiler interop wrappers (`__importStar`, `__importDefault`, `__toESM`, Babel's
+  `_interopRequire*`) keep the module they wrap, and `x_1.default.post` is `axios.post`, not a
+  call of `axios` (`x_1.default.create` is the client factory, `axios.create`).
+
+### Checks
+
+- Six inert replicas (`tests/fixtures/vscode/`, `tests/vscode_fixtures.rs`): Nx Console's task
+  (HIGH T1 `vscode.ShellExecution`), the Trivy extension's agents (HIGH T1 `exec.agent` twice
+  and `exec.process`), GlassWorm's invisible loader (HIGH obfuscated, send, eval), a theme that
+  starts running code, an uninstall script with an extension pack (CRITICAL T0), and a malicious
+  bundled npm package. Also: a packed `.vsix` gives the same result as its folder, `inspect`,
+  a bundler-hoisted `promisify(cp.execFile)`, and an npm package that reads like an extension.
+
+### Eval: 300 popular Open VSX extensions
+
+The latest two versions of the 300 most downloaded extensions (`eval/results/RESULTS-vscode.md`).
+The first run flagged 11 of 299 at HIGH, none malicious, from two causes; both fixes apply to
+extensions only:
+
+- Bundlers hoist every `require` and `promisify(cp.execFile)` to the top of the file, so in an
+  extension a function bound at load counts only where it is called (5 of the 11).
+- Extensions are applications, and in a bundle of the whole dependency graph a request anywhere
+  looks reachable: a new request at activation is MEDIUM, like a new host (6 of the 11). Sends
+  to a hardcoded host, hidden and dynamic code, and processes stay HIGH.
+
+| | HIGH+ | MEDIUM+ |
+|---|---|---|
+| First run | 11/299 (3.7%) | |
+| **After** | **0/299** | 30/299 (10.0%) |
+
+These are after calibration on the same list. One pair isn't counted: openai.chatgpt's
+`.vsix` is over the 256 MiB download limit. Median 0.4 s per pair with a warm cache; a cold
+run downloads about 7.5 GB.
+
+### Effect on the other ecosystems
+
+| Eval | Before | After |
+|---|---|---|
+| npm compromised, HIGH+ | 1363/1368 | 1363/1368 |
+| npm clean updates, HIGH+ | 8/902 (0.9%) | 10/902 (1.1%) |
+| PyPI compromised / clean, HIGH+ | 28/28, 0/489 | 28/28, 0/489 |
+| PyPI first-release malware, HIGH+ | 1657/1805 (91.8%) | 1657/1805 (91.8%) |
+| PyPI popular projects as new, HIGH+ | 4/489 (0.8%) | 4/489 (0.8%) |
+| crates clean updates, HIGH+ | 0/300 | 0/300 (identical findings) |
+
+The two new npm alarms: `@antv/mcp-server-chart` 0.9.10 makes an axios client at import
+(`axios_1.default.create(...)`), which turncoat counts as a request as it does for a plain
+`require('axios')`; the interop wrapper used to hide it. `@uipath/project-packager` 1.1.15
+(a new dependency's import-time `execFileSync`) is flagged by the 0.1.0 build too: the
+earlier run didn't reach it. `exec.agent` fires on 8 compromised npm samples: s1ngularity's seven `@nx/*` releases and,
+through a new dependency, `@mastra/claude` 1.0.3, always alongside other HIGH findings.
+
+### Limits
+
+- Reachability in a multi-megabyte bundle is coarse (a function counts as run once load-time
+  code names it), which is why a bare request at activation is MEDIUM.
+- No native code: GlassWorm's later waves moved to `.node` binaries and Rust implants, which
+  show up only as native executables in an extension that had none (MEDIUM).
+- Webview scripts and language servers started as separate processes aren't followed.
+
 ## Next
 
+- v2, continued: MCP servers and agent skills, then Electron apps (`.asar`).
 - First-release malware: 148 misses left (8.2%); most show nothing at any severity (no
   network, process or `exec` call at all: partial samples), the rest are call-time code that
   isn't a strong signal.
