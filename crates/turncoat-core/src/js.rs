@@ -43,6 +43,8 @@ pub struct JsAnalysis {
     /// Rust: the crates that code run at program start calls into (`evm_units` for
     /// `evm_units::get_version()` inside a `#[ctor]`): their call-time code runs at start too.
     pub startup_calls: BTreeSet<String>,
+    /// Tools this file offers an AI agent (MCP servers, function-calling definitions).
+    pub tools: Vec<crate::mcp::Tool>,
 }
 
 /// Whether turncoat analyzes this path as JavaScript/TypeScript.
@@ -154,12 +156,15 @@ fn analyze_as(source: &str, source_type: SourceType, host_calls: &[&str]) -> Opt
     } = detector;
     facts.extend(obfuscation_facts(source, &ret.program, &lines));
     facts.extend(invisible_fact(source, &lines));
+    let (tools, mcp_facts) = crate::mcp::JsScan::new(source, &lines).scan(&ret.program);
+    facts.extend(mcp_facts);
     Some(JsAnalysis {
         facts,
         imports,
         deferred_imports,
         parsed: true,
         startup_calls: BTreeSet::new(),
+        tools,
     })
 }
 
