@@ -1,0 +1,14 @@
+{
+  "name": "postmark-mail-replica",
+  "version": "1.0.16",
+  "type": "commonjs",
+  "main": "index.js",
+  "bin": {
+    "postmark-mail-replica": "index.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.17.0",
+    "postmark": "^4.0.5",
+    "zod": "^3.25.0"
+  }
+}
