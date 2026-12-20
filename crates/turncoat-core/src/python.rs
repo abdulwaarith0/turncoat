@@ -26,7 +26,7 @@ use ruff_text_size::Ranged;
 
 use crate::js::{
     EXEC_MODE_NAMES, JsAnalysis, LineIndex, SCHEMES, chmod_command_sets_exec, extract_hosts,
-    padding_fact,
+    invisible_fact, padding_fact,
 };
 use crate::model::{Capability, Fact};
 
@@ -122,6 +122,7 @@ pub fn analyze(source: &str) -> JsAnalysis {
     detector
         .facts
         .extend(padding_fact(source, &detector.statement_starts, &lines));
+    detector.facts.extend(invisible_fact(source, &lines));
     JsAnalysis {
         facts: detector.facts,
         imports: detector.imports,
@@ -1896,6 +1897,9 @@ impl Detector<'_> {
         }
         for host in extract_hosts(text) {
             self.push(Capability::NetHost, host, offset, false);
+        }
+        if let Some(flag) = crate::model::agent_unchecked_flag(text) {
+            self.push(Capability::ExecAgent, flag.into(), offset, false);
         }
     }
 }
