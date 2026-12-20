@@ -240,18 +240,16 @@ fn run_diff(args: DiffArgs) -> ExitCode {
     print_report(&report, common)
 }
 
-/// `name old -> new`, or `name version (as a new package)` for `inspect`.
+/// `name old -> new`, or `name version (as a new package)` for `inspect`. A skill without a
+/// version (`-`) shows its name alone.
 fn versions(report: &Report) -> String {
-    if report.old.version.is_empty() {
-        format!(
-            "{} {} (as a new package)",
-            report.new.name, report.new.version
-        )
-    } else {
-        format!(
-            "{} {} -> {}",
-            report.new.name, report.old.version, report.new.version
-        )
+    let name = &report.new.name;
+    let (old, new) = (&report.old.version, &report.new.version);
+    match (old.as_str(), new.as_str()) {
+        ("", "-") => format!("{name} (as a new package)"),
+        ("", _) => format!("{name} {new} (as a new package)"),
+        ("-", "-") => name.to_string(),
+        _ => format!("{name} {old} -> {new}"),
     }
 }
 
