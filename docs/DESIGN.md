@@ -109,6 +109,37 @@ requests as it activates, and in a multi-megabyte bundle a request anywhere look
 a new request at activation is MEDIUM, like a new host. Data sent to a hardcoded host, hidden
 code, dynamic code and new processes stay HIGH.
 
+**Agent skills and plugins** (v2). A skill is a folder with a `SKILL.md` (YAML frontmatter, then
+Markdown instructions) and optional `scripts/`, `references/` and `assets/`; a Claude Code plugin
+bundles skills with `agents/`, `commands/`, `hooks/hooks.json` and `.mcp.json` under a
+`.claude-plugin/plugin.json`. Nothing is imported: what runs is what the agent is told to run,
+plus what the plugin starts on its own:
+- T0: plugin hooks (`hooks/hooks.json` or `plugin.json`'s `hooks`: shell commands Claude Code
+  runs on events such as `SessionStart`, unasked), the plugin's MCP servers (started as soon
+  as the plugin is enabled), OpenClaw installers (`metadata.openclaw.install`: brew, node, go,
+  uv or a download, run when the skill is installed), and the scripts these commands start.
+- T1: what the agent reads and follows when it uses a skill or delegates to a plugin agent:
+  `SKILL.md`, `agents/*.md` and the Markdown files they point to. Shell code blocks and inline
+  commands in them are analyzed as commands (`curl ... | bash` from a "Prerequisites" section
+  is how ClawHub's malicious skills installed stealers), Python and JavaScript blocks as code,
+  and the scripts they name (`scripts/extract.py`) as code, with what those import.
+- T2: slash commands (`commands/*.md`, run when the user types them) and scripts nothing names.
+- Meta: a new or changed hook or MCP server (HIGH: new code that runs on its own), tools newly
+  pre-approved in `allowed-tools` (unrestricted `Bash`: HIGH; others MEDIUM), a new installer,
+  and instructions hidden from people reading the file (an HTML comment holding a command or a
+  URL, runs of invisible characters).
+
+As in an extension, a request on its own is MEDIUM in a skill (API skills call their service
+with `curl`), and so are a script driving a program (`subprocess.run(['soffice', ...])`) and
+dynamic code in a script; downloading and running code (`| sh`, a link to a release archive or
+a paste site), sending data to a hardcoded host, starting an agent with its checks off and
+hidden instructions stay HIGH. `inspect` doesn't flag a plugin for having hooks or MCP servers
+(that is what plugins are): what they run is HIGH only in those shapes. On 808 skills and
+plugins from 11 popular repositories, 3 of 487 latest updates (0.6%) and 16 of 808 inspected as
+new (2.0%) are HIGH, mostly vendor installers piped to a shell; of 204 skills published to do
+harm, 51 (25.0%) are HIGH. Most of the rest carry their attack in English, with no code to
+analyze (`eval/results/RESULTS-skills*.md`).
+
 A finding's severity = *capability risk* x *tier* x *novelty*. A new network call reachable from
 a T0 hook is critical; the same call in a T2 helper is informational. Two signals stay HIGH at
 any tier: a reference to a known drop box (paste sites, webhooks, tunnels), and data sent to a
