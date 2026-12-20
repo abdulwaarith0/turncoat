@@ -67,6 +67,12 @@ pub enum Capability {
     /// written into the code: how a dropper fetches its payload without an HTTP library.
     #[serde(rename = "exec.download")]
     ExecDownload,
+    /// Runs an AI coding agent with its permission checks turned off
+    /// (`claude --dangerously-skip-permissions`, `gemini --yolo`): an agent that does whatever
+    /// its prompt says, which s1ngularity (2025) and the Trivy extension (2026) used to collect
+    /// credentials in natural language.
+    #[serde(rename = "exec.agent")]
+    ExecAgent,
 }
 
 impl Capability {
@@ -81,8 +87,28 @@ impl Capability {
             Capability::ExecDropped => "exec.dropped",
             Capability::PkgInstall => "pkg.install",
             Capability::ExecDownload => "exec.download",
+            Capability::ExecAgent => "exec.agent",
         }
     }
+}
+
+/// Command-line flags that turn an AI coding agent's permission checks off, as whole words:
+/// Claude Code, Codex, Amazon Q, GitHub Copilot CLI, Gemini CLI (and the CLIs built on it).
+const AGENT_UNCHECKED_FLAGS: &[&str] = &[
+    "--dangerously-skip-permissions",
+    "bypassPermissions",
+    "--dangerously-bypass-approvals-and-sandbox",
+    "--trust-all-tools",
+    "--allow-all-tools",
+    "--yolo",
+    "--approval-mode=yolo",
+];
+
+/// The first of [`AGENT_UNCHECKED_FLAGS`] that `text` holds as a word (a command line, or one
+/// argument of an argument list).
+pub fn agent_unchecked_flag(text: &str) -> Option<&'static str> {
+    text.split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '`' | ','))
+        .find_map(|word| AGENT_UNCHECKED_FLAGS.iter().find(|f| **f == word).copied())
 }
 
 impl fmt::Display for Capability {
