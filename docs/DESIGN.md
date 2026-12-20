@@ -58,7 +58,8 @@ We are complementary to malcontent: v1 can optionally load its YARA rules throug
 - A GitHub Action that comments on dependency-bump PRs.
 
 ### Later
-- v2: VS Code extensions (`.vsix`), MCP servers / agent skills, Electron apps (`.asar`).
+- v2: VS Code extensions (`.vsix`, Open VSX: started 2026-12-20, see section 5), MCP servers /
+  agent skills, Electron apps (`.asar`).
 - v3: native binaries with function-level diff (iced-x86), MCP server mode, hosted dashboard.
 
 ### Non-goals
@@ -76,6 +77,37 @@ For each ecosystem we enumerate **entry surfaces**, ranked by how automatically 
 | T1 **import time** | runs when the package is loaded | `main`/`exports` module top level | `__init__.py` top level | program start: `#[ctor]`/`#[dtor]` functions and statics in `.init_array`, `__mod_init_func` or `.CRT$XC*`/`.CRT$XI*` (Rust has no other load-time code) |
 | T2 **on call** | runs only when the user calls it | everything else reachable from exports | everything else | everything else, including binaries (`src/main.rs`, `src/bin/`, `[[bin]]`): they run when the installed command is run, and never for a crate used as a dependency |
 | Meta | not code, but changes trust | new/removed deps, `optionalDependencies`, bundled binaries (`.node`, `.so`, `.exe`), publisher change (`_npmUser`), provenance dropped | new deps, new maintainers, wheel-only binaries | new deps, `links` key, `include_bytes!` of opaque blobs |
+
+**VS Code extensions** (v2) run no install scripts. An extension's code is its `main` file (the
+desktop extension host, with Node's full API) and `browser` file (the web extension host),
+loaded when it activates, and VS Code calls the `activate` (and `deactivate`) they export:
+- T0: the `vscode:uninstall` script, which VS Code runs with Node, unasked, after the extension
+  is uninstalled.
+- T1: `main`/`browser` top level, `activate`/`deactivate` and what they call (helpers, event
+  handlers such as `onDidChangeTextDocument`, which fire unasked), and the npm packages the
+  extension bundles in `node_modules` that this code loads (Node's resolution, nearest
+  `node_modules` first). Whether activation happens on every start (`*`, `onStartupFinished`)
+  or on use (a language, a command, a file in the workspace) goes in "reached from"; it is
+  automatic either way.
+- T2: command handlers (`vscode.commands.registerCommand(id, handler)`, run when the user
+  invokes them), and everything nothing reaches (webview scripts run in a sandboxed iframe).
+- Meta: code added to an extension that had none (a theme starting to run code: HIGH),
+  activation on every start added (MEDIUM), new `extensionDependencies` and `extensionPack`
+  entries (VS Code installs those extensions with this one: MEDIUM), and from Open VSX a
+  different publishing account (MEDIUM) or trusted publishing dropped (HIGH).
+
+The JS analyzer knows the VS Code API's ways to run a command: a task's `ShellExecution` or
+`ProcessExecution` (Nx Console 18.95.0, 2026, ran `npx -y github:...` as a task) and
+`window.createTerminal`, matched by name since bundlers rename the `vscode` binding.
+
+Two calibrations come from the false-alarm baseline (`eval/results/RESULTS-vscode.md`).
+Extensions ship bundles of their whole dependency graph, and a bundler hoists every module's
+`require` and `promisify(cp.execFile)` to the top of the file, so in an extension a risky
+function bound at load counts only where it is called (as for a dependency that arrives
+whole). And an extension is an application: language servers, telemetry and cloud SDKs make
+requests as it activates, and in a multi-megabyte bundle a request anywhere looks reachable, so
+a new request at activation is MEDIUM, like a new host. Data sent to a hardcoded host, hidden
+code, dynamic code and new processes stay HIGH.
 
 A finding's severity = *capability risk* x *tier* x *novelty*. A new network call reachable from
 a T0 hook is critical; the same call in a T2 helper is informational. Two signals stay HIGH at
@@ -154,8 +186,9 @@ that reach it.
 | `exec.dropped`  | a process started from a file the same function made executable (`fs.chmodSync(p, 0o755)` then `spawn(p)`), or, in Python, from a file saved from the network anywhere in the module (`urlretrieve(u, p)`, `open(p, 'wb').write(resp.content)`, then `Popen([p])`) |
 | `pkg.install`   | installs other packages from code (`pip.main`, `pip._internal.main`, setuptools' `fetch_build_eggs`): code that isn't in the package, chosen when it runs |
 | `exec.download` | starts a download program (`curl`, `wget`, PowerShell's `iwr`/`irm`, `certutil`, `bitsadmin`) on a URL written into the code (Python: the command followed through variables and lists); how a dropper fetches its payload without an HTTP library |
+| `exec.agent`    | an AI coding agent run with its permission checks off: `claude --dangerously-skip-permissions` (or `permissionMode: 'bypassPermissions'`), `codex --dangerously-bypass-approvals-and-sandbox`, `q chat --trust-all-tools`, `copilot --allow-all-tools`, `gemini --yolo`, as a word in any string; s1ngularity (2025) and the Trivy extension (2026) had agents collect credentials from a natural-language prompt |
 | `code.dynamic`  | `eval`, `new Function`, `vm.run*`, `require(<non-literal>)`     |
-| `code.obfuscated`| long base64/hex blobs, high-entropy strings, packed/minified-only-in-new-version, `\x`-heavy strings |
+| `code.obfuscated`| long base64/hex blobs, high-entropy strings, packed/minified-only-in-new-version, `\x`-heavy strings; 16 or more invisible characters in a row (Unicode variation selectors, tag characters, zero-width characters: GlassWorm, 2025, hid its loader in what looks like an empty string) |
 | `fs.sensitive`  | reads of `~/.npmrc`, `~/.ssh`, `~/.aws`, browser profiles, wallet keystores, `.env` |
 | `env.harvest`   | bulk `process.env` reads/serialization, token-name patterns (`NPM_TOKEN`, `GITHUB_TOKEN`) |
 | `persist`       | writes to shell rc files, cron, launch agents, registry Run keys, CI workflow files |
@@ -226,6 +259,11 @@ earns its own crate.
   publish time from the sparse index `https://index.crates.io/`; publisher and trusted
   publishing from `https://crates.io/api/v1/crates/<n>/<v>`, earlier publishers from
   `.../crates/<n>/versions` (only when the publisher changed).
+- Open VSX: `https://open-vsx.org/api/<namespace>/<name>/<version>` gives the `.vsix` URL, a
+  sha256 (verified), the publishing account and whether trusted publishing was used; an
+  extension built per platform is compared on its universal build, else `linux-x64`. The VS
+  Code Marketplace's terms allow its extensions to be used only with Visual Studio products,
+  so turncoat doesn't fetch from it: its extensions are diffed as local `.vsix` files.
 
 ## 8. Rules
 
