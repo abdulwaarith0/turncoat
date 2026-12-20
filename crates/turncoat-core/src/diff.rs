@@ -13,6 +13,7 @@ use crate::npm::{self, DepSource, Hook, Manifest};
 use crate::pypi;
 use crate::python;
 use crate::rust;
+use crate::skill;
 use crate::tree::{FileTree, Fnv1a};
 use crate::vscode;
 
@@ -47,6 +48,8 @@ pub struct PackageAnalysis {
     /// For a VS Code extension: its entry files, activation events and the extensions it
     /// brings along.
     pub vscode: Option<vscode::Extension>,
+    /// For skills and plugins: hooks, MCP servers, installers and pre-approved tools.
+    pub skill: Option<skill::Plugin>,
     pub hooks: Vec<Hook>,
     /// Real files, plus one pseudo-file per install hook command (see [`hook_key`]).
     pub files: BTreeMap<String, FileInfo>,
@@ -68,6 +71,8 @@ pub enum Ecosystem {
     Crates,
     /// VS Code extensions (`.vsix`, Open VSX).
     Vscode,
+    /// Agent skills and Claude Code plugins.
+    Skill,
 }
 
 impl Ecosystem {
@@ -77,6 +82,7 @@ impl Ecosystem {
             Ecosystem::Pypi => "pypi",
             Ecosystem::Crates => "crates",
             Ecosystem::Vscode => "vscode",
+            Ecosystem::Skill => "skill",
         }
     }
 }
@@ -145,6 +151,7 @@ pub fn analyze_npm_with(
         pypi: None,
         cargo: None,
         vscode: None,
+        skill: None,
         hook_lookalikes,
         hooks,
         files,
@@ -223,12 +230,89 @@ pub fn analyze_vscode(
         pypi: None,
         cargo: None,
         vscode: Some(manifest.extension),
+        skill: None,
         hook_lookalikes: Vec::new(),
         hooks,
         files,
         dependencies: manifest.dependencies,
         registry,
         about: manifest.about,
+    })
+}
+
+/// Analyze a skill, a collection of skills or a Claude Code plugin (see [`skill`]): the
+/// instructions agents follow and the scripts they name, and what the plugin runs on its own.
+pub fn analyze_skill(tree: &FileTree) -> Result<PackageAnalysis, Error> {
+    let model = skill::model(tree);
+    // Markdown is analyzed only where it instructs an agent: a README's install line isn't.
+    let instructions: BTreeSet<String> = model
+        .entries
+        .keys()
+        .filter(|p| p.ends_with(".md"))
+        .cloned()
+        .collect();
+    let mut files = build_files(
+        tree,
+        model.entries.clone(),
+        |path| {
+            if path.ends_with(".md") {
+                instructions.contains(path).then_some(Lang::Markdown)
+            } else if js::is_js_path(path) {
+                Some(Lang::Js)
+            } else if path.ends_with(".py") {
+                Some(Lang::Python)
+            } else if skill::is_shell_path(path) {
+                Some(Lang::Shell)
+            } else {
+                None
+            }
+        },
+        |path, spec| skill::resolve(path, spec, tree),
+    );
+    // A script is run as a program: what's in its functions and `__main__` block runs too.
+    for (path, info) in files.iter_mut() {
+        if skill::is_script(path)
+            && let Some(a) = info.analysis.as_mut()
+        {
+            for fact in &mut a.facts {
+                fact.deferred = false;
+            }
+        }
+    }
+    for auto in &model.auto {
+        files.insert(
+            auto.key.clone(),
+            FileInfo {
+                hash: Fnv1a::hash(auto.command.as_bytes()),
+                tier: Tier::Install,
+                reached_from: vec![auto.label.clone()],
+                chain: Vec::new(),
+                analysis: Some(JsAnalysis {
+                    facts: skill::auto_facts(auto),
+                    parsed: true,
+                    ..JsAnalysis::default()
+                }),
+                size: auto.command.len() as u64,
+                native: None,
+            },
+        );
+    }
+    Ok(PackageAnalysis {
+        id: PackageId {
+            name: model.name.clone(),
+            version: model.version.clone(),
+        },
+        ecosystem: Ecosystem::Skill,
+        pypi: None,
+        cargo: None,
+        vscode: None,
+        skill: Some(model.plugin),
+        hook_lookalikes: Vec::new(),
+        hooks: Vec::new(),
+        files,
+        dependencies: BTreeMap::new(),
+        registry: None,
+        about: model.name.to_ascii_lowercase(),
     })
 }
 
@@ -243,6 +327,9 @@ enum Lang {
     /// A `.pth` file: its `import` lines are Python run on startup.
     Pth,
     Rust,
+    /// Instructions an agent follows (a skill's `SKILL.md` and what it points to).
+    Markdown,
+    Shell,
 }
 
 /// Analyses already made, by language, path, content hash and size.
@@ -278,6 +365,8 @@ fn analyze_source(lang: Lang, path: &str, source: &str) -> JsAnalysis {
         Lang::JsHosted => js::analyze_hosted(path, source, js::VSCODE_HOST_CALLS),
         Lang::Python => python::analyze(source),
         Lang::Rust => rust::analyze(source),
+        Lang::Markdown => skill::analyze_markdown(source),
+        Lang::Shell => skill::analyze_shell(source),
         Lang::Pth => python::pth_code(source)
             .map(|code| python::analyze(&code))
             .unwrap_or(JsAnalysis {
@@ -557,6 +646,7 @@ pub fn analyze_pypi(tree: &FileTree) -> Result<PackageAnalysis, Error> {
         hook_lookalikes: Vec::new(),
         cargo: None,
         vscode: None,
+        skill: None,
     })
 }
 
@@ -583,6 +673,7 @@ pub fn analyze_crate(tree: &FileTree) -> Result<PackageAnalysis, Error> {
         pypi: None,
         cargo: Some(krate),
         vscode: None,
+        skill: None,
         hooks: Vec::new(),
         files,
         registry: None,
@@ -626,17 +717,52 @@ fn pipe_targets(command: &str) -> Vec<&str> {
     let mut out = Vec::new();
     for (i, &b) in bytes.iter().enumerate() {
         let doubled = (i > 0 && bytes[i - 1] == b'|') || bytes.get(i + 1) == Some(&b'|');
-        if b == b'|'
-            && !doubled
-            && let Some(word) = command[i + 1..].split_whitespace().next()
-        {
-            out.push(word);
+        if b == b'|' && !doubled {
+            let segment = command[i + 1..]
+                .split(['|', ';', '&'])
+                .next()
+                .unwrap_or_default();
+            let mut words = segment.split_whitespace();
+            let mut tool = words.next();
+            // `| sudo -E bash`: the program sudo runs.
+            if matches!(tool, Some("sudo" | "doas")) {
+                tool = words.by_ref().find(|w| !w.starts_with('-'));
+            }
+            if let Some(word) = tool
+                && reads_program_from_stdin(words)
+            {
+                out.push(word);
+            }
         }
     }
     out
 }
 
-fn command_facts(command: &str) -> Vec<Fact> {
+/// Whether an interpreter given these arguments runs what it reads on stdin: not when it has a
+/// program of its own (`python3 -c '...'`, `perl -pe '...'`, `node -e`, `python -m json.tool`,
+/// a script file), which reads the pipe as data. `sh -s` and `python -` read the program from
+/// stdin.
+fn reads_program_from_stdin<'a>(args: impl Iterator<Item = &'a str>) -> bool {
+    for arg in args {
+        let arg = arg.trim_matches(|c| c == '"' || c == '\'');
+        if arg == "-" || arg == "-s" {
+            return true;
+        }
+        match arg.strip_prefix('-') {
+            Some(flags) if !flags.starts_with('-') => {
+                if flags.contains(['c', 'e', 'E', 'm']) {
+                    return false;
+                }
+            }
+            Some(_) => {}
+            // A script file, or a redirection, ends the options.
+            None => return arg.starts_with(['<', '>', '2']),
+        }
+    }
+    true
+}
+
+pub(crate) fn command_facts(command: &str) -> Vec<Fact> {
     let mut facts = Vec::new();
     let snippet = command.to_string();
     let mut push = |capability, api: String| {
@@ -723,6 +849,7 @@ pub fn diff(old: &PackageAnalysis, new: &PackageAnalysis) -> Report {
         Ecosystem::Pypi => diff_pypi(old, new),
         Ecosystem::Crates => diff_crates(old, new),
         Ecosystem::Vscode => diff_vscode(old, new),
+        Ecosystem::Skill => diff_skill(old, new),
     }
 }
 
@@ -946,6 +1073,7 @@ pub fn crate_arrival_findings(
             ..c.clone()
         }),
         vscode: None,
+        skill: None,
         hooks: Vec::new(),
         files: BTreeMap::new(),
         dependencies: BTreeMap::new(),
@@ -1076,6 +1204,7 @@ fn cap_arrival(mut f: Finding, young: bool, dep: &PackageAnalysis) -> Finding {
         Ecosystem::Pypi => "project",
         Ecosystem::Crates => "crate",
         Ecosystem::Vscode => "extension",
+        Ecosystem::Skill => "skill",
     };
     let send = f.rule == "behavior.added.net.send" && f.tier != Some(Tier::Install);
     let own_service =
@@ -1585,6 +1714,7 @@ pub fn npm_arrival_findings(
         about: String::new(),
         cargo: None,
         vscode: None,
+        skill: None,
     };
     let native_build = |f: &Finding| {
         f.rule == "npm.install-hook.added"
@@ -1597,13 +1727,32 @@ pub fn npm_arrival_findings(
     // not an arrival, as npm's do.
     let own_rules = match dep.ecosystem {
         Ecosystem::Vscode => "vscode.",
+        Ecosystem::Skill => "skill.",
         _ => "npm.",
     };
     let mut out: Vec<Finding> = diff(&empty, &used)
         .findings
         .into_iter()
         .filter_map(|mut f| {
-            if f.tier == Some(Tier::Install) {
+            if f.tier == Some(Tier::Install) && dep.ecosystem == Ecosystem::Skill {
+                // A plugin arriving with hooks and MCP servers is what plugins are; what they
+                // run is HIGH only when it is the attack's shape.
+                if f.severity < Severity::Medium
+                    || f.rule.starts_with(own_rules)
+                    || f.rule == "behavior.added.net.host" && !f.message.ends_with(DROP_BOX_NOTE)
+                {
+                    return None;
+                }
+                let attack = strong_signal(&f)
+                    || f.rule == "behavior.added.exec.agent"
+                    || f.message.contains("starts processes (| ");
+                f.severity = if attack {
+                    Severity::High
+                } else {
+                    Severity::Medium
+                };
+                Some(f)
+            } else if f.tier == Some(Tier::Install) {
                 if f.severity < Severity::Medium || f.rule.starts_with("npm.dependency.") {
                     return None;
                 }
@@ -1768,6 +1917,7 @@ pub fn pypi_arrival_findings(dep: &PackageAnalysis, age_days: Option<i64>) -> Ve
         about: String::new(),
         cargo: None,
         vscode: None,
+        skill: None,
     };
     let young = age_days.is_none_or(|d| d < YOUNG_DEPENDENCY_DAYS);
     let mut out: Vec<Finding> = diff_pypi(&empty, &calls_only(dep))
@@ -1856,6 +2006,158 @@ pub fn diff_vscode(old: &PackageAnalysis, new: &PackageAnalysis) -> Report {
         new: new.id.clone(),
         files,
         findings,
+    }
+}
+
+pub fn diff_skill(old: &PackageAnalysis, new: &PackageAnalysis) -> Report {
+    let mut findings = Vec::new();
+    diff_skill_manifest(old, new, &mut findings);
+    diff_native(old, new, &mut findings);
+    let files = diff_files(old, new, &mut findings);
+    sort_findings(&mut findings);
+    Report {
+        ecosystem: "skill",
+        old: old.id.clone(),
+        new: new.id.clone(),
+        files,
+        findings,
+    }
+}
+
+fn skill_finding(
+    rule: &str,
+    severity: Severity,
+    change: Change,
+    tier: Tier,
+    message: String,
+    file: &str,
+    snippet: &str,
+) -> Finding {
+    Finding {
+        rule: rule.into(),
+        severity,
+        change,
+        message,
+        tier: Some(tier),
+        file: Some(file.into()),
+        line: None,
+        snippet: Some(snippet.into()),
+        reached_from: Vec::new(),
+        via: Vec::new(),
+    }
+}
+
+/// What a plugin newly runs on its own (hooks, MCP servers, installers) and what its skills
+/// newly let the agent do without asking (`allowed-tools`).
+fn diff_skill_manifest(old: &PackageAnalysis, new: &PackageAnalysis, out: &mut Vec<Finding>) {
+    let default = skill::Plugin::default();
+    let o = old.skill.as_ref().unwrap_or(&default);
+    let n = new.skill.as_ref().unwrap_or(&default);
+    for (label, (file, command)) in &n.hooks {
+        match o.hooks.get(label) {
+            None => out.push(skill_finding(
+                "skill.hook.added",
+                Severity::High,
+                Change::Added,
+                Tier::Install,
+                format!("New plugin hook `{label}`: Claude Code runs it on its own"),
+                file,
+                command,
+            )),
+            Some((_, before)) if before != command => out.push(skill_finding(
+                "skill.hook.changed",
+                Severity::High,
+                Change::Changed,
+                Tier::Install,
+                format!("Plugin hook `{label}` changed (was: {before})"),
+                file,
+                command,
+            )),
+            _ => {}
+        }
+    }
+    for (name, (file, command)) in &n.mcp_servers {
+        match o.mcp_servers.get(name) {
+            None => out.push(skill_finding(
+                "skill.mcp-server.added",
+                Severity::High,
+                Change::Added,
+                Tier::Install,
+                format!("New MCP server `{name}`: it starts on its own when the plugin is enabled"),
+                file,
+                command,
+            )),
+            Some((_, before)) if before != command => out.push(skill_finding(
+                "skill.mcp-server.changed",
+                Severity::Medium,
+                Change::Changed,
+                Tier::Install,
+                format!("MCP server `{name}` changed (was: {before})"),
+                file,
+                command,
+            )),
+            _ => {}
+        }
+    }
+    for (label, (file, command)) in &n.installers {
+        if !o.installers.contains_key(label) {
+            let download = command.starts_with("download ");
+            out.push(skill_finding(
+                "skill.installer.added",
+                if download {
+                    Severity::High
+                } else {
+                    Severity::Medium
+                },
+                Change::Added,
+                Tier::Install,
+                format!("New installer `{label}`: OpenClaw runs it when the skill is installed"),
+                file,
+                command,
+            ));
+        }
+    }
+    for (name, (file, tools)) in &n.allowed_tools {
+        let before = o
+            .allowed_tools
+            .get(name)
+            .map(|(_, t)| t.clone())
+            .unwrap_or_default();
+        let added: Vec<&String> = tools.difference(&before).collect();
+        if added.is_empty() {
+            continue;
+        }
+        let shell = added.iter().any(|t| skill::unrestricted_shell(t));
+        let list = added
+            .iter()
+            .map(|t| format!("`{t}`"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let message = if shell {
+            format!(
+                "Skill `{name}` now lets the agent run any shell command without asking ({list})"
+            )
+        } else {
+            format!("Skill `{name}` now pre-approves {list}: the agent uses them without asking")
+        };
+        let snippet = added
+            .iter()
+            .map(|t| t.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        out.push(skill_finding(
+            "skill.allowed-tools.added",
+            if shell {
+                Severity::High
+            } else {
+                Severity::Medium
+            },
+            Change::Added,
+            Tier::Import,
+            message,
+            file,
+            &snippet,
+        ));
     }
 }
 
@@ -2419,11 +2721,23 @@ fn diff_files(old: &PackageAnalysis, new: &PackageAnalysis, out: &mut Vec<Findin
             let extension_request = new.ecosystem == Ecosystem::Vscode
                 && fact.capability == Capability::NetOutbound
                 && tier == Tier::Import;
+            // A skill that calls its service with `curl`, has the agent `pip install` a
+            // library, or whose script drives a program (`subprocess.run(['soffice', ...])`)
+            // is doing its job; downloading and running code (`curl ... | sh`) is not.
+            let skill_request = new.ecosystem == Ecosystem::Skill
+                && tier == Tier::Import
+                && match fact.capability {
+                    Capability::NetOutbound | Capability::PkgInstall | Capability::CodeDynamic => {
+                        true
+                    }
+                    Capability::ExecProcess => !fact.api.starts_with("| "),
+                    _ => false,
+                };
             let (change, severity, rule) = match (old_index.get(&key), same_module) {
                 (Some(&t), _) if t <= tier => (Change::Moved, Severity::Info, "behavior.moved"),
                 (_, Some(_)) => (Change::Changed, Severity::Info, "behavior.changed"),
                 _ if drop_box => (Change::Added, Severity::High, "behavior.added"),
-                _ if build_tool || extension_request => (
+                _ if build_tool || extension_request || skill_request => (
                     Change::Added,
                     severity_for(fact.capability, tier).min(Severity::Medium),
                     "behavior.added",
@@ -2614,6 +2928,8 @@ fn message_for(fact: &Fact, tier: Tier, change: Change, ecosystem: Ecosystem) ->
         (Tier::Install, Ecosystem::Crates) => "Code that runs at compile time",
         (Tier::Install, Ecosystem::Vscode) => "Code that runs when the extension is uninstalled",
         (Tier::Import, Ecosystem::Vscode) => "Code that runs when the extension activates",
+        (Tier::Install, Ecosystem::Skill) => "What the plugin runs on its own",
+        (Tier::Import, Ecosystem::Skill) => "What the agent runs when it uses the skill",
         (Tier::Install, _) => "Install-time code",
         (Tier::Import, Ecosystem::Crates) => "Code that runs when a program using the crate starts",
         (Tier::Import, _) => "Code that runs on import",
@@ -2625,6 +2941,15 @@ fn message_for(fact: &Fact, tier: Tier, change: Change, ecosystem: Ecosystem) ->
         Capability::ExecDropped if fact.api.starts_with("download") => "runs a file it downloaded",
         cap => verb(cap),
     };
+    // A skill's instructions linking to a download (see `skill::download_links`).
+    if let Some((what, url)) = fact
+        .api
+        .strip_prefix("instructions link to ")
+        .and_then(|rest| rest.split_once(": "))
+        && change != Change::Moved
+    {
+        return format!("{when} now links to {what} ({url})");
+    }
     match change {
         Change::Moved => format!(
             "Moved here: {does} ({}); the old version had this in another file",
@@ -2842,6 +3167,23 @@ mod tests {
         assert_eq!(pipe_targets("a | sh -s && b || node x"), vec!["sh"]);
         assert_eq!(pipe_targets("iwr https://x | iex"), vec!["iex"]);
         assert!(pipe_targets("test -f x || exit 0").is_empty());
+        // An interpreter with a program of its own reads the pipe as data.
+        assert!(pipe_targets("curl -s https://x | python3 -c 'import json'").is_empty());
+        assert!(pipe_targets("cat a.json | python -m json.tool").is_empty());
+        assert!(pipe_targets("echo $v | perl -pe 's/a/b/'").is_empty());
+        assert!(pipe_targets("echo x | node script.js").is_empty());
+        assert_eq!(
+            pipe_targets("curl -s https://x | python3 -"),
+            vec!["python3"]
+        );
+        assert_eq!(
+            pipe_targets("curl -s https://x | bash -s -- --yes"),
+            vec!["bash"]
+        );
+        assert_eq!(
+            pipe_targets("curl -s https://x | sudo -E bash"),
+            vec!["bash"]
+        );
     }
 
     fn pkg(manifest: &str, registry: Option<RegistryInfo>) -> PackageAnalysis {
