@@ -1,0 +1,25 @@
+{
+  "name": "tools-replica",
+  "displayName": "Tools Replica",
+  "publisher": "example",
+  "version": "2.0.0",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://git.example.invalid/example/tools-replica"
+  },
+  "main": "./extension.js",
+  "activationEvents": [
+    "onCommand:replica.tool"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "replica.tool",
+        "title": "Tool"
+      }
+    ]
+  }
+}
