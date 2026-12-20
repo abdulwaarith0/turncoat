@@ -6,7 +6,7 @@ Give turncoat two versions of a package. It tells you what the new version *does
 one didn't (network calls, new processes, dynamically built code, new install hooks), *when*
 that code runs, and the exact lines as evidence. It never executes the code it analyzes.
 
-> Status: pre-alpha. npm, PyPI and crates.io. See [docs/DESIGN.md](docs/DESIGN.md) for the plan,
+> Status: pre-alpha. npm, PyPI, crates.io and VS Code extensions. See [docs/DESIGN.md](docs/DESIGN.md) for the plan,
 > [docs/INCIDENTS.md](docs/INCIDENTS.md) for what it says about real attacks, and
 > [docs/MILESTONES.md](docs/MILESTONES.md) for what has been verified so far.
 
@@ -64,7 +64,12 @@ turncoat diff pypi:pyyaml@6.0.1..6.0.2#sdist
 # Two crates.io versions (.crate files checked against the index's sha256):
 turncoat diff crates:serde@1.0.229..1.0.230
 
-# Unpacked package directories, archives (.tgz, .tar.gz, .whl, .zip, .crate), or a mix:
+# Two VS Code extension versions from Open VSX (.vsix files checked against its sha256), or
+# two .vsix files from anywhere (the VS Code Marketplace's "Download Extension"):
+turncoat diff openvsx:redhat.vscode-yaml@1.14.0..1.15.0
+turncoat diff ./ext-1.8.11.vsix ./ext-1.8.12.vsix
+
+# Unpacked package directories, archives (.tgz, .tar.gz, .whl, .zip, .crate, .vsix), or a mix:
 turncoat diff ./old-dir ./new-dir
 turncoat diff npm:left-pad@1.3.0 ./my-patched-left-pad
 turncoat diff pypi:requests@2.32.3 ./requests-2.32.3-py3-none-any.whl
@@ -84,6 +89,7 @@ turncoat lock --base main Cargo.lock
 turncoat inspect pypi:somepkg@1.0.0
 turncoat inspect npm:somepkg@1.0.0
 turncoat inspect crates:somecrate@1.0.0
+turncoat inspect openvsx:publisher.extension@1.0.0
 turncoat inspect --strict pypi:setuptools@75.6.0   # full severity, even for established packages
 
 Options:
@@ -202,7 +208,26 @@ What it checks today (crates.io):
   changed, one that differs from what crates.io serves, a crate crates.io no longer has, and
   yanked versions. Git and other-registry crates are listed, not inspected
 
-- on all three: machine code (PE, ELF, Mach-O) behind a source file's name, a package that starts
+What it checks today (VS Code extensions):
+
+- code that runs when the extension activates: its `main` (and `browser`) file, the `activate`
+  and `deactivate` functions VS Code calls and what they call (event handlers included), and
+  the npm packages it bundles in `node_modules` that this code loads. Command handlers run when
+  the user invokes the command. "Reached from" says whether activation happens on every VS
+  Code start (`*`, `onStartupFinished`) or on use
+- the same network, process, dynamic-code, hidden-code and data-sending checks as npm, plus the
+  VS Code API's own ways to run a command: a task's `ShellExecution`/`ProcessExecution` (Nx
+  Console 18.95.0, 2026, ran `npx -y github:...` that way) and `window.createTerminal`
+- a new `vscode:uninstall` script (VS Code runs it with Node, unasked), code in an extension
+  that had none (a theme that starts running code), activation on every start, and new
+  `extensionDependencies` or `extensionPack` entries, which VS Code installs along with it
+- from Open VSX: a different publishing account, and dropping trusted publishing (HIGH)
+
+- on all of them: AI coding agents started with their permission checks off
+  (`claude --dangerously-skip-permissions`, `gemini --yolo`, `q chat --trust-all-tools`: how
+  s1ngularity and the Trivy extension had agents collect credentials), and code hidden in runs
+  of invisible characters (Unicode variation selectors, as GlassWorm did)
+- on all of them: machine code (PE, ELF, Mach-O) behind a source file's name, a package that starts
   shipping executables, code that makes a file executable and then starts it (`os.chmod(p,
   0o755)` then `subprocess.Popen([p, ...])`, `fs.chmodSync` then `spawn`), and new references
   to request catchers, tunnels and paste sites (`webhook.site`, `*.oast.fun`, `ngrok`) that
