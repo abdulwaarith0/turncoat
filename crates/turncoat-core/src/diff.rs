@@ -14,6 +14,7 @@ use crate::pypi;
 use crate::python;
 use crate::rust;
 use crate::tree::{FileTree, Fnv1a};
+use crate::vscode;
 
 /// JS files above this size are not parsed. They are reported as "behavior unknown" when new
 /// or changed, so padding a payload past the limit does not hide it.
@@ -43,6 +44,9 @@ pub struct PackageAnalysis {
     pub pypi: Option<pypi::Distribution>,
     /// For crates.io: the manifest's build script, proc-macro flag and native link.
     pub cargo: Option<cargo::Crate>,
+    /// For a VS Code extension: its entry files, activation events and the extensions it
+    /// brings along.
+    pub vscode: Option<vscode::Extension>,
     pub hooks: Vec<Hook>,
     /// Real files, plus one pseudo-file per install hook command (see [`hook_key`]).
     pub files: BTreeMap<String, FileInfo>,
@@ -62,6 +66,8 @@ pub enum Ecosystem {
     Npm,
     Pypi,
     Crates,
+    /// VS Code extensions (`.vsix`, Open VSX).
+    Vscode,
 }
 
 impl Ecosystem {
@@ -70,6 +76,7 @@ impl Ecosystem {
             Ecosystem::Npm => "npm",
             Ecosystem::Pypi => "pypi",
             Ecosystem::Crates => "crates",
+            Ecosystem::Vscode => "vscode",
         }
     }
 }
@@ -79,7 +86,8 @@ impl Ecosystem {
 pub struct RegistryInfo {
     /// npm: the account that published.
     pub publisher: Option<String>,
-    /// npm: published with a provenance attestation.
+    /// npm: published with a provenance attestation. Open VSX: published through trusted
+    /// publishing (from CI, without a personal token).
     pub provenance: bool,
     /// PyPI: the trusted publisher that attested the compared file (PEP 740), if any.
     pub trusted_publisher: Option<crate::pypi_index::Publisher>,
@@ -126,22 +134,7 @@ pub fn analyze_npm_with(
         },
     );
     for hook in &hooks {
-        files.insert(
-            hook_key(&hook.name),
-            FileInfo {
-                hash: Fnv1a::hash(hook.command.as_bytes()),
-                tier: hook.tier(),
-                reached_from: vec![hook.name.clone()],
-                chain: Vec::new(),
-                analysis: Some(JsAnalysis {
-                    facts: command_facts(&hook.command),
-                    parsed: true,
-                    ..JsAnalysis::default()
-                }),
-                size: hook.command.len() as u64,
-                native: None,
-            },
-        );
+        files.insert(hook_key(&hook.name), hook_file(hook));
     }
     Ok(PackageAnalysis {
         id: PackageId {
@@ -151,7 +144,86 @@ pub fn analyze_npm_with(
         ecosystem: Ecosystem::Npm,
         pypi: None,
         cargo: None,
+        vscode: None,
         hook_lookalikes,
+        hooks,
+        files,
+        dependencies: manifest.dependencies,
+        registry,
+        about: manifest.about,
+    })
+}
+
+/// The pseudo-file an install hook's shell command is analyzed as.
+fn hook_file(hook: &Hook) -> FileInfo {
+    FileInfo {
+        hash: Fnv1a::hash(hook.command.as_bytes()),
+        tier: hook.tier(),
+        reached_from: vec![hook.name.clone()],
+        chain: Vec::new(),
+        analysis: Some(JsAnalysis {
+            facts: command_facts(&hook.command),
+            parsed: true,
+            ..JsAnalysis::default()
+        }),
+        size: hook.command.len() as u64,
+        native: None,
+    }
+}
+
+/// Analyze an unpacked VS Code extension: the folder holding its `package.json` (a `.vsix`'s
+/// `extension/`). Its `main` and `browser` files and what they load, bundled `node_modules`
+/// included, run when it activates; `vscode:uninstall` runs unasked.
+pub fn analyze_vscode(
+    tree: &FileTree,
+    registry: Option<RegistryInfo>,
+) -> Result<PackageAnalysis, Error> {
+    let manifest_bytes = tree
+        .get("package.json")
+        .ok_or_else(|| Error::BadManifest("no package.json in the extension".into()))?;
+    let manifest = vscode::Manifest::parse(manifest_bytes)?;
+    let hooks = manifest.hooks();
+    let entries = vscode::entry_tiers(&manifest, tree);
+    let mut files = build_files(
+        tree,
+        entries
+            .into_iter()
+            .map(|(path, e)| (path, (e.tier, e.reached_from)))
+            .collect(),
+        // The extension's own code may hold `activate`; bundled packages' functions of that
+        // name are theirs, not the host's.
+        |path| {
+            js::is_js_path(path).then_some(if path.split('/').any(|d| d == "node_modules") {
+                Lang::Js
+            } else {
+                Lang::JsHosted
+            })
+        },
+        |path, spec| vscode::resolve(path, spec, tree).into_iter().collect(),
+    );
+    for hook in &hooks {
+        files.insert(hook_key(&hook.name), hook_file(hook));
+    }
+    // Extensions ship bundles, and a bundler hoists every module's `require` and
+    // `promisify(cp.execFile)` to the top: where a risky function is bound says nothing about
+    // when it runs. What activation runs is what it calls.
+    for info in files.values_mut() {
+        if let Some(a) = info.analysis.as_mut() {
+            for fact in a.facts.iter_mut().filter(|f| f.binding_site) {
+                fact.deferred = true;
+            }
+        }
+    }
+    Ok(PackageAnalysis {
+        id: PackageId {
+            name: manifest.id,
+            version: manifest.version,
+        },
+        ecosystem: Ecosystem::Vscode,
+        pypi: None,
+        cargo: None,
+        vscode: Some(manifest.extension),
+        hook_lookalikes: Vec::new(),
         hooks,
         files,
         dependencies: manifest.dependencies,
@@ -164,6 +236,9 @@ pub fn analyze_npm_with(
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Lang {
     Js,
+    /// JavaScript a VS Code extension host loads: its `activate` runs (see
+    /// [`js::analyze_hosted`]).
+    JsHosted,
     Python,
     /// A `.pth` file: its `import` lines are Python run on startup.
     Pth,
@@ -200,6 +275,7 @@ const PARALLEL_BYTES: usize = 512 << 10;
 fn analyze_source(lang: Lang, path: &str, source: &str) -> JsAnalysis {
     match lang {
         Lang::Js => js::analyze(path, source),
+        Lang::JsHosted => js::analyze_hosted(path, source, js::VSCODE_HOST_CALLS),
         Lang::Python => python::analyze(source),
         Lang::Rust => rust::analyze(source),
         Lang::Pth => python::pth_code(source)
@@ -480,6 +556,7 @@ pub fn analyze_pypi(tree: &FileTree) -> Result<PackageAnalysis, Error> {
         registry: None,
         hook_lookalikes: Vec::new(),
         cargo: None,
+        vscode: None,
     })
 }
 
@@ -505,6 +582,7 @@ pub fn analyze_crate(tree: &FileTree) -> Result<PackageAnalysis, Error> {
         about: krate.about.clone(),
         pypi: None,
         cargo: Some(krate),
+        vscode: None,
         hooks: Vec::new(),
         files,
         registry: None,
@@ -601,6 +679,9 @@ fn command_facts(command: &str) -> Vec<Fact> {
     for host in js::extract_hosts(command) {
         push(Capability::NetHost, host);
     }
+    if let Some(flag) = crate::model::agent_unchecked_flag(command) {
+        push(Capability::ExecAgent, flag.to_string());
+    }
     facts
 }
 
@@ -641,6 +722,7 @@ pub fn diff(old: &PackageAnalysis, new: &PackageAnalysis) -> Report {
         Ecosystem::Npm => diff_npm(old, new),
         Ecosystem::Pypi => diff_pypi(old, new),
         Ecosystem::Crates => diff_crates(old, new),
+        Ecosystem::Vscode => diff_vscode(old, new),
     }
 }
 
@@ -863,6 +945,7 @@ pub fn crate_arrival_findings(
             dependencies: BTreeMap::new(),
             ..c.clone()
         }),
+        vscode: None,
         hooks: Vec::new(),
         files: BTreeMap::new(),
         dependencies: BTreeMap::new(),
@@ -992,6 +1075,7 @@ fn cap_arrival(mut f: Finding, young: bool, dep: &PackageAnalysis) -> Finding {
         Ecosystem::Npm => "package",
         Ecosystem::Pypi => "project",
         Ecosystem::Crates => "crate",
+        Ecosystem::Vscode => "extension",
     };
     let send = f.rule == "behavior.added.net.send" && f.tier != Some(Tier::Install);
     let own_service =
@@ -1500,6 +1584,7 @@ pub fn npm_arrival_findings(
         hook_lookalikes: Vec::new(),
         about: String::new(),
         cargo: None,
+        vscode: None,
     };
     let native_build = |f: &Finding| {
         f.rule == "npm.install-hook.added"
@@ -1508,7 +1593,13 @@ pub fn npm_arrival_findings(
     };
     let used = calls_only(dep);
     let young = age_days.is_none_or(|d| d < YOUNG_DEPENDENCY_DAYS);
-    let mut out: Vec<Finding> = diff_npm(&empty, &used)
+    // An extension's manifest rules (`vscode.code.added` against nothing) describe changes,
+    // not an arrival, as npm's do.
+    let own_rules = match dep.ecosystem {
+        Ecosystem::Vscode => "vscode.",
+        _ => "npm.",
+    };
+    let mut out: Vec<Finding> = diff(&empty, &used)
         .findings
         .into_iter()
         .filter_map(|mut f| {
@@ -1523,7 +1614,7 @@ pub fn npm_arrival_findings(
                 };
                 Some(f)
             } else {
-                (runs_once_used(&f, loaded, "npm.") && !unreached_test(&f))
+                (runs_once_used(&f, loaded, own_rules) && !unreached_test(&f))
                     .then(|| cap_arrival(f, young, dep))
             }
         })
@@ -1676,6 +1767,7 @@ pub fn pypi_arrival_findings(dep: &PackageAnalysis, age_days: Option<i64>) -> Ve
         hook_lookalikes: Vec::new(),
         about: String::new(),
         cargo: None,
+        vscode: None,
     };
     let young = age_days.is_none_or(|d| d < YOUNG_DEPENDENCY_DAYS);
     let mut out: Vec<Finding> = diff_pypi(&empty, &calls_only(dep))
@@ -1748,6 +1840,168 @@ pub fn dependency_not_inspected(name: &str, reason: &str) -> Finding {
         format!("New dependency `{name}` was not inspected: {reason}"),
         None,
     )
+}
+
+/// Diff two versions of a VS Code extension.
+pub fn diff_vscode(old: &PackageAnalysis, new: &PackageAnalysis) -> Report {
+    let mut findings = Vec::new();
+    diff_vscode_manifest(old, new, &mut findings);
+    diff_vscode_registry(old, new, &mut findings);
+    diff_native(old, new, &mut findings);
+    let files = diff_files(old, new, &mut findings);
+    sort_findings(&mut findings);
+    Report {
+        ecosystem: "vscode",
+        old: old.id.clone(),
+        new: new.id.clone(),
+        files,
+        findings,
+    }
+}
+
+fn vscode_finding(
+    rule: &str,
+    severity: Severity,
+    change: Change,
+    tier: Tier,
+    message: String,
+    snippet: Option<String>,
+) -> Finding {
+    Finding {
+        rule: rule.into(),
+        severity,
+        change,
+        message,
+        tier: Some(tier),
+        file: Some("package.json".into()),
+        line: None,
+        snippet,
+        reached_from: Vec::new(),
+        via: Vec::new(),
+    }
+}
+
+/// What the manifest changes about when code runs: an uninstall script, code in an extension
+/// that had none, activation on every start, extensions installed along with this one.
+fn diff_vscode_manifest(old: &PackageAnalysis, new: &PackageAnalysis, out: &mut Vec<Finding>) {
+    let hook = |p: &PackageAnalysis| {
+        p.hooks
+            .iter()
+            .find(|h| h.name == vscode::UNINSTALL_HOOK)
+            .map(|h| h.command.clone())
+    };
+    match (hook(old), hook(new)) {
+        (None, Some(command)) => out.push(vscode_finding(
+            "vscode.uninstall-hook.added",
+            Severity::High,
+            Change::Added,
+            Tier::Install,
+            "New `vscode:uninstall` script: VS Code runs it with Node, unasked, after the extension is uninstalled".into(),
+            Some(command),
+        )),
+        (Some(before), Some(command)) if before != command => out.push(vscode_finding(
+            "vscode.uninstall-hook.changed",
+            Severity::High,
+            Change::Changed,
+            Tier::Install,
+            format!("`vscode:uninstall` script changed (was: {before})"),
+            Some(command),
+        )),
+        _ => {}
+    }
+    let default = vscode::Extension::default();
+    let o = old.vscode.as_ref().unwrap_or(&default);
+    let n = new.vscode.as_ref().unwrap_or(&default);
+    if !o.runs_code() && n.runs_code() {
+        let entry = n
+            .main
+            .as_deref()
+            .or(n.browser.as_deref())
+            .unwrap_or_default();
+        out.push(vscode_finding(
+            "vscode.code.added",
+            Severity::High,
+            Change::Added,
+            Tier::Import,
+            format!(
+                "The extension now runs code (`{entry}`): the old version only declared things VS Code reads, such as themes, grammars or snippets"
+            ),
+            None,
+        ));
+    } else if o.runs_code()
+        && o.startup_event().is_none()
+        && let Some(event) = n.startup_event()
+    {
+        out.push(vscode_finding(
+            "vscode.activation.startup",
+            Severity::Medium,
+            Change::Added,
+            Tier::Import,
+            format!(
+                "The extension now activates whenever VS Code starts (`{event}`); the old version activated only when used"
+            ),
+            None,
+        ));
+    }
+    let lists = [
+        (
+            &o.extension_dependencies,
+            &n.extension_dependencies,
+            "vscode.extension-dependency.added",
+            "New extension dependency",
+            "VS Code installs and enables it with this extension, and its code runs too",
+        ),
+        (
+            &o.extension_pack,
+            &n.extension_pack,
+            "vscode.extension-pack.added",
+            "New extension in the pack",
+            "VS Code installs it along with this extension, and its code runs too",
+        ),
+    ];
+    for (before, after, rule, what, why) in lists {
+        for id in after {
+            if !before.iter().any(|b| b.eq_ignore_ascii_case(id)) {
+                out.push(vscode_finding(
+                    rule,
+                    Severity::Medium,
+                    Change::Added,
+                    Tier::Install,
+                    format!("{what} `{id}`: {why}"),
+                    None,
+                ));
+            }
+        }
+    }
+}
+
+/// Who published, and how: only when both versions came from Open VSX.
+fn diff_vscode_registry(old: &PackageAnalysis, new: &PackageAnalysis, out: &mut Vec<Finding>) {
+    let (Some(o), Some(n)) = (&old.registry, &new.registry) else {
+        return;
+    };
+    if o.provenance && !n.provenance {
+        out.push(vscode_finding(
+            "vscode.trusted-publishing.dropped",
+            Severity::High,
+            Change::Removed,
+            Tier::Install,
+            "Published without trusted publishing: the previous version was published from CI, this one with a personal access token (how a stolen token publishes)".into(),
+            None,
+        ));
+    }
+    if let (Some(op), Some(np)) = (&o.publisher, &n.publisher)
+        && op != np
+    {
+        out.push(vscode_finding(
+            "vscode.publisher.changed",
+            Severity::Medium,
+            Change::Changed,
+            Tier::Install,
+            format!("Published by a different Open VSX account: `{np}` (previous version: `{op}`)"),
+            None,
+        ));
+    }
 }
 
 fn diff_hooks(old: &PackageAnalysis, new: &PackageAnalysis, out: &mut Vec<Finding>) {
@@ -2159,11 +2413,17 @@ fn diff_files(old: &PackageAnalysis, new: &PackageAnalysis, out: &mut Vec<Findin
             // A build script compiling native code or asking rustc its version.
             let build_tool = fact.capability == Capability::ExecProcess
                 && fact.api.starts_with(rust::BUILD_TOOL_PREFIX);
+            // An extension is an application: language servers, telemetry and cloud SDKs make
+            // requests as it activates, and in a bundle of its whole dependency graph a request
+            // anywhere looks reachable. Sending data to a hardcoded host stays HIGH.
+            let extension_request = new.ecosystem == Ecosystem::Vscode
+                && fact.capability == Capability::NetOutbound
+                && tier == Tier::Import;
             let (change, severity, rule) = match (old_index.get(&key), same_module) {
                 (Some(&t), _) if t <= tier => (Change::Moved, Severity::Info, "behavior.moved"),
                 (_, Some(_)) => (Change::Changed, Severity::Info, "behavior.changed"),
                 _ if drop_box => (Change::Added, Severity::High, "behavior.added"),
-                _ if build_tool => (
+                _ if build_tool || extension_request => (
                     Change::Added,
                     severity_for(fact.capability, tier).min(Severity::Medium),
                     "behavior.added",
@@ -2345,12 +2605,15 @@ fn verb(cap: Capability) -> &'static str {
         Capability::ExecDropped => "starts a file it made executable",
         Capability::PkgInstall => "installs other packages",
         Capability::ExecDownload => "runs a download program on a hardcoded URL",
+        Capability::ExecAgent => "runs an AI agent with its permission checks off",
     }
 }
 
 fn message_for(fact: &Fact, tier: Tier, change: Change, ecosystem: Ecosystem) -> String {
     let when = match (tier, ecosystem) {
         (Tier::Install, Ecosystem::Crates) => "Code that runs at compile time",
+        (Tier::Install, Ecosystem::Vscode) => "Code that runs when the extension is uninstalled",
+        (Tier::Import, Ecosystem::Vscode) => "Code that runs when the extension activates",
         (Tier::Install, _) => "Install-time code",
         (Tier::Import, Ecosystem::Crates) => "Code that runs when a program using the crate starts",
         (Tier::Import, _) => "Code that runs on import",
