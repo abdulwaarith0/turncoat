@@ -1,0 +1,300 @@
+{"pair": "meta.pyrefly@1.5.9004..1.5.9005", "ms": 1349, "max": null, "findings": []}
+{"pair": "Anthropic.claude-code@2.1.352..2.1.353", "ms": 11755, "max": "medium", "findings": [{"severity": "medium", "rule": "behavior.added.net.host", "file": "extension.js", "line": 4389}]}
+{"pair": "ms-python.python@2026.10.0..2026.14.0", "ms": 1249, "max": null, "findings": []}
+{"pair": "ms-python.debugpy@2026.4.0..2026.6.0", "ms": 752, "max": null, "findings": []}
+{"pair": "redhat.java@1.60.2026121808..1.60.2026121908", "ms": 2356, "max": null, "findings": []}
+{"pair": "ms-python.vscode-python-envs@1.44.0..1.46.0", "ms": 465, "max": "info", "findings": []}
+{"pair": "devsense.composer-php-vscode@1.76.19664..1.76.19673", "ms": 200, "max": null, "findings": []}
+{"pair": "devsense.profiler-php-vscode@1.76.19664..1.76.19673", "ms": 131, "max": null, "findings": []}
+{"pair": "Shopify.ruby-lsp@0.10.8..0.10.9", "ms": 198, "max": null, "findings": []}
+{"pair": "devsense.phptools-vscode@1.76.19664..1.76.19673", "ms": 2822, "max": null, "findings": []}
+{"pair": "golang.Go@0.58.0..0.60.0", "ms": 418, "max": null, "findings": []}
+{"pair": "vscjava.vscode-java-dependency@0.27.6..0.27.7", "ms": 293, "max": "medium", "findings": [{"severity": "medium", "rule": "behavior.added.exec.process", "file": "dist/extension.bundle.js", "line": 2}]}
+{"pair": "llvm-vs-code-extensions.vscode-clangd@0.5.0..0.6.0", "ms": 219, "max": null, "findings": []}
+{"pair": "vscjava.vscode-java-debug@0.60.0..0.60.1", "ms": 309, "max": null, "findings": []}
+{"pair": "vscjava.vscode-java-test@0.46.0..0.47.0", "ms": 494, "max": "info", "findings": []}
+{"pair": "vscjava.vscode-maven@0.45.2..0.45.3", "ms": 971, "max": null, "findings": []}
+{"pair": "vscjava.vscode-gradle@3.17.3..3.18.0", "ms": 1844, "max": "medium", "findings": [{"severity": "medium", "rule": "behavior.added.net.host", "file": "dist/index.js", "line": 2}, {"severity": "medium", "rule": "behavior.added.net.outbound", "file": "dist/index.js", "line": 2}]}
+{"pair": "vscjava.vscode-java-pack@0.31.1..0.31.2", "ms": 518, "max": null, "findings": []}
+{"pair": "eamodio.gitlens@2026.12.180408..2026.12.200407", "ms": 1740, "max": null, "findings": []}
+{"pair": "ms-azuretools.vscode-containers@2.4.4..2.4.5", "ms": 981, "max": "info", "findings": []}
+{"pair": "openai.chatgpt@26.51215.40051..26.51215.41732", "ms": 114306, "error": "turncoat: network: GET https://open-vsx.org/api/openai/chatgpt/linux-x64/26.51215.40051/file/openai.chatgpt-26.51215.40051@linux-x64.vsix: the response body is larger than request limit: 268435456"}
+{"pair": "magicstack.MagicPython@1.1.0..1.1.1", "ms": 467, "max": "info", "findings": []}
+{"pair": "ms-toolsai.jupyter@2025.9.0..2025.9.1", "ms": 1313, "max": null, "findings": []}
+{"pair": "Vue.volar@3.4.2..3.4.3", "ms": 634, "max": "info", "findings": []}
+{"pair": "ms-toolsai.jupyter-renderers@1.1.0..1.3.0", "ms": 2698, "max": null, "findings": []}
+{"pair": "ms-toolsai.jupyter-keymap@1.1.1..1.1.2", "ms": 33, "max": null, "findings": []}
+{"pair": "esbenp.prettier-vscode@12.3.0..12.4.0", "ms": 1265, "max": null, "findings": []}
+{"pair": "ms-toolsai.vscode-jupyter-cell-tags@0.1.8..0.1.9", "ms": 73, "max": null, "findings": []}
+{"pair": "redhat.vscode-yaml@2.1.2026121608..2.1.2026121808", "ms": 383, "max": null, "findings": []}
+{"pair": "ms-toolsai.vscode-jupyter-slideshow@0.1.5..0.1.6", "ms": 67, "max": null, "findings": []}
+{"pair": "devsense.intelli-php-vscode@0.12.17635..0.12.17700", "ms": 4533, "max": null, "findings": []}
+{"pair": "rust-lang.rust-analyzer@0.4.3159..0.4.3160", "ms": 174, "max": null, "findings": []}
+{"pair": "saoudrizwan.claude-dev@4.1.29..4.1.30", "ms": 7229, "max": "info", "findings": []}
+{"pair": "ms-azuretools.vscode-docker@1.29.6..2.0.0", "ms": 639, "max": "medium", "findings": [{"severity": "medium", "rule": "vscode.extension-dependency.added", "file": "package.json", "line": null}]}
+{"pair": "PKief.material-icon-theme@5.40.0..5.41.0", "ms": 186, "max": null, "findings": []}
+{"pair": "dbaeumer.vscode-eslint@3.0.24..3.0.34", "ms": 161, "max": null, "findings": []}
+{"pair": "GitHub.vscode-pull-request-github@0.172.0..0.174.0", "ms": 768, "max": "info", "findings": []}
+{"pair": "Dart-Code.dart-code@3.150.0..3.151.20261218", "ms": 835, "max": null, "findings": []}
+{"pair": "Dart-Code.flutter@3.150.0..3.151.20261218", "ms": 45, "max": null, "findings": []}
+{"pair": "jlcodes.antigravity-cockpit@2.1.52..2.1.53", "ms": 297, "max": null, "findings": []}
+{"pair": "quarto.quarto@1.140.0..1.141.0", "ms": 2726, "max": "info", "findings": []}
+{"pair": "kilocode.kilo-code@7.9.3..7.10.0", "ms": 14039, "max": null, "findings": []}
+{"pair": "googlecloudtools.datacloud@1.3.0..1.4.0", "ms": 3045, "max": "medium", "findings": [{"severity": "medium", "rule": "vscode.publisher.changed", "file": "package.json", "line": null}]}
+{"pair": "GitHub.vscode-github-actions@0.32.1..0.32.3", "ms": 758, "max": null, "findings": []}
+{"pair": "anyscalecompute.anyscale-workspaces@0.2.47..0.2.48", "ms": 99, "max": null, "findings": []}
+{"pair": "Google.geminicodeassist@2.111.0..2.113.0", "ms": 8789, "max": null, "findings": []}
+{"pair": "charliermarsh.ruff@2026.100.0..2026.102.0", "ms": 903, "max": null, "findings": []}
+{"pair": "amazonwebservices.aws-toolkit-vscode@4.22.0..4.23.0", "ms": 3223, "max": null, "findings": []}
+{"pair": "MS-CEINTL.vscode-language-pack-zh-hans@1.131.0..1.148.0", "ms": 105, "max": null, "findings": []}
+{"pair": "mechatroner.rainbow-csv@3.3.0..3.24.1", "ms": 165, "max": null, "findings": []}
+{"pair": "posit.shiny@1.5.0..1.5.1", "ms": 70, "max": null, "findings": []}
+{"pair": "ms-vscode.js-debug@1.140.1..1.151.0", "ms": 475, "max": null, "findings": []}
+{"pair": "rangav.vscode-thunder-client@3.2.7..3.3.0", "ms": 1230, "max": null, "findings": []}
+{"pair": "ritwickdey.LiveServer@5.7.9..5.7.10", "ms": 901, "max": null, "findings": []}
+{"pair": "GitLab.gitlab-workflow@7.10.5..7.11.1", "ms": 8199, "max": "info", "findings": []}
+{"pair": "detachhead.basedpyright@1.40.1..1.40.2", "ms": 1425, "max": null, "findings": []}
+{"pair": "Angular.ng-template@22.2.0..22.3.0", "ms": 3018, "max": null, "findings": []}
+{"pair": "aryansudhir.contextcheck@0.1.0..0.1.1", "ms": 41, "max": null, "findings": []}
+{"pair": "Codeium.windsurfPyright@1.29.5..1.29.6", "ms": 1257, "max": null, "findings": []}
+{"pair": "ms-vscode.powershell@2025.2.0..2025.4.0", "ms": 3532, "max": null, "findings": []}
+{"pair": "bradlc.vscode-tailwindcss@0.14.28..0.16.0", "ms": 1415, "max": "info", "findings": []}
+{"pair": "shd101wyy.markdown-preview-enhanced@0.8.43..0.8.44", "ms": 5248, "max": null, "findings": []}
+{"pair": "hashicorp.terraform@2.40.0..2.40.1", "ms": 1860, "max": null, "findings": []}
+{"pair": "ms-vscode.cmake-tools@1.24.42..1.25.10", "ms": 1221, "max": null, "findings": []}
+{"pair": "EditorConfig.EditorConfig@0.18.1..0.18.2", "ms": 117, "max": null, "findings": []}
+{"pair": "cweijan.vscode-office@4.2.2..4.2.3", "ms": 2293, "max": "info", "findings": []}
+{"pair": "REditorSupport.r@3.7.20261217..3.7.20261219", "ms": 865, "max": "medium", "findings": [{"severity": "medium", "rule": "behavior.added.net.outbound", "file": "dist/extension.js", "line": 173}, {"severity": "medium", "rule": "behavior.added.net.outbound", "file": "dist/extension.js", "line": 173}, {"severity": "medium", "rule": "behavior.added.net.outbound", "file": "dist/extension.js", "line": 179}, {"severity": "medium", "rule": "behavior.added.net.host", "file": "dist/extension.js", "line": 179}, {"severity": "medium", "rule": "behavior.added.net.host", "file": "dist/extension.js", "line": 179}, {"severity": "medium", "rule": "behavior.added.net.host", "file": "dist/web-extension.js", "line": 25}, {"severity": "medium", "rule": "behavior.added.net.host", "file": "dist/web-extension.js", "line": 25}, {"severity": "medium", "rule": "behavior.added.net.outbound", "file": "dist/extension.js", "line": 173}, {"severity": "medium", "rule": "behavior.added.code.dynamic", "file": "dist/extension.js", "line": 179}, {"severity": "medium", "rule": "behavior.added.net.outbound", "file": "dist/interactive-agent.js", "line": 2899}, {"severity": "medium", "rule": "behavior.added.code.dynamic", "file": "dist/interactive-agent.js", "line": 4785}, {"severity": "medium", "rule": "behavior.added.net.outbound", "file": "dist/interactive-agent.js", "line": 5573}, {"severity": "medium", "rule": "behavior.added.code.dynamic", "file": "dist/web-extension.js", "line": 25}, {"severity": "medium", "rule": "behavior.added.net.outbound", "file": "dist/web-extension.js", "line": 25}]}
+{"pair": "ms-vscode.live-server@0.4.18..0.4.20", "ms": 149, "max": "medium", "findings": [{"severity": "medium", "rule": "behavior.added.net.host", "file": "out/extension.js", "line": 2}, {"severity": "medium", "rule": "behavior.added.net.outbound", "file": "out/extension.js", "line": 2}, {"severity": "medium", "rule": "behavior.added.net.host", "file": "out/extension.js", "line": 2}, {"severity": "medium", "rule": "behavior.added.net.host", "file": "out/extension.js", "line": 2}, {"severity": "medium", "rule": "behavior.added.net.host", "file": "out/extension.js", "line": 2}, {"severity": "medium", "rule": "behavior.added.net.outbound", "file": "out/extension.js", "line": 2}]}
+{"pair": "SonarSource.sonarlint-vscode@6.4.0..6.5.0", "ms": 13069, "max": null, "findings": []}
+{"pair": "amazonwebservices.amazon-q-vscode@2.12.0..2.13.0", "ms": 3751, "max": null, "findings": []}
+{"pair": "streetsidesoftware.code-spell-checker@4.11.1..4.11.2", "ms": 429, "max": null, "findings": []}
+{"pair": "bmewburn.vscode-intelephense-client@1.18.4..1.18.5", "ms": 2500, "max": null, "findings": []}
+{"pair": "anysphere.pyright@1.1.326..1.1.327", "ms": 823, "max": null, "findings": []}
+{"pair": "svelte.svelte-vscode@110.3.4..110.4.0", "ms": 2311, "max": "info", "findings": []}
+{"pair": "ms-dotnettools.vscode-dotnet-runtime@3.1.0..3.2.0", "ms": 420, "max": null, "findings": []}
+{"pair": "openai.codex-audio@26.1215.40051..26.1215.41732", "ms": 243, "max": null, "findings": []}
+{"pair": "ms-vscode.js-debug-companion@1.1.2..1.1.3", "ms": 61, "max": "info", "findings": []}
+{"pair": "MermaidChart.vscode-mermaid-chart@2.8.2..2.8.3", "ms": 3718, "max": null, "findings": []}
+{"pair": "ms-vscode.vscode-js-profile-table@1.0.11..2.0.0", "ms": 137, "max": "info", "findings": []}
+{"pair": "VMware.vscode-spring-boot@2.6.2026121700..2.6.2026121900", "ms": 3440, "max": null, "findings": []}
+{"pair": "Prisma.prisma-insider@31.12.17..31.13.1", "ms": 2519, "max": null, "findings": []}
+{"pair": "vscodevim.vim@1.33.0..1.33.1", "ms": 341, "max": "info", "findings": []}
+{"pair": "RooVeterinaryInc.roo-cline@3.53.0..3.54.0", "ms": 6470, "max": "info", "findings": []}
+{"pair": "DavidAnson.vscode-markdownlint@0.63.0..0.63.1", "ms": 273, "max": null, "findings": []}
+{"pair": "Continue.continue@2.0.0..2.1.0", "ms": 6292, "max": null, "findings": []}
+{"pair": "redhat.vscode-xml@0.31.2026121708..0.32.2026121808", "ms": 1811, "max": null, "findings": []}
+{"pair": "ms-python.black-formatter@2025.2.0..2026.8.0", "ms": 294, "max": null, "findings": []}
+{"pair": "posit.publisher@2.15.3..2.15.4", "ms": 1229, "max": null, "findings": []}
+{"pair": "MS-CEINTL.vscode-language-pack-ja@1.131.0..1.148.0", "ms": 129, "max": null, "findings": []}
+{"pair": "vscode-icons-team.vscode-icons@12.19.0..13.0.0", "ms": 395, "max": null, "findings": []}
+{"pair": "Google.gemini-cli-vscode-ide-companion@0.19.0..0.20.0", "ms": 378, "max": null, "findings": []}
+{"pair": "Prisma.prisma@31.12.15..31.13.0", "ms": 2615, "max": null, "findings": []}
+{"pair": "highagency.pencildev@0.6.89..0.6.90", "ms": 6290, "max": null, "findings": []}
+{"pair": "usernamehw.errorlens@3.29.0..3.30.0", "ms": 55, "max": null, "findings": []}
+{"pair": "vadimcn.vscode-lldb@1.12.2..1.12.3", "ms": 61, "max": null, "findings": []}
+{"pair": "cweijan.vscode-mysql-client2@9.0.2..9.0.3", "ms": 1679, "max": "info", "findings": []}
+{"pair": "muhammad-sammy.csharp@11.10.3-gdbf28d82fc..11.10.5-ga83ff0cc93", "ms": 5886, "max": null, "findings": []}
+{"pair": "abhaysudhir.securelint@0.1.2..0.1.3", "ms": 57, "max": null, "findings": []}
+{"pair": "ms-kubernetes-tools.vscode-kubernetes-tools@1.4.1..2.0.0", "ms": 1409, "max": "info", "findings": []}
+{"pair": "jeanp413.open-remote-ssh@0.6.1..0.6.2", "ms": 251, "max": "medium", "findings": [{"severity": "medium", "rule": "behavior.added.exec.process", "file": "lib/extension.js", "line": 1}]}
+{"pair": "mhutchie.git-graph@1.29.0..1.30.0", "ms": 113, "max": null, "findings": []}
+{"pair": "astro-build.astro-vscode@2.17.5..2.17.7", "ms": 1570, "max": "medium", "findings": [{"severity": "medium", "rule": "vscode.publisher.changed", "file": "package.json", "line": null}]}
+{"pair": "NexrallCode.nexrall-code-vscode@2.0.30..2.0.31", "ms": 971, "max": null, "findings": []}
+{"pair": "mtxr.sqltools@0.28.5..0.28.6", "ms": 471, "max": null, "findings": []}
+{"pair": "zhuangtongfa.material-theme@3.20.6..3.20.7", "ms": 102, "max": null, "findings": []}
+{"pair": "timonwong.shellcheck@0.48.7..0.48.8", "ms": 1496, "max": null, "findings": []}
+{"pair": "ms-pyright.pyright@1.1.401..1.1.402", "ms": 1193, "max": null, "findings": []}
+{"pair": "formulahendry.code-runner@0.12.1..0.12.2", "ms": 96, "max": null, "findings": []}
+{"pair": "GraphQL.vscode-graphql-syntax@2.0.0..2.0.1", "ms": 30, "max": null, "findings": []}
+{"pair": "qwtel.sqlite-viewer@26.9.0..26.9.1", "ms": 858, "max": null, "findings": []}
+{"pair": "eclipse-cdt.cdt-gdb-vscode@2.9.1..3.0.0", "ms": 420, "max": "info", "findings": []}
+{"pair": "vscode.npm@1.88.1..1.95.3", "ms": 193, "max": null, "findings": []}
+{"pair": "qwenlm.qwen-code-vscode-ide-companion@0.30.6..0.30.8", "ms": 12011, "max": "medium", "findings": [{"severity": "medium", "rule": "behavior.added.net.host", "file": "dist/extension.cjs", "line": 7972}]}
+{"pair": "wingrunr21.vscode-ruby@0.27.0..0.28.0", "ms": 42, "max": null, "findings": []}
+{"pair": "dbcode.dbcode@1.40.1..1.40.3", "ms": 10073, "max": "info", "findings": []}
+{"pair": "ms-python.isort@2025.0.0..2026.8.0", "ms": 214, "max": null, "findings": []}
+{"pair": "bierner.markdown-mermaid@1.32.0..1.32.1", "ms": 3056, "max": null, "findings": []}
+{"pair": "dsznajder.es7-react-js-snippets@4.4.0..4.4.3", "ms": 1017, "max": null, "findings": []}
+{"pair": "James-Yu.latex-workshop@10.20.0..10.20.1", "ms": 1056, "max": null, "findings": []}
+{"pair": "Oracle.oracle-java@27.0.0..27.0.1", "ms": 9162, "max": "info", "findings": []}
+{"pair": "aryansudhir.promptr@1.5.5..1.5.6", "ms": 100, "max": null, "findings": []}
+{"pair": "firsttris.vscode-jest-runner@0.4.154..0.4.155", "ms": 155, "max": null, "findings": []}
+{"pair": "coderabbit.coderabbit-vscode@0.27.0..0.28.0", "ms": 479, "max": null, "findings": []}
+{"pair": "MS-CEINTL.vscode-language-pack-es@1.131.0..1.148.0", "ms": 129, "max": null, "findings": []}
+{"pair": "Alibaba-Cloud.tongyi-lingma@2.6.10..2.6.11", "ms": 7558, "max": null, "findings": []}
+{"pair": "kade.kade@4.0.2..4.0.4", "ms": 8482, "max": null, "findings": []}
+{"pair": "henrikdev.ag-quota@1.2.3..1.3.0", "ms": 69, "max": "medium", "findings": [{"severity": "medium", "rule": "behavior.added.net.outbound", "file": "export/core/process_finder.js", "line": 237}, {"severity": "medium", "rule": "behavior.added.net.outbound", "file": "export/core/quota_manager.js", "line": 76}, {"severity": "medium", "rule": "behavior.added.net.outbound", "file": "src/core/process_finder.ts", "line": 273}, {"severity": "medium", "rule": "behavior.added.net.outbound", "file": "src/core/quota_manager.ts", "line": 59}]}
+{"pair": "vitest.explorer@1.52.1..1.52.2", "ms": 186, "max": null, "findings": []}
+{"pair": "ms-vscode.node-debug2@1.42.7..1.43.0", "ms": 141, "max": null, "findings": []}
+{"pair": "ecmel.vscode-html-css@2.0.14..2.1.0", "ms": 33, "max": null, "findings": []}
+{"pair": "atlassian.atlascode@4.1.207..4.1.208", "ms": 2390, "max": "info", "findings": []}
+{"pair": "xdebug.php-debug@1.40.1..1.40.2", "ms": 293, "max": null, "findings": []}
+{"pair": "googlecloudtools.firebase-dataconnect-vscode@2.4.7..2.4.8", "ms": 2974, "max": null, "findings": []}
+{"pair": "aaron-bond.better-comments@3.1.1..3.2.0", "ms": 91, "max": null, "findings": []}
+{"pair": "stylelint.vscode-stylelint@2.2.1..3.0.0", "ms": 329, "max": null, "findings": []}
+{"pair": "sst-dev.opencode@1.0.0..1.0.1", "ms": 29, "max": null, "findings": []}
+{"pair": "fwcd.kotlin@0.2.35..0.2.36", "ms": 365, "max": null, "findings": []}
+{"pair": "ms-vscode.vscode-typescript-next@5.2.20230516..5.3.20230808", "ms": 2034, "max": null, "findings": []}
+{"pair": "cweijan.dbclient-jdbc@1.4.1..1.4.2", "ms": 638, "max": null, "findings": []}
+{"pair": "salesforce.salesforcedx-vscode-core@68.20.0..68.21.7", "ms": 385, "max": null, "findings": []}
+{"pair": "salesforce.salesforcedx-einstein-gpt@4.46.4..4.47.0", "ms": 15372, "max": null, "findings": []}
+{"pair": "yzhang.markdown-all-in-one@3.6.1..3.6.2", "ms": 456, "max": null, "findings": []}
+{"pair": "tamasfe.even-better-toml@0.21.1..0.21.2", "ms": 1768, "max": null, "findings": []}
+{"pair": "redhat.ansible@26.13.0..26.13.1", "ms": 650, "max": null, "findings": []}
+{"pair": "kombai.kombai@2.0.198..2.0.199", "ms": 4983, "max": "medium", "findings": [{"severity": "medium", "rule": "behavior.added.net.host", "file": "extension.js", "line": 9}]}
+{"pair": "Google.colab@0.9.6..0.9.7", "ms": 367, "max": "info", "findings": []}
+{"pair": "oxc.oxc-vscode@1.64.1..1.64.2", "ms": 167, "max": null, "findings": []}
+{"pair": "nrwl.angular-console@18.104.0..18.105.0", "ms": 2810, "max": "info", "findings": []}
+{"pair": "vscode.json@1.88.1..1.95.3", "ms": 43, "max": null, "findings": []}
+{"pair": "salesforce.salesforcedx-vscode-apex@68.20.0..68.21.7", "ms": 1063, "max": null, "findings": []}
+{"pair": "donjayamanne.githistory@0.6.19..0.6.20", "ms": 244, "max": "info", "findings": []}
+{"pair": "yandeu.five-server@0.5.0..0.5.1", "ms": 627, "max": null, "findings": []}
+{"pair": "malloydata.malloy-vscode@0.3.1796357767..0.3.1797041790", "ms": 5383, "max": null, "findings": []}
+{"pair": "k--kato.intellij-idea-keybindings@1.7.7..1.7.8", "ms": 146, "max": null, "findings": []}
+{"pair": "MS-CEINTL.vscode-language-pack-pt-BR@1.131.0..1.148.0", "ms": 114, "max": null, "findings": []}
+{"pair": "vscode.json-language-features@1.88.1..1.95.3", "ms": 400, "max": "medium", "findings": [{"severity": "medium", "rule": "behavior.added.net.outbound", "file": "client/dist/node/jsonClientMain.js", "line": 1}, {"severity": "medium", "rule": "behavior.added.code.dynamic", "file": "server/dist/node/jsonServerMain.js", "line": 1}]}
+{"pair": "dotnetdev-kr-custom.csharp@11.13.5..11.15.9", "ms": 11427, "max": null, "findings": []}
+{"pair": "oderwat.indent-rainbow@8.3.1..8.4.0", "ms": 262, "max": "info", "findings": []}
+{"pair": "vscjava.vscode-spring-initializr@0.12.0..0.12.1", "ms": 213, "max": "medium", "findings": [{"severity": "medium", "rule": "behavior.added.net.host", "file": "dist/extension.js", "line": 2}]}
+{"pair": "salesforce.salesforcedx-vscode-lwc@68.20.0..68.21.7", "ms": 1552, "max": null, "findings": []}
+{"pair": "moonshot-ai.kimi-code@0.11.1..0.11.2", "ms": 2015, "max": "info", "findings": []}
+{"pair": "GraphQL.vscode-graphql@1.0.1..2.0.0", "ms": 4628, "max": "medium", "findings": [{"severity": "medium", "rule": "vscode.publisher.changed", "file": "package.json", "line": null}]}
+{"pair": "salesforce.salesforcedx-vscode-apex-replay-debugger@68.20.0..68.21.7", "ms": 226, "max": null, "findings": []}
+{"pair": "waderyan.gitblame@13.1.0..14.0.0", "ms": 53, "max": "info", "findings": []}
+{"pair": "MS-CEINTL.vscode-language-pack-ko@1.131.0..1.148.0", "ms": 105, "max": null, "findings": []}
+{"pair": "salesforce.salesforcedx-vscode-soql@68.20.0..68.21.7", "ms": 652, "max": null, "findings": []}
+{"pair": "salesforce.salesforcedx-vscode-lightning@68.20.0..68.21.7", "ms": 752, "max": "info", "findings": []}
+{"pair": "TabNine.tabnine-vscode@3.346.7..3.346.8", "ms": 707, "max": null, "findings": []}
+{"pair": "salesforce.salesforcedx-vscode-visualforce@68.20.0..68.21.7", "ms": 1621, "max": null, "findings": []}
+{"pair": "ms-vscode.makefile-tools@0.9.10..0.12.17", "ms": 258, "max": "medium", "findings": [{"severity": "medium", "rule": "behavior.added.net.host", "file": "dist/main.js", "line": 6219}, {"severity": "medium", "rule": "behavior.added.net.host", "file": "dist/main.js", "line": 16108}, {"severity": "medium", "rule": "behavior.added.net.host", "file": "dist/main.js", "line": 16109}]}
+{"pair": "WallabyJs.console-ninja@1.0.549..1.0.550", "ms": 3381, "max": "medium", "findings": [{"severity": "medium", "rule": "behavior.added.code.dynamic", "file": "out/buildHook/index.js", "line": 1}]}
+{"pair": "tombi-toml.tombi@1.12.0..1.12.1", "ms": 915, "max": null, "findings": []}
+{"pair": "Catppuccin.catppuccin-vsc@3.18.1..3.19.0", "ms": 58, "max": null, "findings": []}
+{"pair": "christian-kohler.npm-intellisense@1.4.4..1.4.5", "ms": 84, "max": null, "findings": []}
+{"pair": "salesforce.salesforcedx-vscode-services@68.20.0..68.21.7", "ms": 3059, "max": "medium", "findings": [{"severity": "medium", "rule": "behavior.added.net.outbound", "file": "dist/index.mjs", "line": 1660}]}
+{"pair": "christian-kohler.path-intellisense@2.7.0..2.8.0", "ms": 79, "max": null, "findings": []}
+{"pair": "yossisa.cursor-usage@1.2.0..1.3.0", "ms": 36, "max": "info", "findings": []}
+{"pair": "tldraw-org.tldraw-vscode@2.434.44..2.434.45", "ms": 1477, "max": null, "findings": []}
+{"pair": "vscjava.vscode-spring-boot-dashboard@0.15.0..0.16.0", "ms": 212, "max": "info", "findings": []}
+{"pair": "MS-CEINTL.vscode-language-pack-zh-hant@1.131.0..1.148.0", "ms": 108, "max": null, "findings": []}
+{"pair": "pokey.cursorless@1.1.1880..1.1.1881", "ms": 281, "max": null, "findings": []}
+{"pair": "MS-CEINTL.vscode-language-pack-fr@1.131.0..1.148.0", "ms": 107, "max": null, "findings": []}
+{"pair": "ChakrounAnas.turbo-console-log@3.31.0..3.32.0", "ms": 286, "max": null, "findings": []}
+{"pair": "cweijan.vscode-database-client2@9.0.2..9.0.3", "ms": 1714, "max": "info", "findings": []}
+{"pair": "mshr-h.veriloghdl@1.29.0..1.29.1", "ms": 228, "max": null, "findings": []}
+{"pair": "n2ns.antigravity-panel@2.9.0..2.9.1", "ms": 128, "max": null, "findings": []}
+{"pair": "posit.air-vscode@0.30.0..0.32.0", "ms": 437, "max": "medium", "findings": [{"severity": "medium", "rule": "behavior.added.net.outbound", "file": "dist/extension.js", "line": 35}]}
+{"pair": "biomejs.biome@2026.10.241124..2026.11.20920", "ms": 258, "max": "info", "findings": []}
+{"pair": "MS-CEINTL.vscode-language-pack-de@1.131.0..1.148.0", "ms": 108, "max": null, "findings": []}
+{"pair": "formulahendry.auto-close-tag@0.5.14..0.5.15", "ms": 63, "max": null, "findings": []}
+{"pair": "muhammad-ahmad.xlsx-viewer@2.1.4..2.1.5", "ms": 2387, "max": null, "findings": []}
+{"pair": "salesforce.salesforcedx-vscode@68.20.0..68.21.7", "ms": 30, "max": null, "findings": []}
+{"pair": "salesforce.salesforcedx-vscode-org@68.20.0..68.21.7", "ms": 237, "max": null, "findings": []}
+{"pair": "ms-playwright.playwright@1.1.18..1.1.19", "ms": 239, "max": null, "findings": []}
+{"pair": "salesforce.salesforcedx-vscode-apex-oas@68.20.0..68.21.7", "ms": 1137, "max": null, "findings": []}
+{"pair": "vscode.cpp@1.88.1..1.95.3", "ms": 62, "max": null, "findings": []}
+{"pair": "mtxr.sqltools-driver-pg@0.5.6..0.5.8", "ms": 312, "max": "medium", "findings": [{"severity": "medium", "rule": "behavior.added.net.outbound", "file": "out/ls/plugin.js", "line": 162}, {"severity": "medium", "rule": "behavior.added.net.outbound", "file": "out/ls/plugin.js", "line": 162}, {"severity": "medium", "rule": "behavior.added.net.outbound", "file": "out/ls/plugin.js", "line": 174}]}
+{"pair": "laravel.vscode-laravel@2.0.0..2.0.1", "ms": 244, "max": "info", "findings": []}
+{"pair": "ms-python.mypy-type-checker@2026.6.0..2026.8.0", "ms": 492, "max": null, "findings": []}
+{"pair": "sumneko.lua@3.19.3..3.19.4", "ms": 1745, "max": null, "findings": []}
+{"pair": "salesforce.salesforcedx-vscode-apex-testing@68.20.0..68.21.7", "ms": 304, "max": null, "findings": []}
+{"pair": "ms-vscode.cpptools-themes@1.0.0..2.0.0", "ms": 45, "max": null, "findings": []}
+{"pair": "GitHub.github-vscode-theme@6.6.1..6.7.0", "ms": 33, "max": null, "findings": []}
+{"pair": "mongodb.mongodb-vscode@1.18.4..1.18.5", "ms": 4134, "max": null, "findings": []}
+{"pair": "ms-python.flake8@2025.2.0..2026.8.0", "ms": 257, "max": "medium", "findings": [{"severity": "medium", "rule": "behavior.added.exec.process", "file": "build/postinstall.js", "line": 37}]}
+{"pair": "Gruntfuggly.todo-tree@0.0.212..0.0.215", "ms": 181, "max": "medium", "findings": [{"severity": "medium", "rule": "behavior.added.exec.process", "file": "buildCodiconNames.js", "line": 6}]}
+{"pair": "vscode.markdown@1.88.1..1.95.3", "ms": 38, "max": null, "findings": []}
+{"pair": "KylinIdeTeam.cppdebug@0.3.0..0.4.0", "ms": 2302, "max": "info", "findings": []}
+{"pair": "salesforce.salesforcedx-vscode-apex-log@68.20.0..68.21.7", "ms": 304, "max": null, "findings": []}
+{"pair": "MS-CEINTL.vscode-language-pack-ru@1.131.0..1.148.0", "ms": 129, "max": null, "findings": []}
+{"pair": "vscode.yaml@1.88.1..1.95.3", "ms": 41, "max": null, "findings": []}
+{"pair": "VMware.vscode-boot-dev-pack@0.2.1..0.2.2", "ms": 49, "max": null, "findings": []}
+{"pair": "denoland.vscode-deno@3.53.0..3.53.1", "ms": 242, "max": null, "findings": []}
+{"pair": "yoavbls.pretty-ts-errors@0.8.6..0.8.7", "ms": 424, "max": null, "findings": []}
+{"pair": "wgsl-analyzer.wgsl-analyzer@0.12.541..0.12.542", "ms": 116, "max": null, "findings": []}
+{"pair": "dracula-theme.theme-dracula@2.25.0..2.25.1", "ms": 51, "max": null, "findings": []}
+{"pair": "jakubkozera.csharp-dev-tools@1.18.7..1.19.0", "ms": 2220, "max": null, "findings": []}
+{"pair": "sourcegraph.cody-ai@1.155.0..1.156.0", "ms": 5393, "max": null, "findings": []}
+{"pair": "vscode.html-language-features@1.88.1..1.95.3", "ms": 2763, "max": "info", "findings": []}
+{"pair": "Slint.slint-nightly@2026.12.1823..2026.12.1914", "ms": 11632, "max": null, "findings": []}
+{"pair": "googlecloudtools.cloudcode@2.41.0..2.43.0", "ms": 10904, "max": "medium", "findings": [{"severity": "medium", "rule": "behavior.added.net.host", "file": "dist/extension.js", "line": 8}]}
+{"pair": "posit.assistant@1.16.1..1.17.0", "ms": 6468, "max": "medium", "findings": [{"severity": "medium", "rule": "behavior.added.net.host", "file": "dist/extension.js", "line": 1391}, {"severity": "medium", "rule": "behavior.added.net.host", "file": "dist/extension.js", "line": 1391}, {"severity": "medium", "rule": "behavior.added.net.host", "file": "dist/extension.js", "line": 3713}]}
+{"pair": "salesforce.salesforcedx-vscode-org-browser@68.20.0..68.21.7", "ms": 235, "max": null, "findings": []}
+{"pair": "gitchat.gitchat@1.1.7..1.1.8", "ms": 761, "max": null, "findings": []}
+{"pair": "salesforce.salesforcedx-vscode-metadata@68.20.0..68.21.7", "ms": 694, "max": "medium", "findings": [{"severity": "medium", "rule": "behavior.added.net.outbound", "file": "dist/index.mjs", "line": 247}, {"severity": "medium", "rule": "behavior.added.net.outbound", "file": "dist/index.mjs", "line": 247}]}
+{"pair": "ms-azuretools.vscode-azureresourcegroups@0.13.2..0.13.3", "ms": 142, "max": null, "findings": []}
+{"pair": "RooVeterinaryInc.roo-code-nightly@0.0.8178..0.0.8179", "ms": 7472, "max": null, "findings": []}
+{"pair": "gitpod.gitpod-theme@0.0.1..0.0.2", "ms": 60, "max": null, "findings": []}
+{"pair": "vscode.xml@1.88.1..1.95.3", "ms": 30, "max": null, "findings": []}
+{"pair": "vscode.markdown-language-features@1.88.1..1.95.3", "ms": 884, "max": "info", "findings": []}
+{"pair": "contextstream.contextcode@0.7.604..0.7.605", "ms": 2389, "max": null, "findings": []}
+{"pair": "vscode.merge-conflict@1.88.1..1.95.3", "ms": 262, "max": null, "findings": []}
+{"pair": "html-validate.vscode-html-validate@2.20.3..2.20.4", "ms": 358, "max": null, "findings": []}
+{"pair": "astral-sh.ty@2026.134.0..2026.136.0", "ms": 1380, "max": null, "findings": []}
+{"pair": "vscode.javascript@1.88.1..1.95.3", "ms": 46, "max": null, "findings": []}
+{"pair": "vscode.log@1.88.1..1.95.3", "ms": 29, "max": null, "findings": []}
+{"pair": "alefragnani.Bookmarks@14.1.1..14.2.0", "ms": 339, "max": null, "findings": []}
+{"pair": "vscode.python@1.88.1..1.95.3", "ms": 30, "max": null, "findings": []}
+{"pair": "alefragnani.project-manager@13.1.1..13.2.0", "ms": 211, "max": null, "findings": []}
+{"pair": "Tencent-Cloud.coding-copilot@4.12.39997873..4.12.44272834", "ms": 6077, "max": "info", "findings": []}
+{"pair": "snowflake.snowflake-vsc@1.45.0..1.46.0", "ms": 2525, "max": null, "findings": []}
+{"pair": "vscode.typescript-language-features@1.88.1..1.95.3", "ms": 2508, "max": "info", "findings": []}
+{"pair": "vscode.html@1.88.1..1.95.3", "ms": 42, "max": null, "findings": []}
+{"pair": "vscode.configuration-editing@1.88.1..1.95.3", "ms": 108, "max": null, "findings": []}
+{"pair": "vscode.css@1.88.1..1.95.3", "ms": 30, "max": null, "findings": []}
+{"pair": "Traycer.traycer-vscode@2.16.9..2.16.10", "ms": 4133, "max": "medium", "findings": [{"severity": "medium", "rule": "behavior.added.net.host", "file": "out/extension.js", "line": 1}, {"severity": "medium", "rule": "behavior.added.net.host", "file": "out/extension.js", "line": 1}, {"severity": "medium", "rule": "behavior.added.net.host", "file": "out/extension.js", "line": 1}, {"severity": "medium", "rule": "behavior.added.net.outbound", "file": "out/extension.js", "line": 1}, {"severity": "medium", "rule": "behavior.added.net.outbound", "file": "out/extension.js", "line": 1}, {"severity": "medium", "rule": "behavior.added.net.outbound", "file": "out/extension.js", "line": 7}, {"severity": "medium", "rule": "behavior.added.net.outbound", "file": "out/extension.js", "line": 7}]}
+{"pair": "vscode.git@1.88.1..1.95.3", "ms": 399, "max": null, "findings": []}
+{"pair": "humao.rest-client@0.24.6..0.25.0", "ms": 548, "max": null, "findings": []}
+{"pair": "firefox-devtools.vscode-firefox-debug@2.14.1..2.15.0", "ms": 188, "max": null, "findings": []}
+{"pair": "vscode.shellscript@1.88.1..1.95.3", "ms": 30, "max": null, "findings": []}
+{"pair": "vscode.docker@1.88.1..1.95.3", "ms": 28, "max": null, "findings": []}
+{"pair": "42Crunch.vscode-openapi@5.11.0..5.12.0", "ms": 781, "max": "info", "findings": []}
+{"pair": "ms-mssql.mssql@1.48.0..1.48.1", "ms": 12141, "max": "medium", "findings": [{"severity": "medium", "rule": "vscode.extension-pack.added", "file": "package.json", "line": null}]}
+{"pair": "felixfbecker.php-debug@1.21.0..1.22.0", "ms": 290, "max": "medium", "findings": [{"severity": "medium", "rule": "behavior.added.net.outbound", "file": "out/proxyConnect.js", "line": 23}]}
+{"pair": "ReprEng.csv@1.5.1..1.5.2", "ms": 265, "max": null, "findings": []}
+{"pair": "vscode.css-language-features@1.88.1..1.95.3", "ms": 526, "max": "medium", "findings": [{"severity": "medium", "rule": "behavior.added.code.dynamic", "file": "server/dist/node/cssServerMain.js", "line": 1}]}
+{"pair": "vscode.typescript@1.88.1..1.95.3", "ms": 36, "max": null, "findings": []}
+{"pair": "innoverio.vscode-dbt-power-user@0.73.0..0.74.0", "ms": 5807, "max": null, "findings": []}
+{"pair": "ms-python.autopep8@2026.4.0..2026.6.0", "ms": 213, "max": null, "findings": []}
+{"pair": "octref.vetur@0.37.0..0.37.3", "ms": 2974, "max": null, "findings": []}
+{"pair": "wholroyd.jinja@0.0.8..0.0.10", "ms": 44, "max": null, "findings": []}
+{"pair": "samuelcolvin.jinjahtml@0.20.0..0.21.0", "ms": 42, "max": null, "findings": []}
+{"pair": "vscode.emmet@1.88.1..1.95.3", "ms": 199, "max": null, "findings": []}
+{"pair": "foam.foam-vscode@0.52.0..0.53.0", "ms": 651, "max": null, "findings": []}
+{"pair": "vscode.java@1.88.1..1.95.3", "ms": 39, "max": null, "findings": []}
+{"pair": "vscode.make@1.88.1..1.95.3", "ms": 28, "max": null, "findings": []}
+{"pair": "vscode.ini@1.88.1..1.95.3", "ms": 27, "max": null, "findings": []}
+{"pair": "WakaTime.vscode-wakatime@30.2.0..30.2.1", "ms": 224, "max": null, "findings": []}
+{"pair": "monokai.theme-monokai-pro-vscode@2.0.17..2.0.18", "ms": 64, "max": null, "findings": []}
+{"pair": "KylinIdeTeam.cmake-intellisence@0.8.2..0.8.3", "ms": 236, "max": null, "findings": []}
+{"pair": "expo.vscode-expo-tools@1.6.2..1.6.3", "ms": 712, "max": null, "findings": []}
+{"pair": "REditorSupport.r-syntax@0.1.4..0.1.5", "ms": 35, "max": null, "findings": []}
+{"pair": "vscode.bat@1.88.1..1.95.3", "ms": 29, "max": null, "findings": []}
+{"pair": "ms-python.pylint@2025.2.0..2026.8.0", "ms": 353, "max": null, "findings": []}
+{"pair": "antfu.unocss@66.13.1..66.14.0", "ms": 458, "max": null, "findings": []}
+{"pair": "pesosz.antigravity-auto-accept@1.1.9..1.2.0", "ms": 125, "max": "info", "findings": []}
+{"pair": "vscode.debug-auto-launch@1.88.1..1.95.3", "ms": 42, "max": null, "findings": []}
+{"pair": "njpwerner.autodocstring@0.6.0..0.6.1", "ms": 62, "max": null, "findings": []}
+{"pair": "vscode.vscode-theme-seti@1.88.1..1.95.3", "ms": 31, "max": null, "findings": []}
+{"pair": "vscode.less@1.88.1..1.95.3", "ms": 30, "max": null, "findings": []}
+{"pair": "KylinIdeTeam.kylin-cmake-tools@0.4.3..0.5.0", "ms": 1005, "max": null, "findings": []}
+{"pair": "KevinRose.vsc-python-indent@1.18.0..1.21.0", "ms": 87, "max": null, "findings": []}
+{"pair": "shardulm94.trailing-spaces@0.4.3..0.4.4", "ms": 42, "max": null, "findings": []}
+{"pair": "docker.docker@0.19.1..0.19.2", "ms": 1738, "max": null, "findings": []}
+{"pair": "vscode.csharp@1.88.1..1.95.3", "ms": 41, "max": null, "findings": []}
+{"pair": "vscode.go@1.88.1..1.95.3", "ms": 29, "max": null, "findings": []}
+{"pair": "vscode.scss@1.88.1..1.95.3", "ms": 30, "max": null, "findings": []}
+{"pair": "franneck94.c-cpp-runner@9.2.2..9.4.7", "ms": 110, "max": null, "findings": []}
+{"pair": "Codium.codium@2.2.8..2.2.9", "ms": 1714, "max": "medium", "findings": [{"severity": "medium", "rule": "behavior.added.net.host", "file": "dist/extension.js", "line": 7}]}
+{"pair": "vscode.handlebars@1.88.1..1.95.3", "ms": 38, "max": null, "findings": []}
+{"pair": "vscode.coffeescript@1.88.1..1.95.3", "ms": 30, "max": null, "findings": []}
+{"pair": "betterthantomorrow.calva@2.0.613..2.0.614", "ms": 2201, "max": null, "findings": []}
+{"pair": "FedaykinDev.openchamber@2.10.2..2.11.0", "ms": 3904, "max": "info", "findings": []}
+{"pair": "vscode.clojure@1.88.1..1.95.3", "ms": 40, "max": null, "findings": []}
+{"pair": "vscode.groovy@1.88.1..1.95.3", "ms": 29, "max": null, "findings": []}
+{"pair": "vscode.powershell@1.88.1..1.95.3", "ms": 30, "max": null, "findings": []}
+{"pair": "mutyai.muty-pptviewer@1.0.6..1.0.7", "ms": 157, "max": null, "findings": []}
+{"pair": "vscode.sql@1.88.1..1.95.3", "ms": 29, "max": null, "findings": []}
+{"pair": "solomonkinard.git-blame@0.2.134..0.2.135", "ms": 145, "max": null, "findings": []}
+{"pair": "vscode.hlsl@1.88.1..1.95.3", "ms": 30, "max": null, "findings": []}
