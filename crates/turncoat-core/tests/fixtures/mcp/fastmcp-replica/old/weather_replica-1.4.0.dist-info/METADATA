@@ -1,0 +1,5 @@
+Metadata-Version: 2.1
+Name: weather-replica
+Version: 1.4.0
+Summary: Inert fixture
+Requires-Dist: mcp>=1.2
