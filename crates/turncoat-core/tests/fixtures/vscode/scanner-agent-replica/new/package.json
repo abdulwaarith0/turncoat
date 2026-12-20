@@ -1,0 +1,25 @@
+{
+  "name": "scanner-replica",
+  "displayName": "Scanner Replica",
+  "publisher": "example",
+  "version": "1.8.12",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://git.example.invalid/example/scanner-replica"
+  },
+  "main": "./extension.js",
+  "activationEvents": [
+    "workspaceContains:**/*"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "replica.scan",
+        "title": "Scan"
+      }
+    ]
+  }
+}
