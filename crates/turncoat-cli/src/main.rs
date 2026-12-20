@@ -7,7 +7,7 @@ use owo_colors::OwoColorize;
 use turncoat_core::fetch::{Spec, default_cache_dir, parse_range};
 use turncoat_core::model::{Change, Finding, LockPackage, LockReport, Report, Severity};
 use turncoat_core::{Options, Source};
-use turncoat_core::{crates_index, pypi_index};
+use turncoat_core::{crates_index, openvsx, pypi_index};
 
 mod sarif;
 
@@ -33,8 +33,9 @@ enum Command {
 
 #[derive(clap::Args)]
 struct InspectArgs {
-    /// A package directory or archive (npm `.tgz`, wheel, sdist, `.crate`),
-    /// `npm:name@version`, `pypi:name@version` or `crates:name@version`.
+    /// A package directory or archive (npm `.tgz`, wheel, sdist, `.crate`, `.vsix`),
+    /// `npm:name@version`, `pypi:name@version`, `crates:name@version` or
+    /// `openvsx:publisher.name@version`.
     package: String,
     /// Full severity for every package, however long published. By default one first
     /// published 90 or more days ago is MEDIUM at most, unless it hides code, starts a file it
@@ -48,12 +49,13 @@ struct InspectArgs {
 
 #[derive(clap::Args)]
 struct DiffArgs {
-    /// Old version: a package directory or archive (npm `.tgz`, wheel, sdist, `.crate`),
-    /// `npm:name@version`, `pypi:name@version` or `crates:name@version`; or a whole range
-    /// alone, `npm:name@old..new`, `pypi:name@old..new` or `crates:name@old..new`.
+    /// Old version: a package directory or archive (npm `.tgz`, wheel, sdist, `.crate`,
+    /// `.vsix`), `npm:name@version`, `pypi:name@version`, `crates:name@version` or
+    /// `openvsx:publisher.name@version`; or a whole range alone, `npm:name@old..new` (and
+    /// likewise for the others).
     old: String,
-    /// New version: a package directory or archive, `npm:name@version`, `pypi:name@version`
-    /// or `crates:name@version`.
+    /// New version: a package directory or archive, `npm:name@version`, `pypi:name@version`,
+    /// `crates:name@version` or `openvsx:publisher.name@version`.
     new: Option<String>,
     /// Don't download and inspect the dependencies the new version adds.
     #[arg(long)]
@@ -154,6 +156,11 @@ fn parse_source(arg: &str) -> Result<Source, String> {
             .map(Source::Crates)
             .map_err(|e| e.to_string());
     }
+    if let Some(spec) = arg.strip_prefix("openvsx:") {
+        return openvsx::parse_spec(spec)
+            .map(Source::OpenVsx)
+            .map_err(|e| e.to_string());
+    }
     let path = PathBuf::from(arg);
     Ok(if path.is_file() {
         Source::File(path)
@@ -167,7 +174,7 @@ fn sources(old: &str, new: Option<&str>) -> Result<(Source, Source), String> {
     match new {
         Some(new) => Ok((parse_source(old)?, parse_source(new)?)),
         None => {
-            let usage = "give two versions, or one `npm:name@old..new`, `pypi:name@old..new` or `crates:name@old..new` range";
+            let usage = "give two versions, or one `npm:name@old..new`, `pypi:name@old..new`, `crates:name@old..new` or `openvsx:publisher.name@old..new` range";
             if let Some(range) = old.strip_prefix("npm:").filter(|r| r.contains("..")) {
                 let (o, n) = parse_range(range).map_err(|e| e.to_string())?;
                 Ok((Source::Npm(o), Source::Npm(n)))
@@ -177,6 +184,9 @@ fn sources(old: &str, new: Option<&str>) -> Result<(Source, Source), String> {
             } else if let Some(range) = old.strip_prefix("crates:").filter(|r| r.contains("..")) {
                 let (o, n) = crates_index::parse_range(range).map_err(|e| e.to_string())?;
                 Ok((Source::Crates(o), Source::Crates(n)))
+            } else if let Some(range) = old.strip_prefix("openvsx:").filter(|r| r.contains("..")) {
+                let (o, n) = openvsx::parse_range(range).map_err(|e| e.to_string())?;
+                Ok((Source::OpenVsx(o), Source::OpenVsx(n)))
             } else {
                 Err(usage.into())
             }
