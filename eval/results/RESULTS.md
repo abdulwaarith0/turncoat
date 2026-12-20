@@ -77,7 +77,7 @@ Mean per-wave detection at HIGH+: 93.0% over 43 waves.
 |---|---|
 | `npm.install-hook.added` | 1101 |
 | `behavior.added.net.host` | 913 |
-| `behavior.added.code.obfuscated` | 667 |
+| `behavior.added.code.obfuscated` | 668 |
 | `behavior.added.exec.process` | 660 |
 | `behavior.added.net.outbound` | 533 |
 | `behavior.added.code.dynamic` | 387 |
@@ -89,8 +89,11 @@ Mean per-wave detection at HIGH+: 93.0% over 43 waves.
 | `npm.dependency.added-unregistered` | 111 |
 | `behavior.added.exec.dropped` | 105 |
 | `dependency.behavior.added.net.send` | 28 |
+| `dependency.behavior.added.exec.process` | 27 |
 | `npm.install-hook.changed` | 12 |
 | `behavior.added.net.send` | 7 |
+| `behavior.added.exec.agent` | 7 |
+| `dependency.behavior.added.exec.agent` | 1 |
 
 ## New dependencies
 
@@ -105,14 +108,15 @@ registry, neither listed as malicious). Some of these HIGHs are real changes wor
 look (a new install script is one); this counts them all as alarms.
 
 - clean updates: 902
-- **flagged at HIGH or above: 8 (0.9%)**
+- **flagged at HIGH or above: 10 (1.1%)**
 
 | Rule (HIGH+, once per update) | Updates |
 |---|---|
 | `npm.provenance.dropped` | 3 |
+| `behavior.added.net.outbound` | 3 |
 | `behavior.added.code.dynamic` | 3 |
-| `behavior.added.net.outbound` | 2 |
 | `npm.install-hook.changed` | 1 |
+| `dependency.behavior.added.exec.process` | 1 |
 
 ## Missed at HIGH
 
@@ -124,4 +128,4 @@ look (a new install script is one); this counts them all as alarms.
 | `@memtensor/memos-cloud-openclaw-plugin` | 0.1.23 | 0.1.22 | 2026-09-23 | medium | medium file.executable.added; medium behavior.added.exec.process; medium behavior.added.exec.process |
 | `@memtensor/memos-cloud-openclaw-plugin` | 0.1.25 | 0.1.24 | 2026-09-23 | medium | medium file.executable.added; medium behavior.added.exec.process; medium behavior.added.exec.process |
 
-Timing: median 384 ms, p95 1205 ms per diff (offline, release build).
+Timing: median 414 ms, p95 1298 ms per diff (offline, release build).
