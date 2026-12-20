@@ -3,6 +3,7 @@
 # Usage: eval/run.sh build|fetch|probe|newdeps|fetch-deps|analyze|benign|report|arrivals [label]
 #        eval/run.sh pypi-fetch|pypi-analyze|pypi-benign|pypi-report
 #        eval/run.sh intent-fetch|intent-analyze|intent-benign|intent-report
+#        eval/run.sh skills-fetch|skills-analyze|skills-report
 #
 # Samples live only in the Docker volume `turncoat-eval` (inside Docker's Linux VM, never on the
 # host filesystem). Phases that open samples run with no network, a read-only root and data
@@ -100,8 +101,19 @@ case "${1:-}" in
   intent-report)
     docker run "${hardened[@]}" --network none -v "$RESULTS:/out" --entrypoint python3 "$IMAGE" /opt/eval/harness_intent.py intent-report
     ;;
+  skills-fetch)
+    # Network on: the encrypted skill samples. Opens no sample.
+    docker run "${hardened[@]}" -v "$VOLUME:/data" --entrypoint python3 "$IMAGE" /opt/eval/harness_skills_intent.py skills-fetch
+    ;;
+  skills-analyze)
+    # Opens samples: offline, read-only data.
+    docker run "${hardened[@]}" --network none -v "$VOLUME:/data:ro" -v "$RESULTS:/out" --entrypoint python3 "$IMAGE" /opt/eval/harness_skills_intent.py skills-analyze
+    ;;
+  skills-report)
+    docker run "${hardened[@]}" --network none -v "$RESULTS:/out" --entrypoint python3 "$IMAGE" /opt/eval/harness_skills_intent.py skills-report
+    ;;
   *)
-    echo "usage: $0 build|fetch|probe|newdeps|fetch-deps|analyze|benign|report|pypi-fetch|pypi-analyze|pypi-benign|pypi-report|intent-fetch|intent-analyze|intent-benign|intent-report" >&2
+    echo "usage: $0 build|fetch|probe|newdeps|fetch-deps|analyze|benign|report|pypi-fetch|pypi-analyze|pypi-benign|pypi-report|intent-fetch|intent-analyze|intent-benign|intent-report|skills-fetch|skills-analyze|skills-report" >&2
     exit 2
     ;;
 esac
