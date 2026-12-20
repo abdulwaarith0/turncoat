@@ -672,8 +672,13 @@ impl Registry {
 }
 
 pub(crate) fn http_agent() -> ureq::Agent {
+    http_agent_with(Duration::from_secs(120))
+}
+
+/// An agent whose requests, body included, may take up to `timeout`.
+pub(crate) fn http_agent_with(timeout: Duration) -> ureq::Agent {
     ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(120)))
+        .timeout_global(Some(timeout))
         .user_agent(USER_AGENT)
         .build()
         .into()
