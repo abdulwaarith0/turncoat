@@ -73,6 +73,7 @@ pub fn analyze(source: &str) -> JsAnalysis {
                 deferred_imports: BTreeSet::new(),
                 parsed: true,
                 startup_calls: detector.startup_calls,
+                tools: Vec::new(),
             }
         }
         Err(_) => JsAnalysis {
