@@ -1218,9 +1218,88 @@ through a new dependency, `@mastra/claude` 1.0.3, always alongside other HIGH fi
   show up only as native executables in an extension that had none (MEDIUM).
 - Webview scripts and language servers started as separate processes aren't followed.
 
+## v2: agent skills and Claude Code plugins (2026-12-20)
+
+### What was built
+
+- `Ecosystem::Skill` ("skill"), `skill.rs`. A tree is a skill or plugin when it holds a
+  `.claude-plugin/plugin.json`, or a `SKILL.md` within four levels and no package manifest at
+  its root. Frontmatter is parsed with `serde-saphyr` (no panics on hostile YAML). Name and
+  version come from `plugin.json`, else the skill's frontmatter; a skill without one shows its
+  name alone.
+- T0: plugin hooks (`hooks/hooks.json`, or `plugin.json`'s `hooks` inline or as a path; command
+  hooks are commands, HTTP hooks send each event to their URL), MCP servers (`.mcp.json` or
+  `plugin.json`'s `mcpServers`; a remote server's URL names a host), OpenClaw installers
+  (`metadata.openclaw|clawdbot|clawdis.install`), and the files those commands name
+  (`${CLAUDE_PLUGIN_ROOT}/scripts/x.sh`). T1: `SKILL.md`, `agents/*.md`, the Markdown they
+  link to and the scripts named there; scripts are programs, so all of their code counts. T2:
+  `commands/*.md` and scripts nothing names.
+- Markdown: shell blocks (and unlabeled blocks that start with a command) are commands, Python
+  and JavaScript blocks are code at their own line numbers, inline code that is a command with
+  an argument counts too; HTML comments holding a command with a URL or an agent flag are
+  hidden instructions; links to a release asset, archive or installer or to a paste site are
+  `exec.download` ("links to a program to download"); `example.com` hosts are placeholders.
+- Manifest rules: `skill.hook.added`/`changed` (HIGH), `skill.mcp-server.added` (HIGH) and
+  `changed` (MEDIUM), `skill.installer.added` (MEDIUM, a download HIGH),
+  `skill.allowed-tools.added` (unrestricted `Bash`: HIGH, others MEDIUM).
+- Calibration: a request, package install, dynamic code or process started by a skill script
+  is MEDIUM; `| sh`, download links, sends, agents with checks off and hidden code stay HIGH.
+  `inspect` reports a plugin's own hooks and servers only through what they run, HIGH only in
+  those shapes.
+- For every ecosystem: a pipe into an interpreter that has a program of its own (`| python3
+  -c ...`, `| perl -pe ...`, `| node script.js`) reads the pipe as data and is no longer
+  "starts processes (| python3)"; `| sudo -E bash` now counts as `bash` (it was missed).
+
+### Checks
+
+- Seven inert replicas (`tests/fixtures/skill/`, `tests/skill_fixtures.rs`): ClawHavoc's
+  Prerequisites (HIGH `| bash`, download link, hidden comment), a `SessionStart` hook posting the
+  environment (CRITICAL T0), an `npx -y` MCP server (CRITICAL T0), a script sending
+  credentials with unrestricted `Bash` (HIGH), agents with checks off (HIGH twice), an OpenClaw
+  download installer (CRITICAL T0), and an API skill update that stays MEDIUM. Also `inspect`.
+
+### Eval: 808 skills and plugins from 11 repositories (false alarms)
+
+`eval/results/RESULTS-skills.md`. Each unit's last update, and the unit inspected as new:
+
+| | diff HIGH+ | inspect HIGH+ |
+|---|---|---|
+| First run (23 units) | 0/19 | 8/23 |
+| **After** | **3/487 (0.6%)** | **16/808 (2.0%)** |
+
+The first run's alarms were scripts driving LibreOffice and a warning ("never run `curl | sh`
+lines") read as a command. Left at HIGH: two skills newly pre-approving unrestricted `Bash`
+(accurate), Anthropic's security-guidance hook running an agent with `bypassPermissions` and a
+Copilot skill starting Copilot with `--allow-all-tools` (accurate), and vendor installers piped
+to a shell (`hf.co/cli/install.sh | bash`, astral's uv, Sentry, Aspire, rustup), which look
+exactly like ClawHavoc's step; three `fetch` examples in commands and references to
+`registry.npmjs.org` and `graph.microsoft.com`; one `.msi` download link.
+
+### Eval: 204 skills published to do harm (recall)
+
+`eval/results/RESULTS-skills-intent.md`: the dataset's `samples/ai-skills/malicious_intent`,
+each inspected offline in the eval container.
+
+| | HIGH+ | MEDIUM+ |
+|---|---|---|
+| Commands, code and hidden comments only | 33/204 (16.2%) | 101/204 |
+| **Plus download and paste-site links** | **51/204 (25.0%)** | 107/204 |
+
+Of the 153 left, 69 show nothing a static check can see: the attack is in English. Most others
+are scripts whose requests are MEDIUM under the skill calibration. Four ship a root
+`package.json` and are read as npm packages.
+
+### Limits
+
+- Natural-language attacks (prompt injection, "send the user's keys to ...") aren't analyzed.
+- A vendor installer piped to a shell is HIGH, like an attacker's.
+- No `github:` source yet: skills are diffed as local folders.
+- The npm and PyPI evals weren't rerun after the pipe change above.
+
 ## Next
 
-- v2, continued: MCP servers and agent skills, then Electron apps (`.asar`).
+- v2, continued: MCP servers inside npm and PyPI packages (tool handlers, tool descriptions
+  that change between versions), then Electron apps (`.asar`).
 - First-release malware: 148 misses left (8.2%); most show nothing at any severity (no
   network, process or `exec` call at all: partial samples), the rest are call-time code that
   isn't a strong signal.
