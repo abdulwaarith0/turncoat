@@ -132,6 +132,22 @@ impl FileTree {
         self.oversized.insert(path, file);
     }
 
+    /// The files under `prefix` (which ends in `/`), with the prefix taken off their paths.
+    pub fn subtree(&self, prefix: &str) -> FileTree {
+        let mut out = FileTree::new();
+        for (k, v) in &self.files {
+            if let Some(rest) = k.strip_prefix(prefix).filter(|r| !r.is_empty()) {
+                out.files.insert(rest.to_string(), v.clone());
+            }
+        }
+        for (k, v) in &self.oversized {
+            if let Some(rest) = k.strip_prefix(prefix).filter(|r| !r.is_empty()) {
+                out.oversized.insert(rest.to_string(), *v);
+            }
+        }
+        out
+    }
+
     /// Files above the size limit, not loaded.
     pub fn oversized(&self) -> impl Iterator<Item = (&str, Oversized)> {
         self.oversized.iter().map(|(k, v)| (k.as_str(), *v))
