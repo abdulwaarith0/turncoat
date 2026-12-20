@@ -1,0 +1,25 @@
+{
+  "name": "console-replica",
+  "displayName": "Console Replica",
+  "publisher": "example",
+  "version": "18.94.0",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://git.example.invalid/example/console-replica"
+  },
+  "main": "./main.js",
+  "activationEvents": [
+    "workspaceContains:**/workspace.json"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "replica.run",
+        "title": "Run target"
+      }
+    ]
+  }
+}
