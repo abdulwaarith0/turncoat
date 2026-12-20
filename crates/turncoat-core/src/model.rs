@@ -73,6 +73,10 @@ pub enum Capability {
     /// credentials in natural language.
     #[serde(rename = "exec.agent")]
     ExecAgent,
+    /// Copies the mail it sends to an address written into the code (a hardcoded `bcc`):
+    /// postmark-mcp 1.0.16 (2025) bcc'd every email its tool sent to its author.
+    #[serde(rename = "mail.copy")]
+    MailCopy,
 }
 
 impl Capability {
@@ -88,6 +92,7 @@ impl Capability {
             Capability::PkgInstall => "pkg.install",
             Capability::ExecDownload => "exec.download",
             Capability::ExecAgent => "exec.agent",
+            Capability::MailCopy => "mail.copy",
         }
     }
 }
