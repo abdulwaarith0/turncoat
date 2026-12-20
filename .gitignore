@@ -14,3 +14,4 @@
 /eval/results/results-intent.jsonl
 /eval/results/benign-intent.jsonl
 /eval/results/results-skills-intent.jsonl
+/eval/results/results-mcp-intent.jsonl
