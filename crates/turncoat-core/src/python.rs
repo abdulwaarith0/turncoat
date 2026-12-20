@@ -123,12 +123,15 @@ pub fn analyze(source: &str) -> JsAnalysis {
         .facts
         .extend(padding_fact(source, &detector.statement_starts, &lines));
     detector.facts.extend(invisible_fact(source, &lines));
+    let (tools, mcp_facts) = crate::mcp::PyScan::new(source, &lines).scan(&module.body);
+    detector.facts.extend(mcp_facts);
     JsAnalysis {
         facts: detector.facts,
         imports: detector.imports,
         deferred_imports: detector.deferred_imports,
         parsed: true,
         startup_calls: BTreeSet::new(),
+        tools,
     }
 }
 
