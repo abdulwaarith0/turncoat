@@ -41,6 +41,20 @@ The suites:
   stealers, proof-of-concept attack skills). With no clean version to diff against, each is
   run through `turncoat inspect --strict --offline`. Results go to
   `eval/results/RESULTS-skills-intent.md`.
+- **MCP servers, false alarms** (no malware involved, so they run outside Docker): the latest
+  update of 150 npm packages (an npm search on the `mcp` keywords, by weekly downloads, that
+  depend on an MCP SDK) and 71 PyPI projects (top PyPI projects named `mcp` that require one),
+  listed in `benign-mcp-npm.txt` and `benign-mcp-pypi.txt` (made by `mcp_pairs.py`). Each pair
+  is diffed as the CLI does, with `harness_crates.py` and the `npm` or `pypi` prefix. Then
+  `harness_mcp_tools.py` counts the tools turncoat finds: it diffs each new version against a
+  stub holding one placeholder tool, so every tool shows up as new, and lists any description
+  read as poisoned. Results go to `eval/results/RESULTS-mcp.md`.
+  `python -I eval/harness_crates.py eval/benign-mcp-npm.txt target/release/turncoat eval/results/results-mcp-npm.jsonl npm`
+  `python -I eval/harness_mcp_tools.py eval/benign-mcp-npm.txt npm target/release/turncoat eval/results/results-mcp-tools-npm.jsonl`
+- **MCP servers, recall** (`harness_skills_intent.py mcp-*`, in Docker): the npm and PyPI
+  packages in the dataset's `malicious_intent` folders whose names mention MCP (postmark-mcp
+  among them), each run through `turncoat inspect --strict --offline`. Results go to
+  `eval/results/RESULTS-mcp-intent.md`.
 - **Arriving packages** (`harness_arrivals.py`, no malware involved, so it runs outside Docker):
   the clean updates the npm and PyPI evals chose (`results/benign.jsonl`,
   `results/benign-pypi.jsonl`), or a pairs list (`name@old..new` per line, such as
@@ -102,6 +116,10 @@ eval/run.sh pypi-report   # summarize                               -> eval/resu
 eval/run.sh skills-fetch    # network: the dataset's malicious skills (opens none)
 eval/run.sh skills-analyze  # offline: decrypt + inspect each skill -> eval/results/results-skills-intent.jsonl
 eval/run.sh skills-report   # summarize                             -> eval/results/RESULTS-skills-intent.md
+
+eval/run.sh mcp-fetch       # network: the dataset's MCP-named packages (opens none)
+eval/run.sh mcp-analyze     # offline: decrypt + inspect each package -> eval/results/results-mcp-intent.jsonl
+eval/run.sh mcp-report      # summarize                               -> eval/results/RESULTS-mcp-intent.md
 ```
 
 To remove every sample afterwards: `docker volume rm turncoat-eval`.
