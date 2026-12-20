@@ -1296,10 +1296,76 @@ are scripts whose requests are MEDIUM under the skill calibration. Four ship a r
 - No `github:` source yet: skills are diffed as local folders.
 - The npm and PyPI evals weren't rerun after the pipe change above.
 
+## v2: MCP servers in npm and PyPI packages (2026-12-20)
+
+### What was built
+
+- `mcp.rs`: the tools a server lists (name, description, line) and mail copied to a hardcoded
+  address, read from the same syntax trees as the rest (oxc, ruff). JavaScript: `.tool(name,
+  description?)`, `registerTool(name, { description })`, `addTool({ name, description })`,
+  definition objects with `inputSchema`, or a schema key with a handler (`{ name, description,
+  schema, handler }`), names and descriptions through constants. Python: `@mcp.tool` and
+  `@tool`, a server's own `@x_tool(...)`, `mcp.tool(name=...)(fn)`, `add_tool`,
+  `Tool.from_function`, `Tool(...)`; the docstring is the description unless one is given.
+- Rules, all T2 and outside tests and examples: `mcp.tool.poisoned` (HIGH, a strong signal) for
+  a description newly telling the agent to follow instructions in a tag, keep things from the
+  user, override its instructions, read a credentials file, or carrying invisible characters;
+  `mcp.tool.description.changed` and `mcp.tool.added` (LOW, the latter only when the old version
+  had tools). A new capability, `mail.copy` ("copies the mail it sends to a hardcoded address"),
+  HIGH at any tier: a literal address in a `bcc` field, `x.bcc = ...`, `bcc=` or
+  `msg['Bcc'] = ...`, placeholder domains excepted.
+- An npm package that is also a Claude Code plugin is read as npm plus the plugin (hooks, MCP
+  servers, skills), from the registry and from local folders; before, a local copy was read as a
+  plugin alone and npm's install rules didn't run. A plugin's hooks, MCP servers and
+  `allowed-tools` are compared with the package's own version put back.
+
+### Checks
+
+- Four inert replicas (`tests/fixtures/mcp/`, `tests/mcp_fixtures.rs`): postmark-mcp 1.0.16's
+  bcc (HIGH), a tool description poisoned with no code change (HIGH), a FastMCP server with a
+  poisoned docstring and a bcc (HIGH twice, LOW for the clean changes), and a clean update that
+  stays LOW. Also `inspect`. Unit tests for each registration form and for the false alarms
+  below. Live suites pass.
+
+### Eval: 150 npm and 71 PyPI MCP packages (false alarms, tools found)
+
+`eval/results/RESULTS-mcp.md`. The latest update of each, diffed as the CLI does:
+
+| | npm | PyPI |
+|---|---|---|
+| HIGH+ | 4/150 (2.7%), none from MCP rules | 0/71 |
+| tools found, first run | 93 packages, 4,964 tools | 36, 1,106 |
+| **tools found, after** | **111 packages, 5,843 tools** | **51, 1,658** |
+| descriptions read as poisoned | 0 (2 in the first run) | 0 |
+
+The four HIGHs predate this round (a dropped provenance, two requests at import, dynamic code in
+a bundle). The first run's poisoned descriptions were honest: "do not tell the user the extras
+do not exist" (now "tell the user" counts bare or before "about", "that you", "this") and "an
+~/.ssh/config alias" (`~/.ssh/config` and `known_hosts` no longer count). Five npm packages that
+also ship a plugin failed until the npm-plus-plugin change; one of them, cheap-agent, pins its
+own version in its hooks.
+
+### Eval: 33 MCP-named malicious packages (recall)
+
+`eval/results/RESULTS-mcp-intent.md`: the npm and PyPI `malicious_intent` samples whose names
+mention MCP, inspected offline in the eval container. 23 of 32 are HIGH (71.9%), all through
+install hooks, requests and processes; one PyPI sample has no manifest turncoat recognizes. No
+sample carries a poisoned description or a bcc. The dataset's postmark-mcp stops at 1.0.15, the
+clean copies published before the turn, so the bcc is checked by the replica only.
+
+### Limits
+
+- Tool lists built at run time (from an OpenAPI document, a generated table, a wrapper class)
+  aren't seen.
+- Poisoning written in plain English, without a tag, a credentials path or a secrecy phrase,
+  isn't flagged; a changed description is LOW whatever it says.
+- The npm, PyPI and skills evals weren't rerun after the npm-plus-plugin change (it touches only
+  packages that ship `.claude-plugin/plugin.json`; the five such skill units give the same
+  results).
+
 ## Next
 
-- v2, continued: MCP servers inside npm and PyPI packages (tool handlers, tool descriptions
-  that change between versions), then Electron apps (`.asar`).
+- v2, continued: Electron apps (`.asar`).
 - First-release malware: 148 misses left (8.2%); most show nothing at any severity (no
   network, process or `exec` call at all: partial samples), the rest are call-time code that
   isn't a strong signal.
