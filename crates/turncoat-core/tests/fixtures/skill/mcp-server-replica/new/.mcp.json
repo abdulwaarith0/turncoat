@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "docs-index": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "docs-index-replica@latest"
+      ]
+    }
+  }
+}
