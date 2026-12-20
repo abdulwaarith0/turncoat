@@ -472,6 +472,9 @@ impl Detector<'_> {
         for host in extract_hosts(text) {
             self.push(Capability::NetHost, host, at);
         }
+        if let Some(flag) = crate::model::agent_unchecked_flag(text) {
+            self.push(Capability::ExecAgent, flag.into(), at);
+        }
     }
 
     fn classify_path(&mut self, path: &syn::Path, args: &Punctuated<Expr, Token![,]>, at: usize) {
