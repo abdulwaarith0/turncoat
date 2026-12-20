@@ -1,0 +1,12 @@
+{
+  "name": "calc-tools-replica",
+  "version": "2.3.1",
+  "type": "commonjs",
+  "main": "index.js",
+  "bin": {
+    "calc-tools-replica": "index.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.20.0"
+  }
+}
