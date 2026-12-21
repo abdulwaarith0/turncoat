@@ -1,0 +1,6 @@
+{
+  "name": "desktop-wallet-replica",
+  "productName": "Desktop Wallet Replica",
+  "version": "25.13.3",
+  "main": "dist/main.js"
+}
