@@ -58,10 +58,15 @@ The suites:
 - **Electron apps, false alarms** (`harness_electron.py`, no malware involved): the latest two
   stable GitHub releases of 40 open-source Electron apps that publish a Linux x64 build, listed
   in `benign-electron.json` (made by `electron_pairs.py`). Each release archive is streamed,
-  checked against the SHA-256 GitHub records when it records one, and only `resources/app.asar`,
-  `app.asar.unpacked/` or `resources/app/` is kept; the pair is diffed and the new release run
-  through `turncoat inspect --strict`. Results go to `eval/results/RESULTS-electron.md`.
+  checked against the SHA-256 GitHub records when it records one, and only the app's archives
+  (`resources/*.asar`, `.unpacked/` folders or `resources/app/`) and what records its fuses and
+  archive hashes are kept; the pair is diffed and the new release run through `turncoat inspect
+  --strict`. The harness also reads the fuse wire and recorded hash itself, in Python, and
+  stores them with each row. Results go to `eval/results/RESULTS-electron.md`.
   `python -I eval/harness_electron.py eval/benign-electron.json target/release/turncoat eval/results/results-electron.jsonl`
+  The macOS builds of the same apps (`.zip` releases; `python eval/electron_pairs.py
+  eval/benign-electron-mac.json mac` lists them) go to `eval/results/RESULTS-electron-mac.md`:
+  `python -I eval/harness_electron.py eval/benign-electron-mac.json target/release/turncoat eval/results/results-electron-mac.jsonl`
 - **Arriving packages** (`harness_arrivals.py`, no malware involved, so it runs outside Docker):
   the clean updates the npm and PyPI evals chose (`results/benign.jsonl`,
   `results/benign-pypi.jsonl`), or a pairs list (`name@old..new` per line, such as
