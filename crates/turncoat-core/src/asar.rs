@@ -50,6 +50,32 @@ fn u32_at(bytes: &[u8], at: usize) -> Option<usize> {
     Some(u32::from_le_bytes(b) as usize)
 }
 
+/// The raw JSON index of an `.asar` and its header size, read without its files.
+fn index_json<R: Read + Seek>(source: &mut R) -> Result<(Vec<u8>, usize), Error> {
+    let bad = |what: &str| Error::BadArchive(format!("not a readable .asar: {what}"));
+    let io = |e: std::io::Error| bad(&e.to_string());
+    let len = source.seek(SeekFrom::End(0)).map_err(io)?;
+    source.seek(SeekFrom::Start(0)).map_err(io)?;
+    let mut head = [0u8; 17];
+    if len < 17 || source.read_exact(&mut head).is_err() || !is_asar(&head) {
+        return Err(bad("no asar header"));
+    }
+    let header_size = u32_at(&head, 4).ok_or_else(|| bad("truncated"))?;
+    let json_len = u32_at(&head, 12).ok_or_else(|| bad("truncated"))?;
+    if 8 + json_len > header_size || 16 + json_len as u64 > len {
+        return Err(bad("header runs past the file"));
+    }
+    let mut json = vec![0u8; json_len];
+    source.seek(SeekFrom::Start(16)).map_err(io)?;
+    source.read_exact(&mut json).map_err(io)?;
+    Ok((json, header_size))
+}
+
+/// The SHA-256 of an `.asar`'s index, the hash Electron checks, read without its files.
+pub fn header_sha256<R: Read + Seek>(source: &mut R) -> Result<String, Error> {
+    Ok(hex(&Sha256::digest(&index_json(source)?.0)))
+}
+
 /// Read an `.asar` held in memory. `unpacked` returns the bytes of a file stored beside the
 /// archive, by its path in the archive (`None` when it isn't there).
 pub fn read(
@@ -70,20 +96,8 @@ pub fn read_from<R: Read + Seek>(
 ) -> Result<Archive, Error> {
     let bad = |what: &str| Error::BadArchive(format!("not a readable .asar: {what}"));
     let io = |e: std::io::Error| bad(&e.to_string());
+    let (json, header_size) = index_json(source)?;
     let len = source.seek(SeekFrom::End(0)).map_err(io)?;
-    source.seek(SeekFrom::Start(0)).map_err(io)?;
-    let mut head = [0u8; 17];
-    if len < 17 || source.read_exact(&mut head).is_err() || !is_asar(&head) {
-        return Err(bad("no asar header"));
-    }
-    let header_size = u32_at(&head, 4).ok_or_else(|| bad("truncated"))?;
-    let json_len = u32_at(&head, 12).ok_or_else(|| bad("truncated"))?;
-    if 8 + json_len > header_size || 16 + json_len as u64 > len {
-        return Err(bad("header runs past the file"));
-    }
-    let mut json = vec![0u8; json_len];
-    source.seek(SeekFrom::Start(16)).map_err(io)?;
-    source.read_exact(&mut json).map_err(io)?;
     let index: Value =
         serde_json::from_slice(&json).map_err(|e| bad(&format!("header JSON: {e}")))?;
     let data = 8 + header_size as u64;
