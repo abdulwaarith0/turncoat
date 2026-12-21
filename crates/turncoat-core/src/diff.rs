@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::Error;
 use crate::cargo;
+use crate::electron;
 use crate::graph;
 use crate::js::{self, JsAnalysis};
 use crate::model::{
@@ -53,6 +54,8 @@ pub struct PackageAnalysis {
     pub vscode: Option<vscode::Extension>,
     /// For skills and plugins: hooks, MCP servers, installers and pre-approved tools.
     pub skill: Option<skill::Plugin>,
+    /// For an Electron app: its archive's integrity records and its windows' settings.
+    pub electron: Option<electron::App>,
     pub hooks: Vec<Hook>,
     /// Real files, plus one pseudo-file per install hook command (see [`hook_key`]).
     pub files: BTreeMap<String, FileInfo>,
@@ -76,6 +79,8 @@ pub enum Ecosystem {
     Vscode,
     /// Agent skills and Claude Code plugins.
     Skill,
+    /// An Electron app: its `app.asar` (see [`electron`]).
+    Electron,
 }
 
 impl Ecosystem {
@@ -86,6 +91,7 @@ impl Ecosystem {
             Ecosystem::Crates => "crates",
             Ecosystem::Vscode => "vscode",
             Ecosystem::Skill => "skill",
+            Ecosystem::Electron => "electron",
         }
     }
 }
@@ -167,6 +173,7 @@ fn analyze_npm_only(
         cargo: None,
         vscode: None,
         skill: None,
+        electron: None,
         hook_lookalikes,
         hooks,
         files,
@@ -247,11 +254,72 @@ pub fn analyze_vscode(
         cargo: None,
         vscode: Some(manifest.extension),
         skill: None,
+        electron: None,
         hook_lookalikes: Vec::new(),
         hooks,
         files,
         dependencies: manifest.dependencies,
         registry,
+        about: manifest.about,
+    })
+}
+
+/// Analyze an Electron app's code (see [`electron`]): the files of its `app.asar` or
+/// `resources/app/`, with what the archive's index recorded (`with_integrity` files hashed,
+/// `integrity_mismatch` the files whose bytes no longer match).
+pub fn analyze_electron(
+    tree: &FileTree,
+    with_integrity: usize,
+    integrity_mismatch: Vec<String>,
+) -> Result<PackageAnalysis, Error> {
+    let manifest_bytes = tree
+        .get("package.json")
+        .ok_or_else(|| Error::BadManifest("no package.json in the app".into()))?;
+    let manifest = Manifest::parse(manifest_bytes)?;
+    let entries = electron::entry_tiers(manifest.main.as_deref(), tree);
+    let mut files = build_files(
+        tree,
+        entries,
+        |path| {
+            js::is_js_path(path).then_some(if path.split('/').any(|d| d == "node_modules") {
+                Lang::Js
+            } else {
+                Lang::JsElectron
+            })
+        },
+        |path, spec| vscode::resolve(path, spec, tree).into_iter().collect(),
+    );
+    // An app ships bundles, as an extension does: a risky function bound at the top of a
+    // bundle runs when something calls it.
+    for info in files.values_mut() {
+        if let Some(a) = info.analysis.as_mut() {
+            for fact in a.facts.iter_mut().filter(|f| f.binding_site) {
+                fact.deferred = true;
+            }
+        }
+    }
+    let app = electron::App {
+        product_name: electron::product_name(manifest_bytes),
+        with_integrity,
+        integrity_mismatch,
+        weakened: electron::weakened(tree),
+    };
+    Ok(PackageAnalysis {
+        id: PackageId {
+            name: manifest.name,
+            version: manifest.version,
+        },
+        ecosystem: Ecosystem::Electron,
+        pypi: None,
+        cargo: None,
+        vscode: None,
+        skill: None,
+        electron: Some(app),
+        hook_lookalikes: Vec::new(),
+        hooks: Vec::new(),
+        files,
+        dependencies: manifest.dependencies,
+        registry: None,
         about: manifest.about,
     })
 }
@@ -357,6 +425,7 @@ pub fn analyze_skill(tree: &FileTree) -> Result<PackageAnalysis, Error> {
         cargo: None,
         vscode: None,
         skill: Some(model.plugin),
+        electron: None,
         hook_lookalikes: Vec::new(),
         hooks: Vec::new(),
         files,
@@ -373,6 +442,8 @@ enum Lang {
     /// JavaScript a VS Code extension host loads: its `activate` runs (see
     /// [`js::analyze_hosted`]).
     JsHosted,
+    /// JavaScript an Electron app runs: what windows ask for over IPC runs when they ask.
+    JsElectron,
     Python,
     /// A `.pth` file: its `import` lines are Python run on startup.
     Pth,
@@ -412,7 +483,8 @@ const PARALLEL_BYTES: usize = 512 << 10;
 fn analyze_source(lang: Lang, path: &str, source: &str) -> JsAnalysis {
     match lang {
         Lang::Js => js::analyze(path, source),
-        Lang::JsHosted => js::analyze_hosted(path, source, js::VSCODE_HOST_CALLS),
+        Lang::JsHosted => js::analyze_hosted(path, source, &js::Host::VSCODE),
+        Lang::JsElectron => js::analyze_hosted(path, source, &js::Host::ELECTRON),
         Lang::Python => python::analyze(source),
         Lang::Rust => rust::analyze(source),
         Lang::Markdown => skill::analyze_markdown(source),
@@ -508,8 +580,13 @@ fn build_files<'t>(
         .map(|(&(path, _, _), a)| (path, a))
         .collect();
     let oversized: BTreeMap<&str, _> = tree.oversized().collect();
-    for &path in oversized.keys() {
-        analyses.insert(path, lang_of(path).map(|_| unparsed()));
+    for (&path, o) in &oversized {
+        analyses.insert(
+            path,
+            lang_of(path)
+                .filter(|_| o.native.is_none())
+                .map(|_| unparsed()),
+        );
     }
     let reach = graph::propagate(entries, |path| {
         analyses
@@ -538,7 +615,7 @@ fn build_files<'t>(
             None => (Tier::Call, Vec::new(), Vec::new()),
         };
         let (size, hash, native) = match oversized.get(path) {
-            Some(o) => (o.size, o.hash, None),
+            Some(o) => (o.size, o.hash, o.native),
             None => {
                 let bytes = tree.get(path).unwrap_or_default();
                 (bytes.len() as u64, Fnv1a::hash(bytes), native_format(bytes))
@@ -698,6 +775,7 @@ pub fn analyze_pypi(tree: &FileTree) -> Result<PackageAnalysis, Error> {
         cargo: None,
         vscode: None,
         skill: None,
+        electron: None,
     })
 }
 
@@ -725,6 +803,7 @@ pub fn analyze_crate(tree: &FileTree) -> Result<PackageAnalysis, Error> {
         cargo: Some(krate),
         vscode: None,
         skill: None,
+        electron: None,
         hooks: Vec::new(),
         files,
         registry: None,
@@ -904,6 +983,7 @@ pub fn diff(old: &PackageAnalysis, new: &PackageAnalysis) -> Report {
         Ecosystem::Crates => diff_crates(old, new),
         Ecosystem::Vscode => diff_vscode(old, new),
         Ecosystem::Skill => diff_skill(old, new),
+        Ecosystem::Electron => diff_electron(old, new),
     }
 }
 
@@ -1128,6 +1208,7 @@ pub fn crate_arrival_findings(
         }),
         vscode: None,
         skill: None,
+        electron: None,
         hooks: Vec::new(),
         files: BTreeMap::new(),
         dependencies: BTreeMap::new(),
@@ -1260,6 +1341,7 @@ fn cap_arrival(mut f: Finding, young: bool, dep: &PackageAnalysis) -> Finding {
         Ecosystem::Pypi => "project",
         Ecosystem::Crates => "crate",
         Ecosystem::Vscode => "extension",
+        Ecosystem::Electron => "app",
         Ecosystem::Skill => "skill",
     };
     let send = f.rule == "behavior.added.net.send" && f.tier != Some(Tier::Install);
@@ -1867,6 +1949,7 @@ pub fn npm_arrival_findings(
         cargo: None,
         vscode: None,
         skill: None,
+        electron: None,
     };
     let native_build = |f: &Finding| {
         f.rule == "npm.install-hook.added"
@@ -1880,12 +1963,17 @@ pub fn npm_arrival_findings(
     let own_rules = match dep.ecosystem {
         Ecosystem::Vscode => "vscode.",
         Ecosystem::Skill => "skill.",
+        Ecosystem::Electron => "electron.",
         _ => "npm.",
     };
     let mut out: Vec<Finding> = diff(&empty, &used)
         .findings
         .into_iter()
         .filter_map(|mut f| {
+            // An app whose files changed after it was packed arrives that way.
+            if f.rule == "electron.integrity.mismatch" {
+                return Some(f);
+            }
             // An npm package that is also a plugin: its manifest's rules describe changes.
             if dep.skill.is_some() && f.rule.starts_with("skill.") {
                 return None;
@@ -2074,6 +2162,7 @@ pub fn pypi_arrival_findings(dep: &PackageAnalysis, age_days: Option<i64>) -> Ve
         cargo: None,
         vscode: None,
         skill: None,
+        electron: None,
     };
     let young = age_days.is_none_or(|d| d < YOUNG_DEPENDENCY_DAYS);
     let mut out: Vec<Finding> = diff_pypi(&empty, &calls_only(dep))
@@ -2162,6 +2251,95 @@ pub fn diff_vscode(old: &PackageAnalysis, new: &PackageAnalysis) -> Report {
         new: new.id.clone(),
         files,
         findings,
+    }
+}
+
+pub fn diff_electron(old: &PackageAnalysis, new: &PackageAnalysis) -> Report {
+    let mut findings = Vec::new();
+    diff_electron_app(old, new, &mut findings);
+    diff_native(old, new, &mut findings);
+    diff_tools(old, new, &mut findings);
+    let files = diff_files(old, new, &mut findings);
+    sort_findings(&mut findings);
+    Report {
+        ecosystem: "electron",
+        old: old.id.clone(),
+        new: new.id.clone(),
+        files,
+        findings,
+    }
+}
+
+/// A finding about an Electron app's archive or settings.
+fn electron_finding(
+    rule: &str,
+    severity: Severity,
+    message: String,
+    file: String,
+    tier: Option<Tier>,
+    line: Option<u32>,
+    snippet: Option<String>,
+) -> Finding {
+    Finding {
+        rule: rule.into(),
+        severity,
+        change: Change::Added,
+        message,
+        tier,
+        file: Some(file),
+        line,
+        snippet,
+        reached_from: Vec::new(),
+        via: Vec::new(),
+    }
+}
+
+/// What an Electron app's archive and window settings say: files changed after the archive
+/// was packed, hashes no longer recorded, windows newly opened with weaker settings.
+fn diff_electron_app(old: &PackageAnalysis, new: &PackageAnalysis, out: &mut Vec<Finding>) {
+    let default = electron::App::default();
+    let o = old.electron.as_ref().unwrap_or(&default);
+    let n = new.electron.as_ref().unwrap_or(&default);
+    for path in &n.integrity_mismatch {
+        if !o.integrity_mismatch.contains(path) {
+            out.push(electron_finding(
+                "electron.integrity.mismatch",
+                Severity::High,
+                "File no longer matches the SHA-256 recorded when the app's archive was packed: it was changed afterwards".into(),
+                path.clone(),
+                new.files.get(path).map(|i| i.tier),
+                None,
+                None,
+            ));
+        }
+    }
+    if o.with_integrity > 0 && n.with_integrity == 0 {
+        out.push(electron_finding(
+            "electron.integrity.dropped",
+            Severity::Medium,
+            "The app's archive no longer records its files' SHA-256 hashes, as the old one did: it was packed another way".into(),
+            "app.asar".into(),
+            None,
+            None,
+            None,
+        ));
+    }
+    for (key, (file, line, snippet)) in &n.weakened {
+        if o.weakened.contains_key(key) {
+            continue;
+        }
+        let Some(&(_, value, does)) = electron::WEAKENING.iter().find(|w| w.0 == *key) else {
+            continue;
+        };
+        out.push(electron_finding(
+            "electron.web-preferences.weakened",
+            Severity::Medium,
+            format!("Windows can now open with `{key}: {value}`: {does}"),
+            file.clone(),
+            Some(Tier::Import),
+            Some(*line),
+            Some(snippet.clone()),
+        ));
     }
 }
 
@@ -2893,7 +3071,7 @@ fn diff_files(old: &PackageAnalysis, new: &PackageAnalysis, out: &mut Vec<Findin
             // An extension is an application: language servers, telemetry and cloud SDKs make
             // requests as it activates, and in a bundle of its whole dependency graph a request
             // anywhere looks reachable. Sending data to a hardcoded host stays HIGH.
-            let extension_request = new.ecosystem == Ecosystem::Vscode
+            let extension_request = matches!(ecosystem, Ecosystem::Vscode | Ecosystem::Electron)
                 && fact.capability == Capability::NetOutbound
                 && tier == Tier::Import;
             // A skill that calls its service with `curl`, has the agent `pip install` a
@@ -3107,6 +3285,7 @@ fn message_for(fact: &Fact, tier: Tier, change: Change, ecosystem: Ecosystem) ->
         (Tier::Install, Ecosystem::Crates) => "Code that runs at compile time",
         (Tier::Install, Ecosystem::Vscode) => "Code that runs when the extension is uninstalled",
         (Tier::Import, Ecosystem::Vscode) => "Code that runs when the extension activates",
+        (Tier::Import, Ecosystem::Electron) => "Code that runs when the app starts",
         (Tier::Install, Ecosystem::Skill) => "What the plugin runs on its own",
         (Tier::Import, Ecosystem::Skill) => "What the agent runs when it uses the skill",
         (Tier::Install, _) => "Install-time code",
@@ -3969,6 +4148,7 @@ mod tests {
             Oversized {
                 size: 70 << 20,
                 hash: 1,
+                native: None,
             },
         );
         let mut new_tree = FileTree::new();
@@ -3980,6 +4160,7 @@ mod tests {
             Oversized {
                 size: 90 << 20,
                 hash: 2,
+                native: None,
             },
         );
         // A changed non-JS binary is counted but (like any binary in v1) not analyzed.
@@ -3988,6 +4169,7 @@ mod tests {
             Oversized {
                 size: 71 << 20,
                 hash: 3,
+                native: None,
             },
         );
         let report = diff_npm(
