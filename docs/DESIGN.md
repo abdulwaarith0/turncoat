@@ -202,6 +202,28 @@ app's own:
   `contextIsolation: false`, `sandbox: false`, `webSecurity: false` or
   `allowRunningInsecureContent: true`, so a page it shows can reach Node.js.
 
+Given the app's folder (or an `.asar` still inside it), turncoat also reads what Electron checks
+before the code: the executable beside `resources/` (on macOS, `Electron Framework`) for its fuses,
+and the hash of the archive's index the app records (`Info.plist`'s `ElectronAsarIntegrity` on
+macOS, the `INTEGRITY` resource in a Windows executable), both read as bytes, never run:
+
+- `electron.integrity.header` (HIGH, kept in `inspect`): the archive's index no longer matches the
+  recorded hash. This catches what the per-file hashes can't: an archive repacked with
+  `@electron/asar`, every file's hash recomputed, after the app was built and signed.
+- `electron.integrity.dropped` (MEDIUM) also fires when the old app recorded the hash and the new
+  one doesn't.
+- `electron.fuse.weakened` (MEDIUM, `diff` only): a protective fuse newly turned the weak way:
+  `RunAsNode`, `EnableNodeOptionsEnvironmentVariable`, `EnableNodeCliInspectArguments` or
+  `GrantFileProtocolExtraPrivileges` on, `EnableCookieEncryption`,
+  `EnableEmbeddedAsarIntegrityValidation` or `OnlyLoadAppFromAsar` off. Most apps ship
+  Electron's defaults, so a fuse is reported only when it changes.
+
+Other archives in `resources/` that the app's code names are read too, under their names
+(Obsidian's `app.asar` is a loader for `obsidian.asar`); each one's `main` runs as the app starts.
+A macOS universal app's `app.asar` only loads `app-x64.asar` or `app-arm64.asar`: the app read is
+`app-x64.asar` (or `app-arm64.asar` alone), and the others are checked against their recorded
+hashes.
+
 `inspect` reads an app as an established package: what it does as it starts is what it is for, so
 only an attack's shape (a drop box, code fetched and run, hidden code, a file changed after
 packing) is HIGH.
