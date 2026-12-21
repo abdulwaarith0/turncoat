@@ -277,6 +277,11 @@ What it checks today (Electron apps: an `app.asar`, an app's folder or a release
 - an archive that stopped recording its files' hashes (MEDIUM): repacked by something else
 - windows newly opened with `nodeIntegration: true`, `contextIsolation: false`, `sandbox:
   false` or `webSecurity: false` (MEDIUM): a page that can reach Node.js
+- from the app's folder: an archive that no longer matches the hash recorded in `Info.plist` or
+  the Windows executable (HIGH: repacked after the app was built, even with fresh per-file
+  hashes), and Electron fuses turned the weak way (`RunAsNode`, `OnlyLoadAppFromAsar` off...,
+  MEDIUM)
+- second archives the app loads (Obsidian's `obsidian.asar`), read with the first
 
 - on all of them: AI coding agents started with their permission checks off
   (`claude --dangerously-skip-permissions`, `gemini --yolo`, `q chat --trust-all-tools`: how
