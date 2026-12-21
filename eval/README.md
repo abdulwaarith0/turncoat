@@ -55,6 +55,13 @@ The suites:
   packages in the dataset's `malicious_intent` folders whose names mention MCP (postmark-mcp
   among them), each run through `turncoat inspect --strict --offline`. Results go to
   `eval/results/RESULTS-mcp-intent.md`.
+- **Electron apps, false alarms** (`harness_electron.py`, no malware involved): the latest two
+  stable GitHub releases of 40 open-source Electron apps that publish a Linux x64 build, listed
+  in `benign-electron.json` (made by `electron_pairs.py`). Each release archive is streamed,
+  checked against the SHA-256 GitHub records when it records one, and only `resources/app.asar`,
+  `app.asar.unpacked/` or `resources/app/` is kept; the pair is diffed and the new release run
+  through `turncoat inspect --strict`. Results go to `eval/results/RESULTS-electron.md`.
+  `python -I eval/harness_electron.py eval/benign-electron.json target/release/turncoat eval/results/results-electron.jsonl`
 - **Arriving packages** (`harness_arrivals.py`, no malware involved, so it runs outside Docker):
   the clean updates the npm and PyPI evals chose (`results/benign.jsonl`,
   `results/benign-pypi.jsonl`), or a pairs list (`name@old..new` per line, such as
