@@ -1421,9 +1421,75 @@ Files beside the archive are no longer compared against the index (cherry-studio
   read as the app's own service, MEDIUM in `inspect`.
 - V8 snapshots (`v8_context_snapshot.bin`, CVE-2025-55305) aren't read.
 
+## v2: Electron fuses, recorded archive hashes, second archives (2026-12-21)
+
+### What was built
+
+- `electron::scan_executable`: reads an Electron program a chunk at a time for its fuse wire
+  (the `@electron/fuses` sentinel, then one byte per fuse) and, in a Windows one, the archive
+  hashes Packager writes as an `INTEGRITY` resource. `electron::plist_hashes` reads
+  `ElectronAsarIntegrity` from a macOS `Info.plist`. Found from the app's `resources/` folder:
+  `Contents/Info.plist` and `Electron Framework` in a `.app`; otherwise the largest programs
+  beside `resources/` (by their first bytes, at most three). Nothing is run, no link followed.
+- `asar::header_sha256`: the hash of an archive's index, the value Electron checks, read without
+  the files.
+- Rules: `electron.integrity.header` (HIGH, kept by `inspect`): an archive no longer matches the
+  hash the app records for it, so it was changed or repacked after the build, even with every
+  file's own hash recomputed; `electron.integrity.dropped` (MEDIUM): the old app recorded the
+  hash, the new one doesn't; `electron.fuse.weakened` (MEDIUM): a fuse is newly set the weak way
+  (`RunAsNode`, `EnableNodeOptionsEnvironmentVariable`, `EnableNodeCliInspectArguments` or
+  `GrantFileProtocolExtraPrivileges` on; `EnableCookieEncryption`,
+  `EnableEmbeddedAsarIntegrityValidation` or `OnlyLoadAppFromAsar` off). Fuses are compared only
+  when both programs were read.
+- Second archives: an `.asar` beside `app.asar` that the app's code names (obsidian's
+  `obsidian.asar`, lobe-chat's `core.asar`) is read under its name, and its `main` runs at start
+  (T1).
+- macOS universal apps: `app.asar` from `@electron/universal` only loads `app-x64.asar` or
+  `app-arm64.asar`; turncoat reads `app-x64.asar` (or `app-arm64.asar` when it is the only one),
+  and checks the recorded hashes of every archive the app has.
+- The harness keeps what records fuses and hashes, checks them itself in Python, and has a macOS
+  mode (`electron_pairs.py ... mac`, `eval/benign-electron-mac.json`).
+
+### Checks
+
+- Fixtures: fuses turned back on (MEDIUM twice), a macOS and a Windows app repacked with fresh
+  per-file hashes (HIGH `electron.integrity.header`, from `Info.plist` and from `Wallet.exe`;
+  `inspect` alone too), a loader app whose second archive turns (`loader-app-replica`: HIGH send
+  in `core.asar/sync.js`, reached from "main of core.asar"), and a universal app updated to a
+  single-processor one (nothing MEDIUM) with its other processor's archive patched (HIGH).
+  Unit tests for the program scan and the `Info.plist` reader.
+- Two real releases, altered: electron/fiddle 0.39.0 for macOS with one character of the hash in
+  `Info.plist` changed gives HIGH `electron.integrity.header` "in Info.plist"; zulip 5.14.3 for
+  Linux diffed against a copy with `RunAsNode` locked off gives MEDIUM `electron.fuse.weakened`
+  on `zulip`.
+
+### Evals
+
+- Linux (`RESULTS-electron.md`, 37 of 40 read): `diff` 0 HIGH, `inspect` 2 HIGH, as before.
+  Fuse wires in 35 of 37 programs, none weakened; obsidian's and lobe-chat's second archives
+  read (lobe-chat's `inspect` rises from LOW to MEDIUM on sends in `core.asar`).
+- macOS (`RESULTS-electron-mac.md`, 24 of 26 read): `diff` 0 HIGH, `inspect` 2 HIGH (the same
+  two apps). 22 of 24 record the hash of `app.asar` in `Info.plist`, all 22 match it, no
+  `electron.integrity.header`; fuse wires in 23 of 24, none weakened.
+- The macOS run's first pass gave one false HIGH: Simplenote 2.27.1 is a universal build, and
+  turncoat compared its 3.5 KB loader with 2.27.2's whole app. Fixed as above; the pair now
+  gives INFO.
+- The harness kept only programs without a dot in their name and missed Mattermost's
+  `com.Mattermost.Desktop`; it now keeps programs by their first bytes, as turncoat finds them.
+
+### Limits
+
+- A universal app's loader `app.asar` and its arm64 archive are checked only against their
+  recorded hashes, not diffed.
+- A second archive is read only when the app's code names it in full; one whose name is built
+  at run time isn't.
+- No Windows release was evaluated: the hash a Windows program records is tested on fixtures.
+- An app with no recorded hash (Linux, or built without it) and its fuses unchanged still shows
+  a repack only through the code it changed.
+
 ## Next
 
-- Electron, continued: read a second app archive, fuses and the embedded header hash.
+- Electron, continued: Windows releases in the eval; V8 snapshots.
 - First-release malware: 148 misses left (8.2%); most show nothing at any severity (no
   network, process or `exec` call at all: partial samples), the rest are call-time code that
   isn't a strong signal.
