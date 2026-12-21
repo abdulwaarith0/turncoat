@@ -1,11 +1,14 @@
 """Pick clean Electron app releases for the false-alarm eval: open-source apps that publish a
-Linux x64 build on GitHub releases, the latest two stable releases of each.
+build on GitHub releases, the latest two stable releases of each.
 
-Usage: python -I eval/electron_pairs.py [out.json]   (default eval/benign-electron.json)
+Usage: python -I eval/electron_pairs.py [out.json] [linux|mac]
+       (defaults: eval/benign-electron.json, linux)
 
-For each repository below, the newest two non-prerelease releases that carry a matching asset:
-a `.tar.gz`, `.tar.xz` or `.zip` when there is one, else a `.deb`. The asset's SHA-256 is the one
-GitHub records (`digest`), when it records one. Only release metadata is read here.
+For each repository below, the newest two non-prerelease releases that carry a matching asset.
+Linux: an x64 `.tar.gz`, `.tar.xz` or `.zip` when there is one, else a `.deb`. macOS: a `.zip`
+(universal, else x64, else arm64), whose `Info.plist` may record the archive's hash. The asset's
+SHA-256 is the one GitHub records (`digest`), when it records one. Only release metadata is
+read here.
 """
 
 import json
@@ -44,6 +47,29 @@ def get(url):
         return json.loads(resp.read())
 
 
+MAC = re.compile(r"(mac|darwin|osx)", re.I)
+
+
+def pick_mac(release):
+    """A macOS `.zip`: universal first, then x64, then arm64."""
+    names = [a for a in release["assets"]
+             if a["name"].lower().endswith(".zip") and MAC.search(a["name"])
+             and "blockmap" not in a["name"]]
+    if not names:
+        return None
+
+    def rank(a):
+        n = a["name"].lower()
+        return (0 if "universal" in n else 2 if "arm64" in n else 1, a["size"])
+    return asset_row(release, min(names, key=rank))
+
+
+def asset_row(release, a):
+    digest = a.get("digest") or ""
+    return {"tag": release["tag_name"], "name": a["name"], "url": a["browser_download_url"],
+            "size": a["size"], "sha256": digest.split(":", 1)[1] if digest.startswith("sha256:") else None}
+
+
 def pick(repo, release):
     pattern = ASSET.get(repo)
     names = []
@@ -60,20 +86,19 @@ def pick(repo, release):
     if not names:
         return None
     a = min(names, key=lambda a: (not a["name"].endswith((".tar.gz", ".tar.xz", ".zip")), a["size"]))
-    digest = a.get("digest") or ""
-    return {"tag": release["tag_name"], "name": a["name"], "url": a["browser_download_url"],
-            "size": a["size"], "sha256": digest.split(":", 1)[1] if digest.startswith("sha256:") else None}
+    return asset_row(release, a)
 
 
 def main():
     out_path = sys.argv[1] if len(sys.argv) > 1 else "eval/benign-electron.json"
+    platform = sys.argv[2] if len(sys.argv) > 2 else "linux"
     pairs = []
     for repo in REPOS:
         found = []
         for release in get(f"https://api.github.com/repos/{repo}/releases?per_page=20"):
             if release.get("prerelease") or release.get("draft"):
                 continue
-            asset = pick(repo, release)
+            asset = pick_mac(release) if platform == "mac" else pick(repo, release)
             if asset:
                 found.append(asset)
             if len(found) == 2:
@@ -82,7 +107,7 @@ def main():
             pairs.append({"repo": repo, "old": found[1], "new": found[0]})
             print(repo, found[1]["tag"], "->", found[0]["tag"], flush=True)
         else:
-            print(repo, "skipped: fewer than two releases with a Linux build", flush=True)
+            print(repo, f"skipped: fewer than two releases with a {platform} build", flush=True)
     with open(out_path, "w", encoding="utf-8", newline="\n") as f:
         json.dump(pairs, f, indent=1)
         f.write("\n")
