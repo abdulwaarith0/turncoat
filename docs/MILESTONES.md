@@ -1363,9 +1363,67 @@ clean copies published before the turn, so the bcc is checked by the replica onl
   packages that ship `.claude-plugin/plugin.json`; the five such skill units give the same
   results).
 
+## v2: Electron apps (2026-12-21)
+
+### What was built
+
+- `asar.rs`: reads an `.asar` (the index, each file at its offset, `app.asar.unpacked/` beside
+  it), from memory or a file a file at a time. Code up to 64 MiB is kept; native code (by its
+  first bytes), assets (images, fonts, media, source maps) and larger files are known by size,
+  hash and native format, so a 700 MB archive needs no more memory than its code. Paths escaping
+  the archive and links are dropped. Finds an app's code in a folder or release archive
+  (`resources/app.asar`, `Contents/Resources/app.asar`, `resources/app/`).
+- `electron.rs`: the main process and preload scripts as T1 ("runs when the app starts", "runs
+  in each window as it opens"); `ipcMain.handle`/`on` handlers as later, like VS Code commands
+  (`js::Host`, which now carries VS Code's activation model too). Bundled `node_modules` resolve
+  as Node would.
+- Rules: `electron.integrity.mismatch` (HIGH, kept by `inspect`): a packed file that no longer
+  matches the SHA-256 `@electron/asar` recorded; `electron.integrity.dropped` (MEDIUM): the old
+  archive recorded hashes, the new one none; `electron.web-preferences.weakened` (MEDIUM, T1):
+  the app's own code newly opens windows with `nodeIntegration`, `contextIsolation: false`,
+  `sandbox: false`, `webSecurity: false` or `allowRunningInsecureContent`.
+- Inputs: an `.asar`, an app's folder (a macOS `.app` too), an unpacked `resources/app/`, or a
+  release `.zip`/`.tar.gz`. `inspect` reads an app as an established package.
+- A native file too large to load keeps its format (`Oversized.native`), in every ecosystem's
+  file list.
+
+### Checks
+
+- Four inert replicas (`tests/fixtures/electron/`, packed by `tests/electron_fixtures.rs`):
+  Agama's electron-native-notify (a bundled package that turns: HIGH send), a wallet's
+  `app.asar` patched in place (HIGH mismatch and HIGH send) and repacked without hashes (MEDIUM
+  dropped, HIGH send), windows opened with Node.js integration (MEDIUM twice), a clean update
+  (MEDIUM request, nothing HIGH). Also `inspect` on a patched archive (HIGH). Unit tests for the
+  reader (round trip, a changed file, hostile headers, streaming, assets, native code beside the
+  archive) and for the start-up model.
+
+### Eval: 40 open-source Electron apps (false alarms)
+
+`eval/results/RESULTS-electron.md`: the latest two GitHub releases of each (Linux x64),
+streamed and checked against GitHub's SHA-256. 37 read (hydra 5.0 isn't Electron; two `.deb`s
+use zstd). `diff`: 0 HIGH. `inspect --strict`: 2 HIGH (5.4%), beekeeper-studio (simple-icons'
+data names pastebin.com and file.io) and cherry-studio (obfuscated main process), both honest
+readings of their rules, left as they are.
+
+The first pass found what this round fixed: four apps' archives (327-743 MB) were over the 256
+MiB file limit, then over 50,000 files, then over 512 MiB of files held; the reader now streams.
+Files beside the archive are no longer compared against the index (cherry-studio's
+`better-sqlite3` is rebuilt after packing, as builds do).
+
+### Limits
+
+- A second archive the app loads itself (obsidian's `obsidian.asar`) isn't read.
+- Electron's fuses and the header hash embedded in the executable (`ElectronAsarIntegrity`)
+  aren't read, so an archive repacked along with its recorded hashes shows only through the code
+  it changed.
+- Assets are compared by hash only: machine code renamed to `.png` isn't recognized as such.
+- A host whose name shares a word with the app's (a wallet app sending to `wallet-sync.*`) is
+  read as the app's own service, MEDIUM in `inspect`.
+- V8 snapshots (`v8_context_snapshot.bin`, CVE-2025-55305) aren't read.
+
 ## Next
 
-- v2, continued: Electron apps (`.asar`).
+- Electron, continued: read a second app archive, fuses and the embedded header hash.
 - First-release malware: 148 misses left (8.2%); most show nothing at any severity (no
   network, process or `exec` call at all: partial samples), the rest are call-time code that
   isn't a strong signal.
