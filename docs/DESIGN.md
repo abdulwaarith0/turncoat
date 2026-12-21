@@ -59,7 +59,7 @@ We are complementary to malcontent: v1 can optionally load its YARA rules throug
 
 ### Later
 - v2: VS Code extensions (`.vsix`, Open VSX), agent skills and plugins, MCP servers (all
-  started 2026-12-20, see section 5), Electron apps (`.asar`).
+  started 2026-12-20), Electron apps (`.asar`, started 2026-12-21); see section 5.
 - v3: native binaries with function-level diff (iced-x86), MCP server mode, hosted dashboard.
 
 ### Non-goals
@@ -168,6 +168,43 @@ On the latest update of 150 npm and 71 PyPI MCP packages, no MCP rule fires; tur
 tools of 111 and 51 of them (the rest are mostly SDKs, proxies and clients, or build their tool
 lists at run time). Of 33 MCP-named malicious packages, 23 of 32 inspected are HIGH, through
 their install hooks, requests and processes (`eval/results/RESULTS-mcp*.md`).
+
+**Electron apps** (v2). A desktop app built on Electron keeps its code in `resources/app.asar`
+(`Contents/Resources/app.asar` on macOS): an archive with a JSON index, its own JavaScript and
+HTML, and the npm packages it bundles under `node_modules/`. Files that must stay on disk (native
+modules) sit beside it in `app.asar.unpacked/`. turncoat reads the archive itself (never
+extracting it to disk), an app's folder that holds one, an unpacked `resources/app/`, or a
+release `.zip`/`.tar.gz` with one inside. An archive on disk is read a file at a time (big
+apps' archives run to 700 MB): native code (known by its first bytes), assets (images, fonts,
+media, source maps) and files over 64 MiB are known by size and hash and never held. The tiers:
+
+- T1, as the app starts: the main process (`package.json`'s `main`) and what it loads, and
+  preload scripts (the app's own files named `preload`), which run in each window as it opens.
+  Callbacks for `app.whenReady()` and the `ready` event run then too.
+- T2: everything else, including `ipcMain.handle`/`on` handlers (they run when a page asks, as
+  a VS Code command runs when chosen) and the pages' scripts.
+
+The bundled packages resolve as Node would. A request at start is MEDIUM (apps talk to their
+services as they start); a send to a host the old app never named stays HIGH. Three rules are the
+app's own:
+
+- `electron.integrity.mismatch` (HIGH): a file whose bytes no longer match the SHA-256 that
+  `@electron/asar` recorded for it when the archive was packed (files beside the archive aren't
+  compared: builds rebuild and sign native modules after packing). Electron checks these hashes
+  only in apps that turn its integrity fuse on (macOS from Electron 16, Windows from 30), so in
+  many apps a file patched in place runs. Patching an installed app is how 2025's wallet-patching
+  npm packages and stealers turned Atomic and Exodus: unpack the archive, replace a bundle,
+  repack.
+- `electron.integrity.dropped` (MEDIUM): the old archive recorded hashes and the new one records
+  none: it was repacked by something other than the app's build.
+- `electron.web-preferences.weakened` (MEDIUM, T1): the app's own code (outside `node_modules`)
+  newly opens windows with `nodeIntegration: true` (and its `InSubFrames`/`InWorker` forms),
+  `contextIsolation: false`, `sandbox: false`, `webSecurity: false` or
+  `allowRunningInsecureContent: true`, so a page it shows can reach Node.js.
+
+`inspect` reads an app as an established package: what it does as it starts is what it is for, so
+only an attack's shape (a drop box, code fetched and run, hidden code, a file changed after
+packing) is HIGH.
 
 A finding's severity = *capability risk* x *tier* x *novelty*. A new network call reachable from
 a T0 hook is critical; the same call in a T2 helper is informational. Two signals stay HIGH at
