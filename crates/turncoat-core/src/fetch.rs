@@ -331,7 +331,14 @@ pub fn unpack_tgz(bytes: &[u8], limits: Limits) -> Result<FileTree, Error> {
         if size > limits.max_file_bytes {
             // Too big to hold: hash it as it streams past, keep only size and hash.
             let (size, hash) = Fnv1a::hash_reader(&mut entry).map_err(bad)?;
-            tree.insert_oversized(path, Oversized { size, hash });
+            tree.insert_oversized(
+                path,
+                Oversized {
+                    size,
+                    hash,
+                    native: None,
+                },
+            );
             continue;
         }
         total += size;
@@ -393,7 +400,14 @@ pub fn unpack_zip(bytes: &[u8], limits: Limits) -> Result<FileTree, Error> {
         if file.size() > limits.max_file_bytes {
             let (size, hash) =
                 Fnv1a::hash_reader((&mut file).take(MAX_TARBALL_BYTES * 4)).map_err(read_err)?;
-            tree.insert_oversized(path, Oversized { size, hash });
+            tree.insert_oversized(
+                path,
+                Oversized {
+                    size,
+                    hash,
+                    native: None,
+                },
+            );
             continue;
         }
         // The declared size may lie; never read more than it allows.
