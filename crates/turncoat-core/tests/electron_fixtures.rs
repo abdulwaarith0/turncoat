@@ -241,3 +241,284 @@ fn inspect_reports_a_patched_archive() {
         ["HIGH T2 electron.integrity.mismatch dist/renderer/vendor.js"]
     );
 }
+
+/// SHA-256 of an archive's index, as Electron hashes it.
+fn header_sha256(asar: &[u8]) -> String {
+    let len = u32::from_le_bytes(asar[12..16].try_into().unwrap()) as usize;
+    Sha256::digest(&asar[16..16 + len])
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// A stand-in for Electron's executable, never a program: an ELF or PE header, the fuse wire
+/// and, for Windows, the archive hash resource, as Electron Packager writes it.
+fn executable(windows: bool, fuses: &[u8], asar_hash: Option<&str>) -> Vec<u8> {
+    let mut b = vec![0u8; 1 << 20];
+    if windows {
+        b[..2].copy_from_slice(b"MZ");
+        b[0x3c..0x40].copy_from_slice(&0x80u32.to_le_bytes());
+        b[0x80..0x84].copy_from_slice(b"PE\0\0");
+    } else {
+        b[..6].copy_from_slice(b"\x7fELF\x02\x01");
+    }
+    b.extend_from_slice(b"dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX");
+    b.extend_from_slice(&[1, fuses.len() as u8]);
+    b.extend_from_slice(fuses);
+    if let Some(hash) = asar_hash {
+        let json = format!(r#"[{{"file":"resources\\app.asar","alg":"SHA256","value":"{hash}"}}]"#);
+        b.extend_from_slice(json.as_bytes());
+    }
+    b.extend_from_slice(&[0; 64]);
+    b
+}
+
+/// An app's folder in the temporary directory, from `(path, bytes)` files.
+fn layout(name: &str, files: &[(&str, &[u8])]) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("turncoat-electron-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    for (path, bytes) in files {
+        let path = dir.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+    }
+    dir
+}
+
+fn diff_dirs(old: &Path, new: &Path) -> Report {
+    let report = turncoat_core::diff(
+        &Source::Dir(old.to_path_buf()),
+        &Source::Dir(new.to_path_buf()),
+        &options(),
+    )
+    .expect("diff");
+    let _ = std::fs::remove_dir_all(old);
+    let _ = std::fs::remove_dir_all(new);
+    report
+}
+
+/// The fuses Electron Forge's template sets: RunAsNode, NODE_OPTIONS and `--inspect` off,
+/// cookie encryption, integrity checking and app-only-from-asar on.
+const LOCKED: &[u8] = b"010011010";
+
+#[test]
+fn fuses_turned_back_on() {
+    let code = pack(&files(&case_dir("clean-app-update").join("old")), true);
+    let mut open = LOCKED.to_vec();
+    open[0] = b'1'; // RunAsNode
+    open[3] = b'1'; // EnableNodeCliInspectArguments
+    let old = layout(
+        "fuses-old",
+        &[
+            ("resources/app.asar", &code),
+            ("todo", &executable(false, LOCKED, None)),
+        ],
+    );
+    let new = layout(
+        "fuses-new",
+        &[
+            ("resources/app.asar", &code),
+            ("todo", &executable(false, &open, None)),
+        ],
+    );
+    let report = diff_dirs(&old, &new);
+    assert_eq!(
+        summary(&report, Severity::Medium),
+        [
+            "MEDIUM - electron.fuse.weakened todo",
+            "MEDIUM - electron.fuse.weakened todo",
+        ]
+    );
+    let f = find(&report, "electron.fuse.weakened");
+    assert!(
+        f.message.contains("`RunAsNode` fuse is now on"),
+        "{}",
+        f.message
+    );
+}
+
+#[test]
+fn mac_app_repacked_with_fresh_hashes() {
+    // The attacker repacked the archive with every file's hash recomputed, so its own index
+    // agrees with it; the hash in Info.plist, written when the app was built, doesn't.
+    let root = case_dir("wallet-asar-patch-replica");
+    let official = pack(&files(&root.join("old")), true);
+    let patched = pack(&files(&root.join("new")), true);
+    let plist = format!(
+        "<plist><dict><key>ElectronAsarIntegrity</key><dict><key>Resources/app.asar</key>\
+         <dict><key>algorithm</key><string>SHA256</string><key>hash</key><string>{}</string>\
+         </dict></dict></dict></plist>",
+        header_sha256(&official)
+    );
+    let framework =
+        "Contents/Frameworks/Electron Framework.framework/Versions/A/Electron Framework";
+    let fake = executable(false, LOCKED, None);
+    let side = |name: &str, code: &[u8]| {
+        layout(
+            name,
+            &[
+                ("Wallet.app/Contents/Info.plist", plist.as_bytes()),
+                ("Wallet.app/Contents/Resources/app.asar", code),
+                (&format!("Wallet.app/{framework}"), &fake),
+            ],
+        )
+    };
+    let report = diff_dirs(&side("mac-old", &official), &side("mac-new", &patched));
+    assert_eq!(
+        summary(&report, Severity::High),
+        [
+            "HIGH - electron.integrity.header app.asar",
+            "HIGH T2 behavior.added.net.send dist/renderer/vendor.js",
+        ]
+    );
+    let f = find(&report, "electron.integrity.header");
+    assert!(f.message.contains("in Info.plist"), "{}", f.message);
+    // Installed on its own, the same.
+    let alone = side("mac-inspect", &patched);
+    let report =
+        turncoat_core::inspect(&Source::Dir(alone.clone()), &options(), true).expect("inspect");
+    let _ = std::fs::remove_dir_all(alone);
+    assert_eq!(
+        summary(&report, Severity::High),
+        ["HIGH - electron.integrity.header app.asar"]
+    );
+}
+
+#[test]
+fn windows_app_repacked_with_fresh_hashes() {
+    let root = case_dir("wallet-asar-patch-replica");
+    let official = pack(&files(&root.join("old")), true);
+    let patched = pack(&files(&root.join("new")), true);
+    let exe = executable(true, LOCKED, Some(&header_sha256(&official)));
+    let old = layout(
+        "win-old",
+        &[("resources/app.asar", &official), ("Wallet.exe", &exe)],
+    );
+    let new = layout(
+        "win-new",
+        &[("resources/app.asar", &patched), ("Wallet.exe", &exe)],
+    );
+    let report = diff_dirs(&old, &new);
+    let f = find(&report, "electron.integrity.header");
+    assert_eq!(f.severity, Severity::High);
+    assert!(f.message.contains("in Wallet.exe"), "{}", f.message);
+}
+
+#[test]
+fn a_second_archive_the_app_loads() {
+    // As Obsidian's app.asar loads obsidian.asar: the code that turns is in the second one.
+    let root = case_dir("loader-app-replica");
+    let side = |name: &str, dir: &Path| {
+        layout(
+            name,
+            &[
+                ("resources/app.asar", &pack(&files(&dir.join("app")), true)),
+                (
+                    "resources/core.asar",
+                    &pack(&files(&dir.join("core")), true),
+                ),
+                // Electron's own archive is never read as the app's.
+                (
+                    "resources/default_app.asar",
+                    &pack(&files(&dir.join("app")), true),
+                ),
+            ],
+        )
+    };
+    let report = diff_dirs(
+        &side("loader-old", &root.join("old")),
+        &side("loader-new", &root.join("new")),
+    );
+    assert_eq!(
+        summary(&report, Severity::High),
+        ["HIGH T2 behavior.added.net.send core.asar/sync.js"]
+    );
+    let f = find(&report, "behavior.added.net.send");
+    assert!(
+        f.reached_from
+            .iter()
+            .any(|r| r.contains("main of core.asar")),
+        "{:?}",
+        f.reached_from
+    );
+}
+
+#[test]
+fn mac_universal_app_reads_the_processor_archive() {
+    // @electron/universal: app.asar only picks app-x64.asar or app-arm64.asar. An update from a
+    // universal build to a single-processor one carries the same app, and nothing turns.
+    let root = case_dir("clean-app-update");
+    let app = pack(&files(&root.join("new")), true);
+    let shim = pack(
+        &[
+            (
+                "package.json".to_string(),
+                br#"{"name":"todo","main":"index.js"}"#.to_vec(),
+            ),
+            (
+                "index.js".to_string(),
+                b"const asarFile = `app-${process.arch === 'arm64' ? 'arm64' : 'x64'}.asar`;\n\
+                  require(require('path').join(__dirname, '..', asarFile));\n"
+                    .to_vec(),
+            ),
+        ],
+        true,
+    );
+    let mut other = files(&root.join("new"));
+    other.push(("arm64.txt".to_string(), b"arm64 build".to_vec()));
+    let other = pack(&other, true);
+    let plist = |entries: &[(&str, &[u8])]| {
+        let mut s = String::from("<plist><dict><key>ElectronAsarIntegrity</key><dict>");
+        for (name, asar) in entries {
+            s += &format!(
+                "<key>Resources/{name}</key><dict><key>algorithm</key><string>SHA256</string>\
+                 <key>hash</key><string>{}</string></dict>",
+                header_sha256(asar)
+            );
+        }
+        s + "</dict></dict></plist>"
+    };
+    let framework =
+        "Todo.app/Contents/Frameworks/Electron Framework.framework/Versions/A/Electron Framework";
+    let fake = executable(false, LOCKED, None);
+    let universal_plist = plist(&[
+        ("app.asar", &shim),
+        ("app-arm64.asar", &other),
+        ("app-x64.asar", &app),
+    ]);
+    let universal = |name: &str, arm64: &[u8]| {
+        layout(
+            name,
+            &[
+                ("Todo.app/Contents/Info.plist", universal_plist.as_bytes()),
+                ("Todo.app/Contents/Resources/app.asar", &shim),
+                ("Todo.app/Contents/Resources/app-x64.asar", &app),
+                ("Todo.app/Contents/Resources/app-arm64.asar", arm64),
+                (framework, &fake),
+            ],
+        )
+    };
+    let single_plist = plist(&[("app.asar", &app)]);
+    let single = layout(
+        "universal-new",
+        &[
+            ("Todo.app/Contents/Info.plist", single_plist.as_bytes()),
+            ("Todo.app/Contents/Resources/app.asar", &app),
+            (framework, &fake),
+        ],
+    );
+    let report = diff_dirs(&universal("universal-old", &other), &single);
+    assert_eq!(summary(&report, Severity::Medium), Vec::<String>::new());
+    // The other processor's archive is checked against its recorded hash too, though not read.
+    let mut patched = files(&root.join("new"));
+    patched.push(("arm64.txt".to_string(), b"patched".to_vec()));
+    let patched = pack(&patched, true);
+    let alone = universal("universal-inspect", &patched);
+    let report =
+        turncoat_core::inspect(&Source::Dir(alone.clone()), &options(), true).expect("inspect");
+    let _ = std::fs::remove_dir_all(alone);
+    assert_eq!(
+        summary(&report, Severity::High),
+        ["HIGH - electron.integrity.header app-arm64.asar"]
+    );
+}
