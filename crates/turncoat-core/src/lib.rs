@@ -9,10 +9,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+pub mod asar;
 pub mod cargo;
 pub mod cargolock;
 pub mod crates_index;
 pub mod diff;
+pub mod electron;
 pub mod fetch;
 pub mod graph;
 pub mod js;
@@ -222,7 +224,10 @@ fn diff_sources(old: &Source, new: &Source, options: &Options) -> Result<Report,
                 inspect_new_crate_dependencies(&old, &new, &crates, day)
             }
             // An extension bundles its npm packages: their code is in the diff already.
-            diff::Ecosystem::Vscode | diff::Ecosystem::Skill => Vec::new(),
+            // An app bundles its packages too.
+            diff::Ecosystem::Vscode | diff::Ecosystem::Skill | diff::Ecosystem::Electron => {
+                Vec::new()
+            }
         };
         report.findings.extend(found);
     }
@@ -292,6 +297,11 @@ pub fn inspect(source: &Source, options: &Options, strict: bool) -> Result<Repor
         diff::Ecosystem::Vscode | diff::Ecosystem::Skill => {
             diff::npm_arrival_findings(&package, None, true)
         }
+        // An app is an application: what it does as it starts is what it is for, and it has no
+        // publication date to call it young. Inspected as an established package: HIGH only
+        // for an attack's shape (a drop box, a download it runs, hidden code, files changed
+        // after packing).
+        diff::Ecosystem::Electron => diff::npm_arrival_findings(&package, Some(i64::MAX), true),
     };
     let mut findings = findings;
     diff::sort_findings(&mut findings);
@@ -660,6 +670,159 @@ fn local_tree(source: &Source) -> Result<tree::FileTree, Error> {
     }
 }
 
+/// A local package: a folder or archive of any ecosystem, or an Electron app (an `.asar`, or an
+/// app's folder holding one).
+fn analyze_local(source: &Source) -> Result<diff::PackageAnalysis, Error> {
+    match source {
+        Source::File(path) => {
+            if starts_as_asar(path)? {
+                return analyze_asar_file(path);
+            }
+            let bytes = read_archive_file(path)?;
+            analyze_tree(&fetch::unpack_archive(&bytes, tree::Limits::default())?)
+        }
+        Source::Dir(path) => match electron_in_dir(path) {
+            // An app's folder is mostly Electron itself; only its code is read.
+            Some(app) if app.is_file() => analyze_asar_file(&app),
+            Some(app) => {
+                let tree = tree::FileTree::load_dir(&app, tree::Limits::default())?;
+                diff::analyze_electron(&tree, 0, Vec::new())
+            }
+            None => analyze_tree(&local_tree(source)?),
+        },
+        _ => Err(Error::BadSpec("not a directory or archive".into())),
+    }
+}
+
+fn read_archive_file(path: &Path) -> Result<Vec<u8>, Error> {
+    let len = std::fs::metadata(path)
+        .map_err(|e| Error::io(path, e))?
+        .len();
+    if len > MAX_ARCHIVE_BYTES {
+        return Err(Error::LimitExceeded(format!(
+            "{} is larger than {MAX_ARCHIVE_BYTES} bytes",
+            path.display()
+        )));
+    }
+    std::fs::read(path).map_err(|e| Error::io(path, e))
+}
+
+/// Files an `.asar` keeps beside it, in `<archive>.unpacked/`: regular files only, never
+/// through a link.
+fn beside(archive: &Path) -> impl Fn(&str) -> Option<Box<dyn std::io::Read>> {
+    let mut dir = archive.as_os_str().to_owned();
+    dir.push(".unpacked");
+    let dir = PathBuf::from(dir);
+    move |rel: &str| {
+        let mut path = dir.clone();
+        for part in rel.split('/') {
+            path.push(part);
+            if std::fs::symlink_metadata(&path)
+                .ok()?
+                .file_type()
+                .is_symlink()
+            {
+                return None;
+            }
+        }
+        let meta = std::fs::symlink_metadata(&path).ok()?;
+        if !meta.is_file() {
+            return None;
+        }
+        let file = std::fs::File::open(&path).ok()?;
+        Some(Box::new(std::io::BufReader::new(file)) as Box<dyn std::io::Read>)
+    }
+}
+
+fn asar_limits() -> tree::Limits {
+    tree::Limits {
+        max_files: asar::MAX_FILES,
+        ..tree::Limits::default()
+    }
+}
+
+/// Whether the file at `path` starts like an `.asar`.
+fn starts_as_asar(path: &Path) -> Result<bool, Error> {
+    use std::io::Read;
+    let mut head = Vec::with_capacity(17);
+    std::fs::File::open(path)
+        .and_then(|f| f.take(17).read_to_end(&mut head))
+        .map_err(|e| Error::io(path, e))?;
+    Ok(asar::is_asar(&head))
+}
+
+/// An `.asar` on disk, read a file at a time (apps' archives run to hundreds of megabytes).
+fn analyze_asar_file(path: &Path) -> Result<diff::PackageAnalysis, Error> {
+    let file = std::fs::File::open(path).map_err(|e| Error::io(path, e))?;
+    let archive = asar::read_from(
+        &mut std::io::BufReader::new(file),
+        &beside(path),
+        asar_limits(),
+    )?;
+    diff::analyze_electron(
+        &archive.tree,
+        archive.with_integrity,
+        archive.integrity_mismatch,
+    )
+}
+
+fn analyze_asar(
+    bytes: &[u8],
+    unpacked: &dyn Fn(&str) -> Option<Box<dyn std::io::Read>>,
+) -> Result<diff::PackageAnalysis, Error> {
+    let archive = asar::read(bytes, unpacked, asar_limits())?;
+    diff::analyze_electron(
+        &archive.tree,
+        archive.with_integrity,
+        archive.integrity_mismatch,
+    )
+}
+
+/// Where an Electron app's code is in a folder (see [`asar::app_paths`]): its `app.asar`, or its
+/// unpacked `resources/app/`. Looked for a few levels down, never through links or into
+/// `node_modules`.
+fn electron_in_dir(root: &Path) -> Option<PathBuf> {
+    let mut found: Vec<String> = Vec::new();
+    let mut stack = vec![(root.to_path_buf(), String::new(), 0usize)];
+    let mut seen = 0usize;
+    while let Some((dir, rel, depth)) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            seen += 1;
+            if seen > 20_000 {
+                return None;
+            }
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let path = format!("{rel}{name}");
+            if kind.is_dir() && depth < 4 && name != "node_modules" && name != ".git" {
+                stack.push((entry.path(), format!("{path}/"), depth + 1));
+            } else if kind.is_file() && (name == "app.asar" || path.ends_with("app/package.json")) {
+                found.push(path);
+            }
+        }
+    }
+    // A package of any other kind with a stray `app.asar` stays that kind.
+    if [
+        "package.json",
+        "Cargo.toml",
+        "PKG-INFO",
+        "setup.py",
+        "pyproject.toml",
+    ]
+    .iter()
+    .any(|m| root.join(m).is_file())
+    {
+        return None;
+    }
+    let at = asar::app_paths(found.iter().map(String::as_str))?;
+    Some(root.join(at.trim_end_matches('/')))
+}
+
 /// A local package read as npm, whatever its package.json looks like.
 fn analyze_npm_source(source: &Source) -> Result<diff::PackageAnalysis, Error> {
     diff::analyze_npm(&local_tree(source)?)
@@ -676,7 +839,7 @@ fn load(
     match source {
         Source::Crates(spec) => load_crate(crates, spec),
         Source::OpenVsx(spec) => load_openvsx(openvsx, spec),
-        Source::Dir(_) | Source::File(_) => analyze_tree(&local_tree(source)?),
+        Source::Dir(_) | Source::File(_) => analyze_local(source),
         Source::Npm(spec) => load_registry(spec, registry).map(|(_, analysis)| analysis),
         Source::Pypi(spec) => {
             let release = index.release(&spec.spec)?;
@@ -701,6 +864,24 @@ fn load(
 
 /// Analyze an unpacked package of any ecosystem, recognized by its files.
 pub fn analyze_tree(tree: &tree::FileTree) -> Result<diff::PackageAnalysis, Error> {
+    // A release archive of an Electron app: its code is in `resources/app.asar`.
+    if !tree.contains("package.json")
+        && let Some(at) = asar::app_paths(tree.paths().chain(tree.oversized().map(|(p, _)| p)))
+    {
+        if let Some(dir) = at.strip_suffix('/') {
+            return diff::analyze_electron(&tree.subtree(&format!("{dir}/")), 0, Vec::new());
+        }
+        let bytes = tree.get(&at).ok_or_else(|| {
+            Error::LimitExceeded(format!(
+                "{at} is too large to read inside an archive: unpack the archive and give turncoat the app's folder or its app.asar"
+            ))
+        })?;
+        let unpacked = |rel: &str| {
+            tree.get(&format!("{at}.unpacked/{rel}"))
+                .map(|b| Box::new(std::io::Cursor::new(b.to_vec())) as Box<dyn std::io::Read>)
+        };
+        return analyze_asar(bytes, &unpacked);
+    }
     match vscode::extension_root(tree) {
         Some("") => return diff::analyze_vscode(tree, None),
         Some(root) => return diff::analyze_vscode(&tree.subtree(root), None),
