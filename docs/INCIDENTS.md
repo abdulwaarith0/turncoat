@@ -457,6 +457,20 @@ Repacked with a tool that records no hashes, the archive says so:
 `turncoat inspect` on the patched app alone, with nothing to compare it to, still reports the
 mismatch at HIGH.
 
+Repacked with `@electron/asar` itself, every file's hash is recomputed and the archive agrees with
+itself. Most macOS apps also record the hash of the archive's index in `Info.plist` (22 of the
+24 in turncoat's macOS eval), and a Windows app built by Electron Forge or Packager records it in
+its executable. Given the app, turncoat compares them:
+
+```
+desktop-wallet-replica 25.13.3 -> 25.13.3   HIGH
+
+  HIGH      + The archive no longer matches the hash recorded for it in Info.plist, which Electron checks: it was changed or repacked after the app was built
+            app.asar
+  HIGH      + [T2] Code now sends data to a hardcoded host (sync-relay.invalid)
+            dist/renderer/vendor.js:9
+```
+
 ### Window settings that hand pages Node.js
 
 Not an incident: the settings that turn a cross-site scripting bug in a page into running
