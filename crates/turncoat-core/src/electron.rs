@@ -6,8 +6,13 @@
 //! window asks for over IPC runs when it asks (see [`crate::js::Host::ELECTRON`]). A preload
 //! script runs in every window as it opens (T1). Pages and the rest of the bundle are T2.
 //! Packages the app bundles sit in its `node_modules` and resolve as Node would.
+//!
+//! Beside the code, an app's executable carries its fuses (switches built into Electron, such as
+//! whether it can run as plain Node.js) and, on macOS and Windows, the hash of its archive's
+//! index that Electron checks when the integrity fuse is on.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::Read;
 
 use serde_json::Value;
 
@@ -26,6 +31,188 @@ pub struct App {
     /// Window settings that weaken what a page can do, by setting (see [`WEAKENING`]), with the
     /// first place each is set in the app's own code: (file, line, the line).
     pub weakened: BTreeMap<&'static str, (String, u32, String)>,
+    /// SHA-256 of each archive's index, by archive name (`app.asar`).
+    pub headers: BTreeMap<String, String>,
+    /// The index hashes the app records for Electron to check, by archive name, and where
+    /// they're recorded (`Info.plist`, the executable's name).
+    pub embedded: BTreeMap<String, String>,
+    pub embedded_in: Option<String>,
+    /// The executable's fuse wire, one byte per fuse (`'0'` off, `'1'` on, `'r'` removed), and
+    /// the file it was read from; empty when no executable was found.
+    pub fuses: Vec<u8>,
+    pub fuse_file: Option<String>,
+}
+
+/// Electron's fuses that protect an app, by their place on the wire (`@electron/fuses`'
+/// `FuseV1Options`): (place, name, the state that weakens it, what that lets happen).
+pub const FUSES: &[(usize, &str, u8, &str)] = &[
+    (
+        0,
+        "RunAsNode",
+        b'1',
+        "the executable runs scripts as plain Node.js when ELECTRON_RUN_AS_NODE is set, so other programs can borrow it and its signature",
+    ),
+    (
+        1,
+        "EnableCookieEncryption",
+        b'0',
+        "cookies are stored on disk unencrypted",
+    ),
+    (
+        2,
+        "EnableNodeOptionsEnvironmentVariable",
+        b'1',
+        "the NODE_OPTIONS variable can make it load other code as it starts",
+    ),
+    (
+        3,
+        "EnableNodeCliInspectArguments",
+        b'1',
+        "`--inspect` arguments can attach a debugger and run code in it",
+    ),
+    (
+        4,
+        "EnableEmbeddedAsarIntegrityValidation",
+        b'0',
+        "it no longer checks its archive against the hash built into it",
+    ),
+    (
+        5,
+        "OnlyLoadAppFromAsar",
+        b'0',
+        "it runs app code found outside its archive, so a folder placed beside it is loaded instead",
+    ),
+    (
+        7,
+        "GrantFileProtocolExtraPrivileges",
+        b'1',
+        "pages loaded from `file://` get privileges beyond a web page's",
+    ),
+];
+
+/// The fuse wire's marker, followed by a version byte, a length byte and the wire.
+const FUSE_SENTINEL: &[u8] = b"dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX";
+/// Where Electron Packager and electron-builder put a Windows app's archive hash: the
+/// `INTEGRITY`/`ELECTRONASAR` resource, compact JSON.
+const WINDOWS_INTEGRITY: &[u8] = br#"[{"file":""#;
+
+/// What an executable says: its fuse wire, and the archive hashes a Windows executable records
+/// (by archive name, `app.asar`).
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Executable {
+    pub fuses: Option<Vec<u8>>,
+    pub hashes: BTreeMap<String, String>,
+}
+
+/// Read an executable in chunks for its fuse wire and recorded archive hashes; it may be
+/// hundreds of megabytes, and is never held whole.
+pub fn scan_executable(r: &mut dyn Read) -> std::io::Result<Executable> {
+    const OVERLAP: usize = 4096;
+    let mut found = Executable::default();
+    let mut buf: Vec<u8> = Vec::with_capacity((1 << 20) + OVERLAP);
+    let mut chunk = vec![0u8; 1 << 20];
+    loop {
+        let n = r.read(&mut chunk)?;
+        let done = n == 0;
+        buf.extend_from_slice(&chunk[..n]);
+        if found.fuses.is_none()
+            && let Some(at) = find(&buf, FUSE_SENTINEL)
+        {
+            let wire = at + FUSE_SENTINEL.len();
+            if let (Some(&1), Some(&len)) = (buf.get(wire), buf.get(wire + 1))
+                && let Some(bytes) = buf.get(wire + 2..wire + 2 + len as usize)
+            {
+                found.fuses = Some(bytes.to_vec());
+            }
+        }
+        if found.hashes.is_empty() {
+            let mut from = 0;
+            while let Some(at) = find(&buf[from..], WINDOWS_INTEGRITY) {
+                let start = from + at;
+                let end = buf[start..buf.len().min(start + OVERLAP)]
+                    .windows(2)
+                    .position(|w| w == b"}]")
+                    .map(|e| start + e + 2);
+                if let Some(end) = end {
+                    found.hashes = windows_hashes(&buf[start..end]);
+                    if !found.hashes.is_empty() {
+                        break;
+                    }
+                }
+                from = start + 1;
+            }
+        }
+        if done || (found.fuses.is_some() && !found.hashes.is_empty()) {
+            break;
+        }
+        let keep = buf.len().saturating_sub(OVERLAP);
+        buf.drain(..keep);
+    }
+    Ok(found)
+}
+
+fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack.windows(needle.len()).position(|w| w == needle)
+}
+
+/// `[{"file":"resources\\app.asar","alg":"SHA256","value":"..."}]`, by archive name.
+fn windows_hashes(json: &[u8]) -> BTreeMap<String, String> {
+    let Ok(Value::Array(items)) = serde_json::from_slice::<Value>(json) else {
+        return BTreeMap::new();
+    };
+    items
+        .iter()
+        .filter_map(|item| {
+            let file = item.get("file")?.as_str()?;
+            let alg = item.get("alg")?.as_str()?;
+            let value = item.get("value")?.as_str()?;
+            alg.eq_ignore_ascii_case("sha256").then(|| {
+                let name = file.rsplit(['\\', '/']).next().unwrap_or(file);
+                (name.to_string(), value.to_ascii_lowercase())
+            })
+        })
+        .collect()
+}
+
+/// The archive hashes a macOS app records in its `Info.plist` (`ElectronAsarIntegrity`), by
+/// archive name. XML property lists only.
+pub fn plist_hashes(plist: &str) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    let Some(at) = plist.find("<key>ElectronAsarIntegrity</key>") else {
+        return out;
+    };
+    let rest = &plist[at..];
+    let Some(mut body) = rest.find("<dict>").map(|d| &rest[d + 6..]) else {
+        return out;
+    };
+    // One `<key>Resources/x.asar</key><dict>...</dict>` per archive.
+    while let Some(k) = body.find("<key>") {
+        let Some(end) = body[k..].find("</key>") else {
+            break;
+        };
+        let key = &body[k + 5..k + end];
+        let after = &body[k + end + 6..];
+        if !key.ends_with(".asar") {
+            break;
+        }
+        let Some(close) = after.find("</dict>") else {
+            break;
+        };
+        let inner = &after[..close];
+        if let Some(h) = inner.find("<key>hash</key>") {
+            let value = inner[h + 15..]
+                .split("<string>")
+                .nth(1)
+                .and_then(|v| v.split("</string>").next())
+                .map(|v| v.trim().to_ascii_lowercase());
+            if let Some(value) = value {
+                let name = key.rsplit('/').next().unwrap_or(key);
+                out.insert(name.to_string(), value);
+            }
+        }
+        body = &after[close + 7..];
+    }
+    out
 }
 
 /// `webPreferences` that loosen what a page in a window can reach, and the value that does it:
@@ -84,10 +271,13 @@ fn own(path: &str) -> bool {
 }
 
 /// Files that run as the app starts: the main process's entry, and preload scripts (the app's
-/// own JavaScript files named for it), which run in each window as it opens.
+/// own JavaScript files named for it), which run in each window as it opens. `archives` are
+/// the other archives the app loads, read into the tree under their names (`obsidian.asar/`):
+/// each one's `main` runs as the app starts too.
 pub fn entry_tiers(
     main: Option<&str>,
     tree: &FileTree,
+    archives: &[String],
 ) -> BTreeMap<String, (Tier, BTreeSet<String>)> {
     let mut map: BTreeMap<String, (Tier, BTreeSet<String>)> = BTreeMap::new();
     if let Some(entry) = main_entry(main, tree) {
@@ -95,6 +285,19 @@ pub fn entry_tiers(
             .or_insert((Tier::Import, BTreeSet::new()))
             .1
             .insert("main (runs when the app starts)".into());
+    }
+    for name in archives {
+        let sub = tree.subtree(&format!("{name}/"));
+        let main = sub
+            .get("package.json")
+            .and_then(|m| serde_json::from_slice::<Value>(m).ok())
+            .and_then(|m| m.get("main")?.as_str().map(str::to_string));
+        if let Some(entry) = main_entry(main.as_deref(), &sub) {
+            map.entry(format!("{name}/{entry}"))
+                .or_insert((Tier::Import, BTreeSet::new()))
+                .1
+                .insert(format!("main of {name}, which the app loads as it starts"));
+        }
     }
     for path in tree.paths() {
         let name = path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
@@ -170,6 +373,50 @@ fn setting_at(source: &str, key: &str, value: bool) -> Option<usize> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn executables() {
+        // The wire far into a large file, past a chunk boundary, and a Windows app's hash.
+        let mut exe = vec![0u8; (1 << 20) - 10];
+        exe.extend_from_slice(FUSE_SENTINEL);
+        exe.extend_from_slice(&[1, 4]);
+        exe.extend_from_slice(b"0110");
+        exe.extend_from_slice(&[0; 5000]);
+        exe.extend_from_slice(
+            br#"[{"file":"resources\\app.asar","alg":"SHA256","value":"ABCDEF"}]"#,
+        );
+        exe.extend_from_slice(&[0; 100]);
+        let found = scan_executable(&mut std::io::Cursor::new(exe)).unwrap();
+        assert_eq!(found.fuses.as_deref(), Some(&b"0110"[..]));
+        assert_eq!(
+            found.hashes.get("app.asar").map(String::as_str),
+            Some("abcdef")
+        );
+        let none = scan_executable(&mut std::io::Cursor::new(vec![7u8; 3000])).unwrap();
+        assert_eq!(none, Executable::default());
+    }
+
+    #[test]
+    fn info_plist() {
+        let plist = r#"<plist><dict>
+            <key>CFBundleName</key><string>App</string>
+            <key>ElectronAsarIntegrity</key>
+            <dict>
+              <key>Resources/app.asar</key>
+              <dict><key>algorithm</key><string>SHA256</string>
+                <key>hash</key><string>AB12</string></dict>
+              <key>Resources/other.asar</key>
+              <dict><key>algorithm</key><string>SHA256</string>
+                <key>hash</key><string>cd34</string></dict>
+            </dict>
+            <key>LSMinimumSystemVersion</key><string>11</string>
+        </dict></plist>"#;
+        let hashes = plist_hashes(plist);
+        assert_eq!(hashes.len(), 2);
+        assert_eq!(hashes["app.asar"], "ab12");
+        assert_eq!(hashes["other.asar"], "cd34");
+        assert!(plist_hashes("<plist><dict></dict></plist>").is_empty());
+    }
+
     fn tree(files: &[(&str, &str)]) -> FileTree {
         let mut t = FileTree::new();
         for (p, b) in files {
@@ -186,7 +433,7 @@ mod tests {
             ("dist/renderer.js", ""),
             ("node_modules/x/preload.js", ""),
         ]);
-        let e = entry_tiers(Some("dist/main.js"), &t);
+        let e = entry_tiers(Some("dist/main.js"), &t, &[]);
         assert_eq!(
             e.keys().collect::<Vec<_>>(),
             ["dist/main.js", "dist/preload.js"]
