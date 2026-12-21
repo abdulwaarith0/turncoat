@@ -4,7 +4,7 @@
 //! didn't, and how automatically that code runs (install time, import time, or on call).
 //! It never executes the code it analyzes.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -676,18 +676,14 @@ fn analyze_local(source: &Source) -> Result<diff::PackageAnalysis, Error> {
     match source {
         Source::File(path) => {
             if starts_as_asar(path)? {
-                return analyze_asar_file(path);
+                return analyze_app(path);
             }
             let bytes = read_archive_file(path)?;
             analyze_tree(&fetch::unpack_archive(&bytes, tree::Limits::default())?)
         }
         Source::Dir(path) => match electron_in_dir(path) {
             // An app's folder is mostly Electron itself; only its code is read.
-            Some(app) if app.is_file() => analyze_asar_file(&app),
-            Some(app) => {
-                let tree = tree::FileTree::load_dir(&app, tree::Limits::default())?;
-                diff::analyze_electron(&tree, 0, Vec::new())
-            }
+            Some(app) => analyze_app(&app),
             None => analyze_tree(&local_tree(source)?),
         },
         _ => Err(Error::BadSpec("not a directory or archive".into())),
@@ -752,18 +748,209 @@ fn starts_as_asar(path: &Path) -> Result<bool, Error> {
 }
 
 /// An `.asar` on disk, read a file at a time (apps' archives run to hundreds of megabytes).
-fn analyze_asar_file(path: &Path) -> Result<diff::PackageAnalysis, Error> {
+fn read_asar_file(path: &Path) -> Result<asar::Archive, Error> {
     let file = std::fs::File::open(path).map_err(|e| Error::io(path, e))?;
-    let archive = asar::read_from(
+    asar::read_from(
         &mut std::io::BufReader::new(file),
         &beside(path),
         asar_limits(),
-    )?;
-    diff::analyze_electron(
-        &archive.tree,
-        archive.with_integrity,
-        archive.integrity_mismatch,
     )
+}
+
+/// Archives in `resources/` that are Electron's own, not the app's.
+const ELECTRON_ARCHIVES: &[&str] = &["default_app.asar", "electron.asar"];
+
+/// An Electron app on disk, from its code: an `.asar` or an unpacked `resources/app/` folder.
+/// Read with it: the other archives beside it that the app's code names (Obsidian's
+/// `app.asar` loads `obsidian.asar`), each under its name, and what the app's executable
+/// records (its fuses, the archive hashes Electron checks). A macOS universal app's `app.asar`
+/// only picks `app-x64.asar` or `app-arm64.asar` by the Mac's processor: the app read is
+/// `app-x64.asar` (or `app-arm64.asar` when it is the only one).
+fn analyze_app(code: &Path) -> Result<diff::PackageAnalysis, Error> {
+    let resources = code.parent().unwrap_or(Path::new("."));
+    let mut headers = BTreeMap::new();
+    let mut code = code.to_path_buf();
+    if code.file_name().is_some_and(|n| n == "app.asar")
+        && let Some(arch) = UNIVERSAL_ARCHIVES
+            .iter()
+            .map(|n| resources.join(n))
+            .find(|p| regular_file(p))
+    {
+        headers.insert("app.asar".to_string(), archive_header(&code)?);
+        code = arch;
+    }
+    let main_name = code
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let (mut tree, mut with_integrity, mut mismatch) = if code.is_file() {
+        let a = read_asar_file(&code)?;
+        headers.insert(main_name.clone(), a.header_sha256);
+        (a.tree, a.with_integrity, a.integrity_mismatch)
+    } else {
+        let tree = tree::FileTree::load_dir(&code, tree::Limits::default())?;
+        (tree, 0, Vec::new())
+    };
+    let mut archives = Vec::new();
+    for name in other_archives(resources, &main_name) {
+        if !names(&tree, &name) {
+            continue;
+        }
+        let a = read_asar_file(&resources.join(&name))?;
+        headers.insert(name.clone(), a.header_sha256);
+        with_integrity += a.with_integrity;
+        mismatch.extend(a.integrity_mismatch.iter().map(|p| format!("{name}/{p}")));
+        for (path, bytes) in a.tree.iter() {
+            tree.insert(format!("{name}/{path}"), bytes.to_vec());
+        }
+        for (path, over) in a.tree.oversized() {
+            tree.insert_oversized(format!("{name}/{path}"), over);
+        }
+        archives.push(name);
+    }
+    let mut analysis = diff::analyze_electron(&tree, with_integrity, mismatch, &archives)?;
+    if let Some(app) = analysis.electron.as_mut() {
+        read_executable(resources, app);
+        // Every archive the executable records a hash for is checked, read or not (a universal
+        // app's other processor's archive).
+        for archive in app.embedded.keys() {
+            let path = resources.join(archive);
+            if !headers.contains_key(archive)
+                && !archive.contains(['/', '\\'])
+                && regular_file(&path)
+                && let Ok(hash) = archive_header(&path)
+            {
+                headers.insert(archive.clone(), hash);
+            }
+        }
+        app.headers = headers;
+    }
+    Ok(analysis)
+}
+
+/// The per-processor archives of a macOS universal app, the one read first.
+const UNIVERSAL_ARCHIVES: &[&str] = &["app-x64.asar", "app-arm64.asar"];
+
+/// Whether `path` is a regular file, not through a link.
+fn regular_file(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file())
+}
+
+/// The SHA-256 of an archive's index, read without its files.
+fn archive_header(path: &Path) -> Result<String, Error> {
+    let file = std::fs::File::open(path).map_err(|e| Error::io(path, e))?;
+    asar::header_sha256(&mut std::io::BufReader::new(file))
+}
+
+/// The `.asar` files in `resources/` other than the app's main one and Electron's own: regular
+/// files only, never through a link.
+fn other_archives(resources: &Path, main: &str) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(resources) else {
+        return Vec::new();
+    };
+    let mut out: Vec<String> = entries
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| {
+            n.ends_with(".asar")
+                && n != main
+                && n != "app.asar"
+                && !ELECTRON_ARCHIVES.contains(&n.as_str())
+                && !UNIVERSAL_ARCHIVES.contains(&n.as_str())
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// Whether the app's code names `file`: a JavaScript, JSON or HTML file mentions it.
+fn names(tree: &tree::FileTree, file: &str) -> bool {
+    tree.iter().any(|(path, bytes)| {
+        (js::is_js_path(path) || path.ends_with(".json") || path.ends_with(".html"))
+            && bytes.windows(file.len()).any(|w| w == file.as_bytes())
+    })
+}
+
+/// What an app's executable records, found from its `resources/` folder: the fuse wire, and
+/// the archive hashes Electron checks (macOS: `Contents/Info.plist`, the fuses in `Electron
+/// Framework`; Windows and Linux: the executable beside `resources/`, the hashes in a Windows
+/// one). Never through a link; nothing is run.
+fn read_executable(resources: &Path, app: &mut electron::App) {
+    let regular = |p: &Path| {
+        std::fs::symlink_metadata(p)
+            .ok()
+            .filter(|m| m.is_file())
+            .map(|m| m.len())
+    };
+    let mut candidates: Vec<(u64, PathBuf)> = Vec::new();
+    let contents = resources
+        .parent()
+        .filter(|c| c.file_name().is_some_and(|n| n == "Contents"));
+    if let Some(contents) = contents.filter(|_| resources.ends_with("Resources")) {
+        if let Some(plist) = regular(&contents.join("Info.plist"))
+            .filter(|len| *len <= 4 << 20)
+            .and_then(|_| std::fs::read_to_string(contents.join("Info.plist")).ok())
+        {
+            let hashes = electron::plist_hashes(&plist);
+            if !hashes.is_empty() {
+                app.embedded = hashes;
+                app.embedded_in = Some("Info.plist".into());
+            }
+        }
+        let framework = contents.join("Frameworks/Electron Framework.framework");
+        for p in [
+            framework.join("Versions/A/Electron Framework"),
+            framework.join("Electron Framework"),
+        ] {
+            if let Some(len) = regular(&p) {
+                candidates.push((len, p));
+                break;
+            }
+        }
+    } else if let Some(root) = resources.parent()
+        && let Ok(entries) = std::fs::read_dir(root)
+    {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Some(len) = regular(&path).filter(|len| *len >= 1 << 20) else {
+                continue;
+            };
+            let mut head = Vec::with_capacity(4096);
+            let native = std::fs::File::open(&path)
+                .and_then(|f| {
+                    std::io::Read::read_to_end(&mut std::io::Read::take(f, 4096), &mut head)
+                })
+                .is_ok()
+                && diff::native_format(&head).is_some();
+            if native {
+                candidates.push((len, path));
+            }
+        }
+        // Electron is the largest program beside its resources.
+        candidates.sort_by_key(|a| std::cmp::Reverse(a.0));
+    }
+    for (_, path) in candidates.into_iter().take(3) {
+        let Ok(file) = std::fs::File::open(&path) else {
+            continue;
+        };
+        let Ok(found) = electron::scan_executable(&mut std::io::BufReader::new(file)) else {
+            continue;
+        };
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        if app.embedded.is_empty() && !found.hashes.is_empty() {
+            app.embedded = found.hashes;
+            app.embedded_in = Some(name.clone());
+        }
+        if let Some(fuses) = found.fuses {
+            app.fuses = fuses;
+            app.fuse_file = Some(name);
+            break;
+        }
+    }
 }
 
 fn analyze_asar(
@@ -775,6 +962,7 @@ fn analyze_asar(
         &archive.tree,
         archive.with_integrity,
         archive.integrity_mismatch,
+        &[],
     )
 }
 
@@ -869,7 +1057,7 @@ pub fn analyze_tree(tree: &tree::FileTree) -> Result<diff::PackageAnalysis, Erro
         && let Some(at) = asar::app_paths(tree.paths().chain(tree.oversized().map(|(p, _)| p)))
     {
         if let Some(dir) = at.strip_suffix('/') {
-            return diff::analyze_electron(&tree.subtree(&format!("{dir}/")), 0, Vec::new());
+            return diff::analyze_electron(&tree.subtree(&format!("{dir}/")), 0, Vec::new(), &[]);
         }
         let bytes = tree.get(&at).ok_or_else(|| {
             Error::LimitExceeded(format!(
