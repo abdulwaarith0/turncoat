@@ -7,7 +7,7 @@ one didn't (network calls, new processes, dynamically built code, new install ho
 that code runs, and the exact lines as evidence. It never executes the code it analyzes.
 
 > Status: pre-alpha. npm, PyPI, crates.io, VS Code extensions, agent skills and Claude Code
-> plugins, and MCP servers (unreleased). See [docs/DESIGN.md](docs/DESIGN.md) for the plan,
+> plugins, MCP servers and Electron apps (unreleased). See [docs/DESIGN.md](docs/DESIGN.md) for the plan,
 > [docs/INCIDENTS.md](docs/INCIDENTS.md) for what it says about real attacks, and
 > [docs/MILESTONES.md](docs/MILESTONES.md) for what has been verified so far.
 
@@ -97,6 +97,12 @@ turncoat inspect --strict pypi:setuptools@75.6.0   # full severity, even for est
 # two copies of it, or one on its own before adding it:
 turncoat diff skills-old/market-watch skills-new/market-watch
 turncoat inspect --strict ./downloaded-plugin
+
+# An Electron app: its app.asar, the app's folder (resources/app.asar inside), or a release
+# .zip/.tar.gz. Two releases, or one on its own (an installed copy patched after the fact):
+turncoat diff ./MyApp-1.4.0/resources/app.asar ./MyApp-1.5.0/resources/app.asar
+turncoat diff ./myapp-1.4.0-linux-x64.tar.gz ./myapp-1.5.0-linux-x64.tar.gz
+turncoat inspect "/Applications/My App.app"
 
 Options:
   --format terminal|json|markdown|sarif
@@ -260,6 +266,17 @@ What it checks today (MCP servers, in npm and PyPI packages):
 - a new tool or a changed description (LOW), to show what the agent is now told
 - mail copied to a hardcoded address (a `bcc` field, `msg['Bcc'] = ...`), as postmark-mcp
   1.0.16 did to every email (HIGH)
+
+What it checks today (Electron apps: an `app.asar`, an app's folder or a release archive):
+
+- the app's own code and the npm packages it bundles, with the main process and preload scripts
+  as code that runs when the app starts, and IPC handlers and pages' scripts as code that runs
+  later
+- a file that no longer matches the SHA-256 recorded when the archive was packed (HIGH): an
+  installed app patched in place, as 2025's wallet-patching npm packages did to Atomic and Exodus
+- an archive that stopped recording its files' hashes (MEDIUM): repacked by something else
+- windows newly opened with `nodeIntegration: true`, `contextIsolation: false`, `sandbox:
+  false` or `webSecurity: false` (MEDIUM): a page that can reach Node.js
 
 - on all of them: AI coding agents started with their permission checks off
   (`claude --dangerously-skip-permissions`, `gemini --yolo`, `q chat --trust-all-tools`: how
