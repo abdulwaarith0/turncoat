@@ -4,16 +4,18 @@
 Usage: python -I eval/harness_electron.py <pairs.json> <turncoat> <out.jsonl> [work dir]
 
 Each release archive (`.tar.gz`, `.tar.xz`, `.zip`, or a `.deb`'s data archive) is streamed from
-GitHub, checked against the SHA-256 GitHub records when it records one, and only the app's code is
-kept: `resources/app.asar` and its `app.asar.unpacked/` folder, or an unpacked `resources/app/`.
-Electron itself is never written to disk, and nothing is run. Rows already in the output are kept,
-so a stopped run picks up where it left off.
+GitHub, checked against the SHA-256 GitHub records when it records one, and only what turncoat
+reads is kept: the app's archives in `resources/` (with their `.unpacked/` folders) or an unpacked
+`resources/app/`, and what records the app's fuses and archive hashes (the executable beside
+`resources/`; in a macOS `.app`, `Info.plist` and `Electron Framework`). Nothing is run. Rows
+already in the output are kept, so a stopped run picks up where it left off.
 """
 
 import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -43,28 +45,67 @@ class Hashing(io.RawIOBase):
         return len(data)
 
 
-def keep(name):
-    """Where an archive member goes, relative to the app folder, or None to skip it."""
+MIB = 1 << 20
+
+
+def keep(name, size):
+    """Where an archive member goes, relative to the app folder, or None to skip it: the app's
+    archives (`resources/*.asar`, their `.unpacked/` folders, `resources/app/`), and what records
+    its fuses and archive hashes (the executable beside `resources/`; in a macOS `.app`,
+    `Info.plist` and `Electron Framework`)."""
     parts = [p for p in name.replace("\\", "/").split("/") if p not in ("", ".")]
-    if ".." in parts:
+    if ".." in parts or not parts:
         return None
+    for i, p in enumerate(parts):
+        if p.endswith(".app") and parts[i + 1:i + 2] == ["Contents"]:
+            app, rest = parts[i:i + 2], parts[i + 2:]
+            if rest == ["Info.plist"]:
+                return "/".join(app + rest)
+            if rest[:1] == ["Resources"] and len(rest) > 1 and code_folder(rest[1]):
+                return "/".join(app + rest)
+            if (rest[:2] == ["Frameworks", "Electron Framework.framework"]
+                    and rest[-1] == "Electron Framework" and "Versions" in rest):
+                return "/".join(app + rest)
+            return None
     for i, p in enumerate(parts):
         if p.lower() == "resources" and i + 1 < len(parts):
             rest = parts[i + 1:]
-            if rest[0] in ("app.asar", "app.asar.unpacked", "app"):
+            if code_folder(rest[0]):
                 return "/".join(["resources"] + rest)
+            return None
+    # A program beside `resources/`, large enough to be Electron: kept only if it starts as one
+    # (`write`), whatever its name (Mattermost's Linux one is `com.Mattermost.Desktop`).
+    if len(parts) <= 4 and size >= MIB:
+        return parts[-1]
     return None
+
+
+NATIVE = (b"\x7fELF", b"MZ", b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe", b"\xca\xfe\xba\xbe")
+
+
+def write(src, dest, rel):
+    """Copy an archive member to `rel` under `dest`; a program candidate (no folder) only if its
+    first bytes say it is one."""
+    head = src.read(4)
+    if "/" not in rel and not head.startswith(NATIVE):
+        return
+    path = os.path.join(dest, *rel.split("/"))
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb") as f:
+        f.write(head)
+        shutil.copyfileobj(src, f)
+
+
+def code_folder(name):
+    return name.endswith((".asar", ".asar.unpacked")) or name == "app"
 
 
 def extract_tar(stream, mode, dest):
     with tarfile.open(fileobj=stream, mode=mode) as t:
         for m in t:
-            rel = keep(m.name)
+            rel = keep(m.name, m.size)
             if rel and m.isreg():
-                path = os.path.join(dest, *rel.split("/"))
-                os.makedirs(os.path.dirname(path), exist_ok=True)
-                with open(path, "wb") as f:
-                    shutil.copyfileobj(t.extractfile(m), f)
+                write(t.extractfile(m), dest, rel)
 
 
 def extract_deb(stream, dest):
@@ -117,12 +158,12 @@ def fetch_app(asset, dest, work):
                 shutil.copyfileobj(buffered, f)
             with zipfile.ZipFile(tmp) as z:
                 for info in z.infolist():
-                    rel = keep(info.filename)
-                    if rel and not info.is_dir():
-                        path = os.path.join(dest, *rel.split("/"))
-                        os.makedirs(os.path.dirname(path), exist_ok=True)
-                        with z.open(info) as src, open(path, "wb") as f:
-                            shutil.copyfileobj(src, f)
+                    rel = keep(info.filename, info.file_size)
+                    # Links (macOS frameworks are full of them) are stored as files: skipped.
+                    link = (info.external_attr >> 16) & 0o170000 == 0o120000
+                    if rel and not info.is_dir() and not link:
+                        with z.open(info) as src:
+                            write(src, dest, rel)
             os.remove(tmp)
         elif name.endswith(".deb"):
             extract_deb(buffered, dest)
@@ -136,6 +177,59 @@ def fetch_app(asset, dest, work):
             raise RuntimeError(f"{name}: SHA-256 mismatch")
         return True
     return False
+
+
+SENTINEL = b"dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX"
+
+
+def find_app(root):
+    """The app's main archive and its `resources` folder, in an extracted release."""
+    for dirpath, dirnames, filenames in os.walk(root):
+        if "app.asar" in filenames:
+            return os.path.join(dirpath, "app.asar"), dirpath
+        if os.path.basename(dirpath) in ("resources", "Resources") and "app" in dirnames:
+            return None, dirpath
+    return None, None
+
+
+def coverage(root):
+    """What the release records, read here independently of turncoat: the fuse wire, the
+    archive hash the app records (Info.plist or a Windows executable) and whether it matches
+    the archive's index, and the app's other archives."""
+    asar, resources = find_app(root)
+    out = {"archives": sorted(n for n in os.listdir(resources) if n.endswith(".asar")) if resources else []}
+    header = None
+    if asar:
+        with open(asar, "rb") as f:
+            head = f.read(16)
+            n = int.from_bytes(head[12:16], "little")
+            header = hashlib.sha256(f.read(n)).hexdigest()
+    recorded = None
+    for dirpath, _, filenames in os.walk(root):
+        for name in filenames:
+            path = os.path.join(dirpath, name)
+            if name == "Info.plist":
+                text = open(path, encoding="utf-8", errors="replace").read()
+                m = re.search(r"<key>ElectronAsarIntegrity</key>.*?<key>Resources/app\.asar</key>.*?"
+                              r"<key>hash</key>\s*<string>([0-9a-fA-F]+)</string>", text, re.S)
+                if m:
+                    recorded = m.group(1).lower()
+            elif name.endswith((".asar", ".plist")) or "asar.unpacked" in dirpath:
+                continue
+            else:
+                data = open(path, "rb").read()
+                at = data.find(SENTINEL)
+                if at >= 0 and "fuses" not in out:
+                    length = data[at + len(SENTINEL) + 1]
+                    wire = data[at + len(SENTINEL) + 2:at + len(SENTINEL) + 2 + length]
+                    out["fuses"] = wire.decode("latin-1")
+                m = re.search(rb'\[\{"file":"resources\\\\app\.asar","alg":"[^"]+","value":"([0-9a-fA-F]+)"', data)
+                if m and recorded is None:
+                    recorded = m.group(1).decode().lower()
+    out["recorded_hash"] = recorded is not None
+    if recorded is not None and header is not None:
+        out["recorded_matches"] = recorded == header
+    return out
 
 
 def run(turncoat, args):
@@ -182,10 +276,11 @@ def main():
                 row["verified"] = all(verified)
                 sizes = {}
                 for side in ("old", "new"):
-                    asar = os.path.join(scratch, side, "resources", "app.asar")
-                    sizes[side] = os.path.getsize(asar) if os.path.exists(asar) else None
+                    asar, _ = find_app(os.path.join(scratch, side))
+                    sizes[side] = os.path.getsize(asar) if asar else None
+                    row[f"{side}_app"] = coverage(os.path.join(scratch, side))
                 row["asar_bytes"] = sizes
-                if not any(os.scandir(os.path.join(scratch, "new"))):
+                if find_app(os.path.join(scratch, "new")) == (None, None):
                     row["error"] = "no resources/app.asar or resources/app/ in the archive"
                 else:
                     row["diff"] = run(turncoat, ["diff", os.path.join(scratch, "old"),
