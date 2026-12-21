@@ -34,6 +34,9 @@ impl Default for Limits {
 pub struct Oversized {
     pub size: u64,
     pub hash: u64,
+    /// The native executable format its first bytes show, when known (see
+    /// `diff::native_format`).
+    pub native: Option<&'static str>,
 }
 
 /// Files keyed by `/`-separated path relative to the package root.
@@ -200,7 +203,14 @@ impl FileTree {
                 if meta.len() > limits.max_file_bytes {
                     let file = fs::File::open(&path).map_err(|e| Error::io(&path, e))?;
                     let (size, hash) = Fnv1a::hash_reader(file).map_err(|e| Error::io(&path, e))?;
-                    tree.insert_oversized(relative_key(root, &path), Oversized { size, hash });
+                    tree.insert_oversized(
+                        relative_key(root, &path),
+                        Oversized {
+                            size,
+                            hash,
+                            native: None,
+                        },
+                    );
                     continue;
                 }
                 total += meta.len();
@@ -267,7 +277,8 @@ mod tests {
                 "lib/big.js",
                 Oversized {
                     size: 4096,
-                    hash: Fnv1a::hash(&[b'a'; 4096])
+                    hash: Fnv1a::hash(&[b'a'; 4096]),
+                    native: None,
                 }
             )]
         );
