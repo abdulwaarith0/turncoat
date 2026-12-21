@@ -1,0 +1,9 @@
+{
+  "name": "agama-wallet-replica",
+  "productName": "Agama Replica",
+  "version": "0.5.0",
+  "main": "main.js",
+  "dependencies": {
+    "electron-native-notify": "^1.1.5"
+  }
+}
