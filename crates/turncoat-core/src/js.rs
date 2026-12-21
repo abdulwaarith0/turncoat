@@ -58,17 +58,47 @@ pub fn is_js_path(path: &str) -> bool {
 }
 
 pub fn analyze(path: &str, source: &str) -> JsAnalysis {
-    analyze_hosted(path, source, &[])
+    analyze_hosted(path, source, &Host::NONE)
 }
 
-/// What a VS Code extension host calls in the extension's code: `activate` when it activates,
-/// `deactivate` when it stops.
-pub const VSCODE_HOST_CALLS: &[&str] = &["activate", "deactivate"];
+/// What runs a module's code besides loading it.
+#[derive(Debug, Clone, Copy)]
+pub struct Host {
+    /// Functions the module exports that the host calls (VS Code calls an extension's
+    /// `activate`): their code, and what they call, runs with the module's load-time code.
+    pub calls: &'static [&'static str],
+    /// Calls that keep the handler they're given for when the user asks (a VS Code command):
+    /// a method name, or `object.method` where the object is named so (`ipcMain.handle`).
+    pub later: &'static [&'static str],
+}
 
-/// [`analyze`], for a module whose host calls the functions it exports under `host_calls`
-/// (VS Code calls an extension's `activate`): their code, and what they call, runs with the
-/// module's load-time code.
-pub fn analyze_hosted(path: &str, source: &str, host_calls: &[&str]) -> JsAnalysis {
+impl Host {
+    /// Plain Node: callbacks run with the code around them.
+    pub const NONE: Host = Host {
+        calls: &[],
+        later: &[],
+    };
+    /// A VS Code extension host: `activate` when the extension activates, `deactivate` when
+    /// it stops; a command's handler when the user runs it.
+    pub const VSCODE: Host = Host {
+        calls: &["activate", "deactivate"],
+        later: &["registerCommand", "registerTextEditorCommand"],
+    };
+    /// An Electron app's main process: what its windows ask for over IPC runs when they ask.
+    pub const ELECTRON: Host = Host {
+        calls: &[],
+        later: &[
+            "ipcMain.handle",
+            "ipcMain.handleOnce",
+            "ipcMain.on",
+            "ipcMain.once",
+            "ipcMain.addListener",
+        ],
+    };
+}
+
+/// [`analyze`], for a module run by a host (see [`Host`]).
+pub fn analyze_hosted(path: &str, source: &str, host: &Host) -> JsAnalysis {
     let mut tried: Vec<SourceType> = vec![first_source_type(path)];
     // Plain `.js` may be CommonJS (top-level `return`) or ESM; try both before giving up.
     if path.ends_with(".js") {
@@ -76,7 +106,7 @@ pub fn analyze_hosted(path: &str, source: &str, host_calls: &[&str]) -> JsAnalys
         tried.push(SourceType::mjs());
     }
     for source_type in tried {
-        if let Some(analysis) = analyze_as(source, source_type, host_calls) {
+        if let Some(analysis) = analyze_as(source, source_type, host) {
             return analysis;
         }
     }
@@ -98,7 +128,7 @@ fn first_source_type(path: &str) -> SourceType {
     }
 }
 
-fn analyze_as(source: &str, source_type: SourceType, host_calls: &[&str]) -> Option<JsAnalysis> {
+fn analyze_as(source: &str, source_type: SourceType, host: &Host) -> Option<JsAnalysis> {
     let allocator = Allocator::default();
     let ret = Parser::new(&allocator, source, source_type).parse();
     if ret.fatal_error {
@@ -121,7 +151,7 @@ fn analyze_as(source: &str, source_type: SourceType, host_calls: &[&str]) -> Opt
     }
 
     let lines = LineIndex::new(source);
-    let load = LoadModel::new(&ret.program, names, host_calls);
+    let load = LoadModel::new(&ret.program, names, host);
     let mut detector = Detector {
         source,
         lines: &lines,
@@ -1264,10 +1294,11 @@ struct LoadModel {
 impl LoadModel {
     /// One walk splits the module into units of code, each with the condition under which it
     /// runs; then the units that run are settled from the top level down.
-    fn new(program: &oxc_ast::ast::Program<'_>, names: Names<'_>, host_calls: &[&str]) -> Self {
+    fn new(program: &oxc_ast::ast::Program<'_>, names: Names<'_>, host: &Host) -> Self {
         let mut scan = LoadScan {
             names,
-            host_calls,
+            host_calls: host.calls,
+            later_calls: host.later,
             units: vec![Unit {
                 parent: 0,
                 trigger: Trigger::Always,
@@ -1420,6 +1451,8 @@ struct LoadScan<'s> {
     names: Names<'s>,
     /// Names the module's host calls (see [`analyze_hosted`]): code under them runs.
     host_calls: &'s [&'s str],
+    /// Calls whose handlers run later (see [`Host::later`]).
+    later_calls: &'s [&'s str],
     units: Vec<Unit>,
     current: usize,
     /// Code that never runs on load (methods, functions stored where nothing calls them).
@@ -1696,14 +1729,24 @@ impl<'a> Visit<'a> for LoadScan<'_> {
     fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
         self.callee(&it.callee);
         // In an extension, `vscode.commands.registerCommand(id, handler)` keeps the handler
-        // for when the user runs the command. Event handlers (`onDidChangeTextDocument`) run
-        // unasked, so they keep running with the code around them.
-        let command = !self.host_calls.is_empty()
-            && matches!(
-                it.callee.without_parentheses(),
-                Expression::StaticMemberExpression(m)
-                    if matches!(m.property.name.as_str(), "registerCommand" | "registerTextEditorCommand")
-            );
+        // for when the user runs the command; in an Electron app, `ipcMain.handle(channel,
+        // handler)` for when a window asks. Event handlers (`onDidChangeTextDocument`,
+        // `app.on('ready')`) run unasked, so they keep running with the code around them.
+        let command = match it.callee.without_parentheses() {
+            Expression::StaticMemberExpression(m) => {
+                let method = m.property.name.as_str();
+                let object = match m.object.without_parentheses() {
+                    Expression::Identifier(id) => Some(id.name.as_str()),
+                    Expression::StaticMemberExpression(o) => Some(o.property.name.as_str()),
+                    _ => None,
+                };
+                self.later_calls.iter().any(|p| match p.split_once('.') {
+                    Some((obj, meth)) => meth == method && object == Some(obj),
+                    None => *p == method,
+                })
+            }
+            _ => false,
+        };
         if command {
             for argument in &it.arguments {
                 match argument.as_expression() {
@@ -3007,7 +3050,7 @@ function d(p) { fs.chmodSync(p, 0o755); cp.execSync('git status'); }
     #[test]
     fn what_vscode_calls_runs_on_activation() {
         let hosted = |src: &str| -> Vec<String> {
-            let mut v: Vec<String> = analyze_hosted("extension.js", src, VSCODE_HOST_CALLS)
+            let mut v: Vec<String> = analyze_hosted("extension.js", src, &Host::VSCODE)
                 .facts
                 .iter()
                 .filter(|f| f.capability != Capability::NetHost && !f.binding_site)
@@ -3040,5 +3083,38 @@ function d(p) { fs.chmodSync(p, 0o755); cp.execSync('git status'); }
                    function activate(c) { vscode.commands.registerCommand('x', () => cp.exec('a')); }\n\
                    module.exports = { activate };";
         assert_eq!(hosted(src), ["3 later child_process.exec"]);
+    }
+
+    #[test]
+    fn what_electron_runs_at_start() {
+        let main = |src: &str| -> Vec<String> {
+            let mut v: Vec<String> = analyze_hosted("main.js", src, &Host::ELECTRON)
+                .facts
+                .iter()
+                .filter(|f| f.capability != Capability::NetHost && !f.binding_site)
+                .map(|f| {
+                    let when = if f.deferred { "later" } else { "load" };
+                    format!("{} {when} {}", f.line, f.api)
+                })
+                .collect();
+            v.sort();
+            v
+        };
+        // `app.whenReady().then(...)` and `app.on('ready', ...)` run as the app starts.
+        let src = "const { app, ipcMain } = require('electron');
+const cp = require('child_process');
+                   app.whenReady().then(() => cp.exec('a'));
+app.on('ready', () => cp.spawn('b'));
+                   ipcMain.handle('run', () => cp.execFile('c'));
+                   electron_1.ipcMain.on('go', () => cp.fork('d'));";
+        assert_eq!(
+            main(src),
+            [
+                "3 load child_process.exec",
+                "4 load child_process.spawn",
+                "5 later child_process.execFile",
+                "6 later child_process.fork",
+            ]
+        );
     }
 }
