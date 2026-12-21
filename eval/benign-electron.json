@@ -1,0 +1,682 @@
+[
+ {
+  "repo": "mattermost/desktop",
+  "old": {
+   "tag": "v6.4.2",
+   "name": "mattermost-desktop-6.4.2-linux-x64.tar.gz",
+   "url": "https://github.com/mattermost/desktop/releases/download/v6.4.2/mattermost-desktop-6.4.2-linux-x64.tar.gz",
+   "size": 126394269,
+   "sha256": "1828718399ecddeae773fc0aa3bc0cdacc91eea46767b3a9a498f1c605cc3cdb"
+  },
+  "new": {
+   "tag": "v6.4.3",
+   "name": "mattermost-desktop-6.4.3-linux-x64.tar.gz",
+   "url": "https://github.com/mattermost/desktop/releases/download/v6.4.3/mattermost-desktop-6.4.3-linux-x64.tar.gz",
+   "size": 126394025,
+   "sha256": "cf597056b4ee4fadb1493a08c371cf2b1e5a89c5e82c436dde03240aab741e7a"
+  }
+ },
+ {
+  "repo": "logseq/logseq",
+  "old": {
+   "tag": "2.0.3",
+   "name": "Logseq-linux-x86_64-2.0.3.zip",
+   "url": "https://github.com/logseq/logseq/releases/download/2.0.3/Logseq-linux-x86_64-2.0.3.zip",
+   "size": 185435081,
+   "sha256": "7ddcd94ab916101a6c5552c412a1868a1da5e4a296a0a4ae38280b8030136fc5"
+  },
+  "new": {
+   "tag": "2.0.4",
+   "name": "Logseq-linux-x86_64-2.0.4.zip",
+   "url": "https://github.com/logseq/logseq/releases/download/2.0.4/Logseq-linux-x86_64-2.0.4.zip",
+   "size": 185556632,
+   "sha256": "1d21cc4e15040813eb300f1e6be8a187561621a63fd7d9851b4e5763d145f39a"
+  }
+ },
+ {
+  "repo": "obsidianmd/obsidian-releases",
+  "old": {
+   "tag": "v1.15.0",
+   "name": "obsidian_1.15.0_amd64.deb",
+   "url": "https://github.com/obsidianmd/obsidian-releases/releases/download/v1.15.0/obsidian_1.15.0_amd64.deb",
+   "size": 107879792,
+   "sha256": "251805fdcb696af32129e8f5e8656f6688802fc38b169822175d23a74c5174b3"
+  },
+  "new": {
+   "tag": "v1.15.1",
+   "name": "obsidian_1.15.1_amd64.deb",
+   "url": "https://github.com/obsidianmd/obsidian-releases/releases/download/v1.15.1/obsidian_1.15.1_amd64.deb",
+   "size": 107976848,
+   "sha256": "f77b6dfc8c040214f2febad2b1b9b051b6a838a47b0f4fb90a31cfcb79b8fcec"
+  }
+ },
+ {
+  "repo": "Kong/insomnia",
+  "old": {
+   "tag": "core@13.4.0",
+   "name": "Insomnia.Core-13.4.0.tar.gz",
+   "url": "https://github.com/Kong/insomnia/releases/download/core%4013.4.0/Insomnia.Core-13.4.0.tar.gz",
+   "size": 641532406,
+   "sha256": "32adc8e57f0e2ad046869f84549244dd696fa00462d27570b35a34c7365d1f63"
+  },
+  "new": {
+   "tag": "core@13.5.0",
+   "name": "Insomnia.Core-13.5.0.tar.gz",
+   "url": "https://github.com/Kong/insomnia/releases/download/core%4013.5.0/Insomnia.Core-13.5.0.tar.gz",
+   "size": 666759470,
+   "sha256": "c6817a17873673dc089d4489b61dde302c5ce660b9c8685826aa213545ca6395"
+  }
+ },
+ {
+  "repo": "Eugeny/tabby",
+  "old": {
+   "tag": "v1.0.237",
+   "name": "tabby-1.0.237-linux-x64.tar.gz",
+   "url": "https://github.com/Eugeny/tabby/releases/download/v1.0.237/tabby-1.0.237-linux-x64.tar.gz",
+   "size": 159088261,
+   "sha256": "f99a85761846ca9cdcab9941d2942c73c1add2b7b464df0a57263ecdb83e87fa"
+  },
+  "new": {
+   "tag": "v1.0.238",
+   "name": "tabby-1.0.238-linux-x64.tar.gz",
+   "url": "https://github.com/Eugeny/tabby/releases/download/v1.0.238/tabby-1.0.238-linux-x64.tar.gz",
+   "size": 159098403,
+   "sha256": "36436de2c2f8651ebed4a222e759583d6fedf3f62904b13d7c9599a084859309"
+  }
+ },
+ {
+  "repo": "podman-desktop/podman-desktop",
+  "old": {
+   "tag": "v1.30.7",
+   "name": "podman-desktop-1.30.7-x64.tar.gz",
+   "url": "https://github.com/podman-desktop/podman-desktop/releases/download/v1.30.7/podman-desktop-1.30.7-x64.tar.gz",
+   "size": 159260266,
+   "sha256": "53e2e4659a891b728287c362f1e060b18e1114397d5a3824b35371a7c992e70c"
+  },
+  "new": {
+   "tag": "v1.31.0",
+   "name": "podman-desktop-1.31.0-x64.tar.gz",
+   "url": "https://github.com/podman-desktop/podman-desktop/releases/download/v1.31.0/podman-desktop-1.31.0-x64.tar.gz",
+   "size": 163622753,
+   "sha256": "9805871c4a5e4124b1bc0a7a7e411c2814214751a9dc7054d908add9ed405aa8"
+  }
+ },
+ {
+  "repo": "Heroic-Games-Launcher/HeroicGamesLauncher",
+  "old": {
+   "tag": "v2.22.3",
+   "name": "Heroic-2.22.3-linux-x64.tar.xz",
+   "url": "https://github.com/Heroic-Games-Launcher/HeroicGamesLauncher/releases/download/v2.22.3/Heroic-2.22.3-linux-x64.tar.xz",
+   "size": 113419672,
+   "sha256": "7382d719a5114c5f0761eea05cdb22f73f58fe98ec840d16b3d85a054d0d3efd"
+  },
+  "new": {
+   "tag": "v2.22.4",
+   "name": "Heroic-2.22.4-linux-x64.tar.xz",
+   "url": "https://github.com/Heroic-Games-Launcher/HeroicGamesLauncher/releases/download/v2.22.4/Heroic-2.22.4-linux-x64.tar.xz",
+   "size": 113294664,
+   "sha256": "81497c4e67d42905da5839a32be053c011eae35fb1fd5ec9441249b238d8f99b"
+  }
+ },
+ {
+  "repo": "balena-io/etcher",
+  "old": {
+   "tag": "v2.1.9",
+   "name": "balenaEtcher-linux-x64-2.1.9.zip",
+   "url": "https://github.com/balena-io/etcher/releases/download/v2.1.9/balenaEtcher-linux-x64-2.1.9.zip",
+   "size": 202150269,
+   "sha256": "21ac9eb72a3f4d737623f85fc5ddd4073febb08b40e601b8051e99634da4fb09"
+  },
+  "new": {
+   "tag": "v2.1.12",
+   "name": "Etcher-linux-x64-2.1.12.zip",
+   "url": "https://github.com/balena-io/etcher/releases/download/v2.1.12/Etcher-linux-x64-2.1.12.zip",
+   "size": 200080239,
+   "sha256": "6062c6e50e7716d602506fa0568557e2c66d97f839a0f0c80b7b1dc4891ad7db"
+  }
+ },
+ {
+  "repo": "webtorrent/webtorrent-desktop",
+  "old": {
+   "tag": "v0.23.0",
+   "name": "WebTorrent-v0.23.0-linux-x64.zip",
+   "url": "https://github.com/webtorrent/webtorrent-desktop/releases/download/v0.23.0/WebTorrent-v0.23.0-linux-x64.zip",
+   "size": 86715203,
+   "sha256": null
+  },
+  "new": {
+   "tag": "v0.24.0",
+   "name": "WebTorrent-v0.24.0-linux-x64.zip",
+   "url": "https://github.com/webtorrent/webtorrent-desktop/releases/download/v0.24.0/WebTorrent-v0.24.0-linux-x64.zip",
+   "size": 86530484,
+   "sha256": null
+  }
+ },
+ {
+  "repo": "marktext/marktext",
+  "old": {
+   "tag": "v0.23.0",
+   "name": "marktext-linux-0.23.0.tar.gz",
+   "url": "https://github.com/marktext/marktext/releases/download/v0.23.0/marktext-linux-0.23.0.tar.gz",
+   "size": 156197559,
+   "sha256": "ed377fe3a2c255212667a083a3e5e645633a5fd760ad7554c3f56785541b9214"
+  },
+  "new": {
+   "tag": "v0.24.0",
+   "name": "marktext-linux-0.24.0.tar.gz",
+   "url": "https://github.com/marktext/marktext/releases/download/v0.24.0/marktext-linux-0.24.0.tar.gz",
+   "size": 169045793,
+   "sha256": "58f64ca4557a12872405b62f8442d735689d1e388ea3207891fcac463646e7f7"
+  }
+ },
+ {
+  "repo": "ferdium/ferdium-app",
+  "old": {
+   "tag": "v7.2.2",
+   "name": "Ferdium-linux-7.2.2.tar.gz",
+   "url": "https://github.com/ferdium/ferdium-app/releases/download/v7.2.2/Ferdium-linux-7.2.2.tar.gz",
+   "size": 162948327,
+   "sha256": "9fc9b1f1036513b769c585ebac031002eb54122667ab093d80e74fae81e94d84"
+  },
+  "new": {
+   "tag": "v7.2.3",
+   "name": "Ferdium-linux-7.2.3.tar.gz",
+   "url": "https://github.com/ferdium/ferdium-app/releases/download/v7.2.3/Ferdium-linux-7.2.3.tar.gz",
+   "size": 162953377,
+   "sha256": "7c7d9cf4c6484ba63d09665ffc95a91134ca040423be0117709b58777abcc3d4"
+  }
+ },
+ {
+  "repo": "Automattic/simplenote-electron",
+  "old": {
+   "tag": "v2.27.1",
+   "name": "Simplenote-linux-2.27.1-x64.tar.gz",
+   "url": "https://github.com/Automattic/simplenote-electron/releases/download/v2.27.1/Simplenote-linux-2.27.1-x64.tar.gz",
+   "size": 138057988,
+   "sha256": "aa65e961105dbbd317ed2545549846f63097c9f8296736622e9350dee764a8fd"
+  },
+  "new": {
+   "tag": "v2.27.2",
+   "name": "Simplenote-linux-2.27.2-x64.tar.gz",
+   "url": "https://github.com/Automattic/simplenote-electron/releases/download/v2.27.2/Simplenote-linux-2.27.2-x64.tar.gz",
+   "size": 138185007,
+   "sha256": "8dc57eb741574904e45aac6d935d9a46bd3fd86f77b2a551808f5bde5def6748"
+  }
+ },
+ {
+  "repo": "johannesjo/super-productivity",
+  "old": {
+   "tag": "v20.3.2",
+   "name": "superProductivity-amd64.deb",
+   "url": "https://github.com/super-productivity/super-productivity/releases/download/v20.3.2/superProductivity-amd64.deb",
+   "size": 114965024,
+   "sha256": "f01cac8cca0a8bd4159bb1ed70c4df49a1c8c40de52c1afaf4f268e4fb9fdada"
+  },
+  "new": {
+   "tag": "v20.4.0",
+   "name": "superProductivity-amd64.deb",
+   "url": "https://github.com/super-productivity/super-productivity/releases/download/v20.4.0/superProductivity-amd64.deb",
+   "size": 114672868,
+   "sha256": "9c61c6eae916fcfd23cd1247d0f7a0a4a660ebd5b8ab9bf1e3712a41dd8a34c3"
+  }
+ },
+ {
+  "repo": "upscayl/upscayl",
+  "old": {
+   "tag": "v2.11.5",
+   "name": "upscayl-2.11.5-linux.zip",
+   "url": "https://github.com/upscayl/upscayl/releases/download/v2.11.5/upscayl-2.11.5-linux.zip",
+   "size": 270113487,
+   "sha256": null
+  },
+  "new": {
+   "tag": "v2.15.0",
+   "name": "upscayl-2.15.0-linux.zip",
+   "url": "https://github.com/upscayl/upscayl/releases/download/v2.15.0/upscayl-2.15.0-linux.zip",
+   "size": 304261506,
+   "sha256": null
+  }
+ },
+ {
+  "repo": "mockoon/mockoon",
+  "old": {
+   "tag": "v9.10.0",
+   "name": "mockoon-9.10.0.amd64.deb",
+   "url": "https://github.com/mockoon/mockoon/releases/download/v9.10.0/mockoon-9.10.0.amd64.deb",
+   "size": 107132820,
+   "sha256": "a7ab76e0f26672ffc891c332594337ef35bf1275123e4c49570413061325ddf4"
+  },
+  "new": {
+   "tag": "v9.11.0",
+   "name": "mockoon-9.11.0.amd64.deb",
+   "url": "https://github.com/mockoon/mockoon/releases/download/v9.11.0/mockoon-9.11.0.amd64.deb",
+   "size": 107500188,
+   "sha256": "4605e32615d090346dc8256d86d9a560947d2429a68a6e26be1f249da5948f27"
+  }
+ },
+ {
+  "repo": "usebruno/bruno",
+  "old": {
+   "tag": "v4.3.0",
+   "name": "bruno_4.3.0_amd64_linux.deb",
+   "url": "https://github.com/usebruno/bruno/releases/download/v4.3.0/bruno_4.3.0_amd64_linux.deb",
+   "size": 105317598,
+   "sha256": "45117e3cc3c221801d10c8984c8e796f11bdf16d28e3a51b35e976603d3c3a02"
+  },
+  "new": {
+   "tag": "v4.4.0",
+   "name": "bruno_4.4.0_amd64_linux.deb",
+   "url": "https://github.com/usebruno/bruno/releases/download/v4.4.0/bruno_4.4.0_amd64_linux.deb",
+   "size": 140592708,
+   "sha256": "5d9e05b4fd2c4ecfbf24fc4280622d4c3a17db22c5ab709eea8ab13db46cf2a0"
+  }
+ },
+ {
+  "repo": "TriliumNext/Notes",
+  "old": {
+   "tag": "v0.94.1",
+   "name": "TriliumNextNotes-v0.94.1-linux-x64.zip",
+   "url": "https://github.com/TriliumNext/Notes/releases/download/v0.94.1/TriliumNextNotes-v0.94.1-linux-x64.zip",
+   "size": 167008726,
+   "sha256": "aaae8772035937be29731618b9ffec118bf58746f8aa7797e92ab214ddfd0657"
+  },
+  "new": {
+   "tag": "v0.95.0",
+   "name": "TriliumNextNotes-v0.95.0-linux-x64.zip",
+   "url": "https://github.com/TriliumNext/Notes/releases/download/v0.95.0/TriliumNextNotes-v0.95.0-linux-x64.zip",
+   "size": 156666897,
+   "sha256": "81207c961b25339de3e2cf20a3b362eb26cdfe2a1c6251bbe986eeab43fbd3d3"
+  }
+ },
+ {
+  "repo": "beekeeper-studio/beekeeper-studio",
+  "old": {
+   "tag": "v6.3.4",
+   "name": "beekeeper-studio_6.3.4_amd64.deb",
+   "url": "https://github.com/beekeeper-studio/beekeeper-studio/releases/download/v6.3.4/beekeeper-studio_6.3.4_amd64.deb",
+   "size": 274664344,
+   "sha256": "5e9b71ab7b4b8d69bcbf62cd1e0fcae3360d68dfd8502ddae4603e72e7e957e9"
+  },
+  "new": {
+   "tag": "v6.3.5",
+   "name": "beekeeper-studio_6.3.5_amd64.deb",
+   "url": "https://github.com/beekeeper-studio/beekeeper-studio/releases/download/v6.3.5/beekeeper-studio_6.3.5_amd64.deb",
+   "size": 274664180,
+   "sha256": "0a936496c9efe57aca2360cdb2f620a6bbdfa7dd4e729ae125359ed549b8b897"
+  }
+ },
+ {
+  "repo": "hydralauncher/hydra",
+  "old": {
+   "tag": "v5.0.2",
+   "name": "Hydra-Neo-5.0.2-0439e44-amd64.deb",
+   "url": "https://github.com/hydralauncher/hydra/releases/download/v5.0.2/Hydra-Neo-5.0.2-0439e44-amd64.deb",
+   "size": 103425232,
+   "sha256": "ee5c4b872791c106308fa27e09f8dc6e0fd6eb971daa1628bd189baedc63ede5"
+  },
+  "new": {
+   "tag": "v5.0.3",
+   "name": "Hydra-Neo-5.0.3-7b6420b-amd64.deb",
+   "url": "https://github.com/hydralauncher/hydra/releases/download/v5.0.3/Hydra-Neo-5.0.3-7b6420b-amd64.deb",
+   "size": 103469060,
+   "sha256": "0ca898824d5a2c5bb4192f29607a79c9a5aafea3b4ae6c25bc2007b69507ce4c"
+  }
+ },
+ {
+  "repo": "Zettlr/Zettlr",
+  "old": {
+   "tag": "v4.11.0",
+   "name": "Zettlr-4.11.0-amd64.deb",
+   "url": "https://github.com/Zettlr/Zettlr/releases/download/v4.11.0/Zettlr-4.11.0-amd64.deb",
+   "size": 128466960,
+   "sha256": "52ade1012e395d7401ac8207f7a58244d8bed4ff2ed3fae2a370e0e9ce068cac"
+  },
+  "new": {
+   "tag": "v4.11.1",
+   "name": "Zettlr-4.11.1-amd64.deb",
+   "url": "https://github.com/Zettlr/Zettlr/releases/download/v4.11.1/Zettlr-4.11.1-amd64.deb",
+   "size": 128527732,
+   "sha256": "652744bc70b53436c80b538531a7d42daafb2c6107b2f526ea4dd56d26267789"
+  }
+ },
+ {
+  "repo": "vercel/hyper",
+  "old": {
+   "tag": "v3.4.0",
+   "name": "hyper_3.4.0_amd64.deb",
+   "url": "https://github.com/vercel/hyper/releases/download/v3.4.0/hyper_3.4.0_amd64.deb",
+   "size": 86458228,
+   "sha256": null
+  },
+  "new": {
+   "tag": "v3.4.1",
+   "name": "hyper_3.4.1_amd64.deb",
+   "url": "https://github.com/vercel/hyper/releases/download/v3.4.1/hyper_3.4.1_amd64.deb",
+   "size": 86450114,
+   "sha256": null
+  }
+ },
+ {
+  "repo": "shiftkey/desktop",
+  "old": {
+   "tag": "release-3.4.13-linux1",
+   "name": "GitHubDesktop-linux-amd64-3.4.13-linux1.deb",
+   "url": "https://github.com/shiftkey/desktop/releases/download/release-3.4.13-linux1/GitHubDesktop-linux-amd64-3.4.13-linux1.deb",
+   "size": 130450912,
+   "sha256": null
+  },
+  "new": {
+   "tag": "release-3.4.9-linux1",
+   "name": "GitHubDesktop-linux-amd64-3.4.9-linux1.deb",
+   "url": "https://github.com/shiftkey/desktop/releases/download/release-3.4.9-linux1/GitHubDesktop-linux-amd64-3.4.9-linux1.deb",
+   "size": 129806336,
+   "sha256": null
+  }
+ },
+ {
+  "repo": "RocketChat/Rocket.Chat.Electron",
+  "old": {
+   "tag": "4.19.5",
+   "name": "rocketchat-4.19.5-linux-x64.tar.gz",
+   "url": "https://github.com/RocketChat/Rocket.Chat.Electron/releases/download/4.19.5/rocketchat-4.19.5-linux-x64.tar.gz",
+   "size": 140891643,
+   "sha256": "91e6f4a5c1ac8be79ad1eba99c59813e49e3592aec1cf1a636f5e73ec02780a4"
+  },
+  "new": {
+   "tag": "4.20.0",
+   "name": "rocketchat-4.20.0-linux-x64.tar.gz",
+   "url": "https://github.com/RocketChat/Rocket.Chat.Electron/releases/download/4.20.0/rocketchat-4.20.0-linux-x64.tar.gz",
+   "size": 141208919,
+   "sha256": "b75badb2453ae7c960477aeaf79226c12946cd75237c36948a12a3717153319e"
+  }
+ },
+ {
+  "repo": "jitsi/jitsi-meet-electron",
+  "old": {
+   "tag": "v2026.12.0",
+   "name": "jitsi-meet-amd64.deb",
+   "url": "https://github.com/jitsi/jitsi-meet-electron/releases/download/v2026.12.0/jitsi-meet-amd64.deb",
+   "size": 102777700,
+   "sha256": "ac0b9323735c3463495852a28b67281cd5122203a5f10dd8e437eb8a2d606cfc"
+  },
+  "new": {
+   "tag": "v2026.12.1",
+   "name": "jitsi-meet-amd64.deb",
+   "url": "https://github.com/jitsi/jitsi-meet-electron/releases/download/v2026.12.1/jitsi-meet-amd64.deb",
+   "size": 102749968,
+   "sha256": "693b446050394859fa2adb74e9bcbd5a69b603415332db0fe58bfea3821dc077"
+  }
+ },
+ {
+  "repo": "notable/notable",
+  "old": {
+   "tag": "v1.8.3",
+   "name": "notable_1.8.3_amd64.deb",
+   "url": "https://github.com/notable/notable/releases/download/v1.8.3/notable_1.8.3_amd64.deb",
+   "size": 50748566,
+   "sha256": null
+  },
+  "new": {
+   "tag": "v1.8.4",
+   "name": "notable_1.8.4_amd64.deb",
+   "url": "https://github.com/notable/notable/releases/download/v1.8.4/notable_1.8.4_amd64.deb",
+   "size": 50730302,
+   "sha256": null
+  }
+ },
+ {
+  "repo": "anyproto/anytype-ts",
+  "old": {
+   "tag": "v0.57.14-beta",
+   "name": "anytype_0.57.14-beta_amd64.deb",
+   "url": "https://github.com/anyproto/anytype-ts/releases/download/v0.57.14-beta/anytype_0.57.14-beta_amd64.deb",
+   "size": 254893680,
+   "sha256": "fa2b8ee51b6d65502d30a2fb4c1db4cdfdc578cb6e0185e0148b79eb9d659312"
+  },
+  "new": {
+   "tag": "v0.58.0",
+   "name": "anytype_0.58.0_amd64.deb",
+   "url": "https://github.com/anyproto/anytype-ts/releases/download/v0.58.0/anytype_0.58.0_amd64.deb",
+   "size": 252012520,
+   "sha256": "c20fada05e60e9412dd474575ac3deb6483c6257b048ddda48efbb2ee2215bf4"
+  }
+ },
+ {
+  "repo": "CherryHQ/cherry-studio",
+  "old": {
+   "tag": "v2.2.8",
+   "name": "Cherry-Studio-2.2.8-linux-x64.deb",
+   "url": "https://github.com/CherryHQ/cherry-studio/releases/download/v2.2.8/Cherry-Studio-2.2.8-linux-x64.deb",
+   "size": 294334520,
+   "sha256": "cae6b4130c134d284c22d6c3d4c4fef5fb01c3e0f1b005e92020d486750f320e"
+  },
+  "new": {
+   "tag": "v2.2.9",
+   "name": "Cherry-Studio-2.2.9-linux-x64.deb",
+   "url": "https://github.com/CherryHQ/cherry-studio/releases/download/v2.2.9/Cherry-Studio-2.2.9-linux-x64.deb",
+   "size": 293912180,
+   "sha256": "379ef12585a36a806f7b5e628d58b79bb5c030e97abae072da265dc2b38193b5"
+  }
+ },
+ {
+  "repo": "freelensapp/freelens",
+  "old": {
+   "tag": "v2.0.0",
+   "name": "Freelens-2.0.0-linux-amd64.deb",
+   "url": "https://github.com/freelensapp/freelens/releases/download/v2.0.0/Freelens-2.0.0-linux-amd64.deb",
+   "size": 157433516,
+   "sha256": "fb8353131b2d6f0717fe4c397254993a2b8a980ffec2d41628e29240acf97fd5"
+  },
+  "new": {
+   "tag": "v2.1.0",
+   "name": "Freelens-2.1.0-linux-amd64.deb",
+   "url": "https://github.com/freelensapp/freelens/releases/download/v2.1.0/Freelens-2.1.0-linux-amd64.deb",
+   "size": 155590568,
+   "sha256": "821b32bb18eccd06a4b5a3a7f5d503e3ef4bd17e4b41e82317e5379efbac0baf"
+  }
+ },
+ {
+  "repo": "altair-graphql/altair",
+  "old": {
+   "tag": "v8.5.13",
+   "name": "altair_8.5.13_amd64_linux.deb",
+   "url": "https://github.com/altair-graphql/altair/releases/download/v8.5.13/altair_8.5.13_amd64_linux.deb",
+   "size": 138531456,
+   "sha256": "eefcca7e93af644c03d95890684ab8ef6d8521d35c08963d551503041e3686c4"
+  },
+  "new": {
+   "tag": "v8.5.15",
+   "name": "altair_8.5.15_amd64_linux.deb",
+   "url": "https://github.com/altair-graphql/altair/releases/download/v8.5.15/altair_8.5.15_amd64_linux.deb",
+   "size": 138575564,
+   "sha256": "313fcbfb2cb13ca3f82952a200e0f96b65323b13d72b70693daa4e32fc5c02d9"
+  }
+ },
+ {
+  "repo": "minbrowser/min",
+  "old": {
+   "tag": "v1.35.7",
+   "name": "min-1.35.7-amd64.deb",
+   "url": "https://github.com/minbrowser/min/releases/download/v1.35.7/min-1.35.7-amd64.deb",
+   "size": 93095934,
+   "sha256": "11741cb9606b68dc5f8371c335571e72726acefd5e8c327638e80e9f14ab737f"
+  },
+  "new": {
+   "tag": "v1.35.8",
+   "name": "min-1.35.8-amd64.deb",
+   "url": "https://github.com/minbrowser/min/releases/download/v1.35.8/min-1.35.8-amd64.deb",
+   "size": 95309214,
+   "sha256": "6791ba5dc8fd434f8693d9010faaa71fdab38bf1eef472820639dea0e6d05ddb"
+  }
+ },
+ {
+  "repo": "bitwarden/clients",
+  "old": {
+   "tag": "desktop-v2026.10.3",
+   "name": "Bitwarden-2026.10.3-amd64.deb",
+   "url": "https://github.com/bitwarden/clients/releases/download/desktop-v2026.10.3/Bitwarden-2026.10.3-amd64.deb",
+   "size": 163692756,
+   "sha256": "4b393534053de502b2a7b2e730a1774fa811352e10b5ecae67d1ba3a7301c89d"
+  },
+  "new": {
+   "tag": "desktop-v2026.10.4",
+   "name": "Bitwarden-2026.10.4-amd64.deb",
+   "url": "https://github.com/bitwarden/clients/releases/download/desktop-v2026.10.4/Bitwarden-2026.10.4-amd64.deb",
+   "size": 163692848,
+   "sha256": "a45a34a20a9d5becbb1c710851717583ad578597d10fbd2bd57fe597f7625f41"
+  }
+ },
+ {
+  "repo": "session-foundation/session-desktop",
+  "old": {
+   "tag": "v1.19.1",
+   "name": "session-desktop-linux-amd64-1.19.1.deb",
+   "url": "https://github.com/session-foundation/session-desktop/releases/download/v1.19.1/session-desktop-linux-amd64-1.19.1.deb",
+   "size": 133705680,
+   "sha256": "de4eace485b7809e6759b9848a3651d3f080dcca9ee1ef984c045b1b110f3219"
+  },
+  "new": {
+   "tag": "v1.19.2",
+   "name": "session-desktop-linux-amd64-1.19.2.deb",
+   "url": "https://github.com/session-foundation/session-desktop/releases/download/v1.19.2/session-desktop-linux-amd64-1.19.2.deb",
+   "size": 132295832,
+   "sha256": "324844989191ed709ae342b0e0027d25cc28f41ec209100785930dad98b4794a"
+  }
+ },
+ {
+  "repo": "electron/fiddle",
+  "old": {
+   "tag": "v0.38.0",
+   "name": "electron-fiddle_0.38.0_amd64.deb",
+   "url": "https://github.com/electron/fiddle/releases/download/v0.38.0/electron-fiddle_0.38.0_amd64.deb",
+   "size": 90970780,
+   "sha256": "814b6cd3da890a5dbf30686ab4c4737ff669a63927d204dfa253988648bdca94"
+  },
+  "new": {
+   "tag": "v0.39.0",
+   "name": "electron-fiddle_0.39.0_amd64.deb",
+   "url": "https://github.com/electron/fiddle/releases/download/v0.39.0/electron-fiddle_0.39.0_amd64.deb",
+   "size": 91155648,
+   "sha256": "dc79ea2ea29a1bd088ce0008d4d88af76e77e56b590bede3555e5f1cbeb4ba83"
+  }
+ },
+ {
+  "repo": "Foundry376/Mailspring",
+  "old": {
+   "tag": "1.26.2",
+   "name": "mailspring-1.26.2-amd64.deb",
+   "url": "https://github.com/Foundry376/Mailspring/releases/download/1.26.2/mailspring-1.26.2-amd64.deb",
+   "size": 145616706,
+   "sha256": "70ed33b703b900fc5790a57a10204c02e67979a6eb74f4bc422fcaa9252c5e2c"
+  },
+  "new": {
+   "tag": "2.0.2",
+   "name": "mailspring-2.0.2-amd64.deb",
+   "url": "https://github.com/Foundry376/Mailspring/releases/download/2.0.2/mailspring-2.0.2-amd64.deb",
+   "size": 201151566,
+   "sha256": "111fc5437de76f9abb9dd92530152294285a9917b50ba2ad72b06ab36ba32a36"
+  }
+ },
+ {
+  "repo": "lobehub/lobe-chat",
+  "old": {
+   "tag": "v2.3.9",
+   "name": "lobehub-desktop_2.3.9_amd64.deb",
+   "url": "https://github.com/lobehub/lobehub/releases/download/v2.3.9/lobehub-desktop_2.3.9_amd64.deb",
+   "size": 149979288,
+   "sha256": "db6aae83dd9f22b66ed8e3ca0407210716406dbf1c743282c747c42a9220b3ad"
+  },
+  "new": {
+   "tag": "v2.3.11",
+   "name": "lobehub-desktop_2.3.11_amd64.deb",
+   "url": "https://github.com/lobehub/lobehub/releases/download/v2.3.11/lobehub-desktop_2.3.11_amd64.deb",
+   "size": 153836828,
+   "sha256": "b0cee3e6f7045d315f385db0c2a87239f2de0ce3fe6a802a92ead97305381d09"
+  }
+ },
+ {
+  "repo": "keeweb/keeweb",
+  "old": {
+   "tag": "v1.18.6",
+   "name": "KeeWeb-1.18.6.linux.x64.zip",
+   "url": "https://github.com/keeweb/keeweb/releases/download/v1.18.6/KeeWeb-1.18.6.linux.x64.zip",
+   "size": 80139369,
+   "sha256": null
+  },
+  "new": {
+   "tag": "v1.18.7",
+   "name": "KeeWeb-1.18.7.linux.x64.zip",
+   "url": "https://github.com/keeweb/keeweb/releases/download/v1.18.7/KeeWeb-1.18.7.linux.x64.zip",
+   "size": 80141562,
+   "sha256": null
+  }
+ },
+ {
+  "repo": "th-ch/youtube-music",
+  "old": {
+   "tag": "v3.12.0",
+   "name": "youtube-music_3.12.0_amd64.deb",
+   "url": "https://github.com/pear-devs/pear-desktop/releases/download/v3.12.0/youtube-music_3.12.0_amd64.deb",
+   "size": 110902432,
+   "sha256": "cbf8996f565cbe01cd3a37cc9df0e52da3dcc3b889541117b512be7e4f2afde3"
+  },
+  "new": {
+   "tag": "v3.12.1",
+   "name": "youtube-music_3.12.1_amd64.deb",
+   "url": "https://github.com/pear-devs/pear-desktop/releases/download/v3.12.1/youtube-music_3.12.1_amd64.deb",
+   "size": 115439636,
+   "sha256": "be08b48dd9d43c8c468e06890dc84cce2950f93d38b4b854d5ccaf0e4127b2d6"
+  }
+ },
+ {
+  "repo": "ProtonMail/inbox-desktop",
+  "old": {
+   "tag": "1.0.5",
+   "name": "Proton.Mail.Beta-linux-x64-1.0.5.zip",
+   "url": "https://github.com/ProtonMail/inbox-desktop/releases/download/1.0.5/Proton.Mail.Beta-linux-x64-1.0.5.zip",
+   "size": 102770905,
+   "sha256": null
+  },
+  "new": {
+   "tag": "1.0.6",
+   "name": "Proton.Mail.Beta-linux-x64-1.0.6.zip",
+   "url": "https://github.com/ProtonMail/inbox-desktop/releases/download/1.0.6/Proton.Mail.Beta-linux-x64-1.0.6.zip",
+   "size": 102771486,
+   "sha256": null
+  }
+ },
+ {
+  "repo": "electerm/electerm",
+  "old": {
+   "tag": "v6.5.8",
+   "name": "electerm-6.5.8-linux-x64-legacy.tar.gz",
+   "url": "https://github.com/electerm/electerm/releases/download/v6.5.8/electerm-6.5.8-linux-x64-legacy.tar.gz",
+   "size": 91260188,
+   "sha256": "3cfd96b5e524f0c9306ae5a4ef451fb6629c22d52ba7945a2cfa61f2974a2c13"
+  },
+  "new": {
+   "tag": "v6.6.6",
+   "name": "electerm-6.6.6-linux-x64-legacy.tar.gz",
+   "url": "https://github.com/electerm/electerm/releases/download/v6.6.6/electerm-6.6.6-linux-x64-legacy.tar.gz",
+   "size": 91294562,
+   "sha256": "ba97d0dd7866fac7ad142bf5380d8ab453b1b114846bc75bda6d46f19a506156"
+  }
+ },
+ {
+  "repo": "zulip/zulip-desktop",
+  "old": {
+   "tag": "v5.14.2",
+   "name": "Zulip-5.14.2-x64.tar.xz",
+   "url": "https://github.com/zulip/zulip-desktop/releases/download/v5.14.2/Zulip-5.14.2-x64.tar.xz",
+   "size": 90769244,
+   "sha256": "0dfb27132b37c98601b8fe995968502f1d39d4a005d7bf5ad0d84dfd73aa313a"
+  },
+  "new": {
+   "tag": "v5.14.3",
+   "name": "Zulip-5.14.3-x64.tar.xz",
+   "url": "https://github.com/zulip/zulip-desktop/releases/download/v5.14.3/Zulip-5.14.3-x64.tar.xz",
+   "size": 90814828,
+   "sha256": "f1de30069d9aacd7a8e213c9c10e1e7f29b71331a6b601a5e9bd27e8a9e1d187"
+  }
+ }
+]
