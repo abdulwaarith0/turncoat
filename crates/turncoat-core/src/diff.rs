@@ -271,12 +271,13 @@ pub fn analyze_electron(
     tree: &FileTree,
     with_integrity: usize,
     integrity_mismatch: Vec<String>,
+    archives: &[String],
 ) -> Result<PackageAnalysis, Error> {
     let manifest_bytes = tree
         .get("package.json")
         .ok_or_else(|| Error::BadManifest("no package.json in the app".into()))?;
     let manifest = Manifest::parse(manifest_bytes)?;
-    let entries = electron::entry_tiers(manifest.main.as_deref(), tree);
+    let entries = electron::entry_tiers(manifest.main.as_deref(), tree, archives);
     let mut files = build_files(
         tree,
         entries,
@@ -303,6 +304,7 @@ pub fn analyze_electron(
         with_integrity,
         integrity_mismatch,
         weakened: electron::weakened(tree),
+        ..electron::App::default()
     };
     Ok(PackageAnalysis {
         id: PackageId {
@@ -1971,7 +1973,7 @@ pub fn npm_arrival_findings(
         .into_iter()
         .filter_map(|mut f| {
             // An app whose files changed after it was packed arrives that way.
-            if f.rule == "electron.integrity.mismatch" {
+            if f.rule == "electron.integrity.mismatch" || f.rule == "electron.integrity.header" {
                 return Some(f);
             }
             // An npm package that is also a plugin: its manifest's rules describe changes.
@@ -2323,6 +2325,67 @@ fn diff_electron_app(old: &PackageAnalysis, new: &PackageAnalysis, out: &mut Vec
             None,
             None,
         ));
+    }
+    // The hash of an archive's index the app records for Electron to check: an archive changed
+    // or repacked after the app was built no longer matches it, whatever its own index says.
+    let recorded_in = n.embedded_in.as_deref().unwrap_or("the app");
+    for (archive, recorded) in &n.embedded {
+        let Some(actual) = n.headers.get(archive) else {
+            continue;
+        };
+        let was_wrong = o
+            .embedded
+            .get(archive)
+            .zip(o.headers.get(archive))
+            .is_some_and(|(r, a)| r != a);
+        if !actual.eq_ignore_ascii_case(recorded) && !was_wrong {
+            out.push(electron_finding(
+                "electron.integrity.header",
+                Severity::High,
+                format!(
+                    "The archive no longer matches the hash recorded for it in {recorded_in}, which Electron checks: it was changed or repacked after the app was built"
+                ),
+                archive.clone(),
+                None,
+                None,
+                None,
+            ));
+        }
+    }
+    if !o.embedded.is_empty() && n.embedded.is_empty() && !n.fuses.is_empty() {
+        out.push(electron_finding(
+            "electron.integrity.dropped",
+            Severity::Medium,
+            format!(
+                "The app no longer records its archive's hash for Electron to check, as the old one did in {}",
+                o.embedded_in.as_deref().unwrap_or("executable")
+            ),
+            "app.asar".into(),
+            None,
+            None,
+            None,
+        ));
+    }
+    // Fuses: compared only when both executables were read.
+    if !o.fuses.is_empty() && !n.fuses.is_empty() {
+        let fuse_file = n.fuse_file.clone().unwrap_or_else(|| "executable".into());
+        for &(at, name, weak, does) in electron::FUSES {
+            let (Some(&was), Some(&now)) = (o.fuses.get(at), n.fuses.get(at)) else {
+                continue;
+            };
+            if now == weak && was != weak && was != b'r' {
+                let state = if weak == b'1' { "on" } else { "off" };
+                out.push(electron_finding(
+                    "electron.fuse.weakened",
+                    Severity::Medium,
+                    format!("The app's `{name}` fuse is now {state}: {does}"),
+                    fuse_file.clone(),
+                    None,
+                    None,
+                    None,
+                ));
+            }
+        }
     }
     for (key, (file, line, snippet)) in &n.weakened {
         if o.weakened.contains_key(key) {
