@@ -282,6 +282,9 @@ What it checks today (Electron apps: an `app.asar`, an app's folder or a release
   hashes), and Electron fuses turned the weak way (`RunAsNode`, `OnlyLoadAppFromAsar` off...,
   MEDIUM)
 - second archives the app loads (Obsidian's `obsidian.asar`), read with the first
+- Electron's V8 snapshot replaced while Electron's version stayed the same (HIGH,
+  CVE-2025-55305: code that runs before the app's, outside the archive's hashes); a snapshot
+  the app builds from its own code (`electron-link`) is LOW when it changes
 
 - on all of them: AI coding agents started with their permission checks off
   (`claude --dangerously-skip-permissions`, `gemini --yolo`, `q chat --trust-all-tools`: how
