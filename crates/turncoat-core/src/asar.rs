@@ -71,6 +71,11 @@ fn index_json<R: Read + Seek>(source: &mut R) -> Result<(Vec<u8>, usize), Error>
     Ok((json, header_size))
 }
 
+/// The SHA-256 of `bytes`, in hex.
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    hex(&Sha256::digest(bytes))
+}
+
 /// The SHA-256 of an `.asar`'s index, the hash Electron checks, read without its files.
 pub fn header_sha256<R: Read + Seek>(source: &mut R) -> Result<String, Error> {
     Ok(hex(&Sha256::digest(&index_json(source)?.0)))
