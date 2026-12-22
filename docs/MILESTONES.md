@@ -1487,9 +1487,66 @@ Files beside the archive are no longer compared against the index (cherry-studio
 - An app with no recorded hash (Linux, or built without it) and its fuses unchanged still shows
   a repack only through the code it changed.
 
+## v2: Electron on Windows, V8 snapshots (2026-12-22)
+
+### What was built
+
+- Electron's version, read from the user agent built into the program
+  (`Chrome/156.0.8078.159 Electron/45.8.2`), as the program is scanned for its fuses.
+- V8 snapshots: `v8_context_snapshot.bin`, `snapshot_blob.bin` and the like beside the program,
+  or in `Electron Framework`'s resources on macOS, are hashed (64 MiB each at most). A snapshot
+  holding the names `electron-link`'s loader leaves (`snapshotAuxiliaryData`, `snapshotResult`)
+  is one the app built from its own code.
+- Rules: `electron.snapshot.changed` (HIGH, `diff` only): Electron's snapshot changed or
+  appeared while the Electron version stayed the same (CVE-2025-55305: a rebuilt snapshot runs
+  code before the app's, outside the archive's hashes); `electron.snapshot.rebuilt` (LOW): a
+  snapshot the old release built itself changed. A new Electron brings new snapshots, and nothing
+  is said.
+- The harness has a Windows mode (`electron_pairs.py ... win`, `eval/benign-electron-win.json`):
+  an x64 `.zip` or a Squirrel `-full.nupkg`; it records each release's platform, Electron version
+  and snapshot hashes. `electron_pairs.py` uses `GITHUB_TOKEN` when set.
+
+### Checks
+
+- Fixtures: a snapshot replaced under the same Electron (HIGH, on Linux and in a macOS
+  framework), the same change with Electron upgraded (nothing MEDIUM), a snapshot the app builds
+  itself rebuilt (LOW), and Electron's own snapshot replaced by one built that way (HIGH). Unit
+  tests for the version reader.
+- Real files: the official Electron 45.8.2 program with one byte of `v8_context_snapshot.bin`
+  changed gives HIGH, unchanged nothing; Hyper's real 3.4.0 and 3.4.1 snapshots beside it give
+  LOW twice, and stock snapshots replaced by Hyper's give HIGH twice.
+- A real Windows release, altered: electron/fiddle 0.39.0 with one character of the hash in
+  `electron-fiddle.exe` changed gives HIGH `electron.integrity.header` "in electron-fiddle.exe".
+
+### Evals
+
+- Windows (`RESULTS-electron-win.md`, 17 of 18 read): `diff` 0 HIGH, `inspect` 0 HIGH (the two
+  apps HIGH elsewhere ship only `.exe` builds). 11 of 17 record the hash of `app.asar` in their
+  `.exe`, all 11 match it; fuse wires in 15 of 17, none weakened.
+- Linux and macOS, rerun: the same results as before but for Hyper. The Electron version was
+  read from every program (37, 24 and 17). In every pair that keeps its Electron (25, 18 and 9),
+  the snapshots are the same in both releases, except Hyper's; apps on the same Electron ship
+  the same snapshots.
+- The first run gave one false HIGH: Hyper 3.4.0 to 3.4.1 on Linux and macOS, both on Electron
+  20.3.6. Hyper builds its snapshot from its libraries with `electron-link`, so it changes every
+  release. Hence `electron.snapshot.rebuilt`; the two pairs were rerun and give LOW. The other
+  rows ran before that change. It adds only a LOW, for a snapshot the old release built itself,
+  so it can't raise any of them to MEDIUM or HIGH.
+- The machine ran short of memory during the Windows run, and the job was stopped after 12
+  pairs; the last 6 were run one at a time.
+
+### Limits
+
+- `inspect` alone can't judge a snapshot: there is nothing to compare it with.
+- A snapshot the app builds some other way than with `electron-link` changes with each release
+  and is reported HIGH.
+- turncoat doesn't read inside a snapshot: a rebuilt one is LOW whatever changed in it.
+- Windows builds published only as `.exe` (NSIS installers, portable programs) or other 7-Zip
+  archives aren't in the eval; turncoat reads an installed app's folder, not the installer.
+
 ## Next
 
-- Electron, continued: Windows releases in the eval; V8 snapshots.
+- Electron, continued: Windows `.exe` builds in the eval (most apps publish only those).
 - First-release malware: 148 misses left (8.2%); most show nothing at any severity (no
   network, process or `exec` call at all: partial samples), the rest are call-time code that
   isn't a strong signal.
