@@ -63,8 +63,9 @@ def keep(name, size):
                 return "/".join(app + rest)
             if rest[:1] == ["Resources"] and len(rest) > 1 and code_folder(rest[1]):
                 return "/".join(app + rest)
-            if (rest[:2] == ["Frameworks", "Electron Framework.framework"]
-                    and rest[-1] == "Electron Framework" and "Versions" in rest):
+            if (rest[:2] == ["Frameworks", "Electron Framework.framework"] and "Versions" in rest
+                    and (rest[-1] == "Electron Framework"
+                         or rest[-2] == "Resources" and snapshot(rest[-1]))):
                 return "/".join(app + rest)
             return None
     for i, p in enumerate(parts):
@@ -73,6 +74,9 @@ def keep(name, size):
             if code_folder(rest[0]):
                 return "/".join(["resources"] + rest)
             return None
+    # Electron's V8 snapshots, beside its program.
+    if len(parts) <= 4 and snapshot(parts[-1]):
+        return parts[-1]
     # A program beside `resources/`, large enough to be Electron: kept only if it starts as one
     # (`write`), whatever its name (Mattermost's Linux one is `com.Mattermost.Desktop`).
     if len(parts) <= 4 and size >= MIB:
@@ -87,13 +91,17 @@ def write(src, dest, rel):
     """Copy an archive member to `rel` under `dest`; a program candidate (no folder) only if its
     first bytes say it is one."""
     head = src.read(4)
-    if "/" not in rel and not head.startswith(NATIVE):
+    if "/" not in rel and not snapshot(rel) and not head.startswith(NATIVE):
         return
     path = os.path.join(dest, *rel.split("/"))
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "wb") as f:
         f.write(head)
         shutil.copyfileobj(src, f)
+
+
+def snapshot(name):
+    return name.endswith(".bin") and "snapshot" in name
 
 
 def code_folder(name):
@@ -152,7 +160,7 @@ def fetch_app(asset, dest, work):
     with urllib.request.urlopen(req, timeout=600) as resp:
         stream = Hashing(resp)
         buffered = io.BufferedReader(stream, 1 << 20)
-        if name.endswith(".zip"):
+        if name.endswith((".zip", ".nupkg")):
             tmp = os.path.join(work, "_download.zip")
             with open(tmp, "wb") as f:
                 shutil.copyfileobj(buffered, f)
@@ -214,11 +222,16 @@ def coverage(root):
                               r"<key>hash</key>\s*<string>([0-9a-fA-F]+)</string>", text, re.S)
                 if m:
                     recorded = m.group(1).lower()
+            elif snapshot(name):
+                out.setdefault("snapshots", {})[name] = hashlib.sha256(open(path, "rb").read()).hexdigest()
             elif name.endswith((".asar", ".plist")) or "asar.unpacked" in dirpath:
                 continue
             else:
                 data = open(path, "rb").read()
                 at = data.find(SENTINEL)
+                v = re.search(rb"Chrome/[\d.]+ Electron/([0-9][0-9A-Za-z.-]*)\x00", data)
+                if v and "electron" not in out:
+                    out["electron"] = v.group(1).decode()
                 if at >= 0 and "fuses" not in out:
                     length = data[at + len(SENTINEL) + 1]
                     wire = data[at + len(SENTINEL) + 2:at + len(SENTINEL) + 2 + length]
@@ -227,6 +240,10 @@ def coverage(root):
                 if m and recorded is None:
                     recorded = m.group(1).decode().lower()
     out["recorded_hash"] = recorded is not None
+    # Which build this turned out to be, whatever its name said.
+    kept = [n for _, _, names in os.walk(root) for n in names]
+    out["platform"] = ("mac" if "Info.plist" in kept else
+                       "windows" if any(n.lower().endswith(".exe") for n in kept) else "linux")
     if recorded is not None and header is not None:
         out["recorded_matches"] = recorded == header
     return out
