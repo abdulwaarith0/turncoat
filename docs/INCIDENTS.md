@@ -460,7 +460,7 @@ mismatch at HIGH.
 Repacked with `@electron/asar` itself, every file's hash is recomputed and the archive agrees with
 itself. Most macOS apps also record the hash of the archive's index in `Info.plist` (22 of the
 24 in turncoat's macOS eval), and a Windows app built by Electron Forge or Packager records it in
-its executable. Given the app, turncoat compares them:
+its executable (11 of the 17 in its Windows eval). Given the app, turncoat compares them:
 
 ```
 desktop-wallet-replica 25.13.3 -> 25.13.3   HIGH
@@ -470,6 +470,29 @@ desktop-wallet-replica 25.13.3 -> 25.13.3   HIGH
   HIGH      + [T2] Code now sends data to a hardcoded host (sync-relay.invalid)
             dist/renderer/vendor.js:9
 ```
+
+### A replaced V8 snapshot (CVE-2025-55305)
+
+Not an incident in the wild: a technique published in 2025. Electron loads V8 snapshots
+(`v8_context_snapshot.bin`, `snapshot_blob.bin`) to set up JavaScript before any of the app's
+code runs, and neither the archive's file hashes nor the hash the app records cover them. A
+snapshot rebuilt to redefine a built-in function runs its code in an app whose archive checks
+out. Snapshots ship with Electron and are the same in every app built from the same version, so
+turncoat compares them when the Electron version, read from the program, stays the same. The
+official Electron 45.8.2 program beside a wallet replica's archive, with one byte of its snapshot
+changed and nothing else:
+
+```
+desktop-wallet-replica 25.13.3 -> 25.13.3   HIGH
+
+  HIGH      + Electron's V8 snapshot changed while Electron stayed at 45.8.2: it sets up JavaScript before any of the app's code runs, and the archive's hashes don't cover it
+            v8_context_snapshot.bin
+
+  1 new behavior, 0 removed. Files: 0 added, 0 changed, 0 removed.
+```
+
+An app that builds its own snapshot from its code (Hyper, with `electron-link`) changes it with
+every release; that is LOW `electron.snapshot.rebuilt`.
 
 ### Window settings that hand pages Node.js
 
