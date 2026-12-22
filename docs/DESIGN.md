@@ -224,6 +224,20 @@ A macOS universal app's `app.asar` only loads `app-x64.asar` or `app-arm64.asar`
 `app-x64.asar` (or `app-arm64.asar` alone), and the others are checked against their recorded
 hashes.
 
+Electron's V8 snapshots (`v8_context_snapshot.bin`, `snapshot_blob.bin`; on macOS in `Electron
+Framework`'s resources) set up JavaScript before any of the app's code runs, and no archive hash
+covers them (CVE-2025-55305: a replaced snapshot runs its code in an app whose archive checks
+out). They ship with Electron, so `electron.snapshot.changed` (HIGH, `diff` only) reports a
+snapshot that changed or appeared while the Electron version stayed the same. The version is read
+from the user agent built into the program (`Chrome/... Electron/45.8.2`). A new Electron brings
+new snapshots, and nothing is said. Electron's own snapshots are the same in every app built from
+the same Electron for the same system, so this holds. A few apps build their own snapshot from
+their code with `electron-link` to start faster (Hyper does), and it changes with each release. The
+names `electron-link`'s loader leaves in the snapshot (`snapshotAuxiliaryData`, `snapshotResult`)
+mark one; when the old snapshot was the app's own, a change is `electron.snapshot.rebuilt` (LOW),
+since turncoat doesn't read inside a snapshot. Electron's own snapshot replaced by one built that
+way is still HIGH: the old one decides.
+
 `inspect` reads an app as an established package: what it does as it starts is what it is for, so
 only an attack's shape (a drop box, code fetched and run, hidden code, a file changed after
 packing) is HIGH.
