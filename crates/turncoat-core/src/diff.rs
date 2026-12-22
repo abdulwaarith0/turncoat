@@ -2387,6 +2387,44 @@ fn diff_electron_app(old: &PackageAnalysis, new: &PackageAnalysis, out: &mut Vec
             }
         }
     }
+    // V8 snapshots set up JavaScript before any of the app's code runs, and no archive hash
+    // covers them (CVE-2025-55305). Electron's own ship with Electron: one that changes while
+    // Electron doesn't was replaced. One the app builds from its own code changes with the app.
+    let same_electron = o.electron_version.is_some() && o.electron_version == n.electron_version;
+    for (name, hash) in &n.snapshots {
+        if o.snapshots.get(name) == Some(hash) {
+            continue;
+        }
+        if o.app_snapshots.contains(name) {
+            out.push(electron_finding(
+                "electron.snapshot.rebuilt",
+                Severity::Low,
+                "The V8 snapshot the app builds from its own code (electron-link) changed: it runs before the rest of the app, the archive's hashes don't cover it, and turncoat doesn't read inside it".to_string(),
+                name.clone(),
+                None,
+                None,
+                None,
+            ));
+        } else if same_electron {
+            let how = if o.snapshots.contains_key(name) {
+                "changed"
+            } else {
+                "appeared"
+            };
+            let now = n.electron_version.as_deref().unwrap_or_default();
+            out.push(electron_finding(
+                "electron.snapshot.changed",
+                Severity::High,
+                format!(
+                    "Electron's V8 snapshot {how} while Electron stayed at {now}: it sets up JavaScript before any of the app's code runs, and the archive's hashes don't cover it"
+                ),
+                name.clone(),
+                None,
+                None,
+                None,
+            ));
+        }
+    }
     for (key, (file, line, snippet)) in &n.weakened {
         if o.weakened.contains_key(key) {
             continue;
