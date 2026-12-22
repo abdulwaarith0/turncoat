@@ -1,0 +1,308 @@
+[
+ {
+  "repo": "mattermost/desktop",
+  "old": {
+   "tag": "v6.4.2",
+   "name": "mattermost-desktop-6.4.2-win-x64.zip",
+   "url": "https://github.com/mattermost/desktop/releases/download/v6.4.2/mattermost-desktop-6.4.2-win-x64.zip",
+   "size": 159402958,
+   "sha256": "1ecf7c4d2ab52645a3799e118b3803da06d2d4dc691f2a92720cef5bbbe5287c"
+  },
+  "new": {
+   "tag": "v6.4.3",
+   "name": "mattermost-desktop-6.4.3-win-x64.zip",
+   "url": "https://github.com/mattermost/desktop/releases/download/v6.4.3/mattermost-desktop-6.4.3-win-x64.zip",
+   "size": 159402871,
+   "sha256": "fd0fdda703c70723d9e209ca26c05ac75573e19984e3c8b91d08f7a6eea7930d"
+  }
+ },
+ {
+  "repo": "logseq/logseq",
+  "old": {
+   "tag": "2.0.3",
+   "name": "Logseq-win-x64-2.0.3.zip",
+   "url": "https://github.com/logseq/logseq/releases/download/2.0.3/Logseq-win-x64-2.0.3.zip",
+   "size": 201292485,
+   "sha256": "52448cfb508d8a1fe393437485744c398420cb21631782ec3599afd57936861a"
+  },
+  "new": {
+   "tag": "2.0.4",
+   "name": "Logseq-win-x64-2.0.4.zip",
+   "url": "https://github.com/logseq/logseq/releases/download/2.0.4/Logseq-win-x64-2.0.4.zip",
+   "size": 201414794,
+   "sha256": "13fc81b1f1f298a9135d67c19ca30431b88e26b88ca8becadb1bceaafcbe39d2"
+  }
+ },
+ {
+  "repo": "Kong/insomnia",
+  "old": {
+   "tag": "core@13.4.0",
+   "name": "insomnia-13.4.0-full.nupkg",
+   "url": "https://github.com/Kong/insomnia/releases/download/core%4013.4.0/insomnia-13.4.0-full.nupkg",
+   "size": 650681541,
+   "sha256": "742b17d363ddbbc4b61f0f52db2a2f192abd59e66d05267584e650069a64af8b"
+  },
+  "new": {
+   "tag": "core@13.5.0",
+   "name": "insomnia-13.5.0-full.nupkg",
+   "url": "https://github.com/Kong/insomnia/releases/download/core%4013.5.0/insomnia-13.5.0-full.nupkg",
+   "size": 676283722,
+   "sha256": "481179748aa40c813fc659c270e2f74775f0aea5e70bef7edcf6f847805e39c0"
+  }
+ },
+ {
+  "repo": "Eugeny/tabby",
+  "old": {
+   "tag": "v1.0.237",
+   "name": "tabby-1.0.237-portable-x64.zip",
+   "url": "https://github.com/Eugeny/tabby/releases/download/v1.0.237/tabby-1.0.237-portable-x64.zip",
+   "size": 185873267,
+   "sha256": "ee8c2a8c58412da5f2dd08edfcc0a52ff69446e484390aa602d0414c2cc86a6f"
+  },
+  "new": {
+   "tag": "v1.0.238",
+   "name": "tabby-1.0.238-portable-x64.zip",
+   "url": "https://github.com/Eugeny/tabby/releases/download/v1.0.238/tabby-1.0.238-portable-x64.zip",
+   "size": 185884613,
+   "sha256": "56de045fbb5a74d586903367d3f7227276d538281b0068d8132de3318cdd5019"
+  }
+ },
+ {
+  "repo": "balena-io/etcher",
+  "old": {
+   "tag": "v2.1.9",
+   "name": "balenaEtcher-win32-x64-2.1.9.zip",
+   "url": "https://github.com/balena-io/etcher/releases/download/v2.1.9/balenaEtcher-win32-x64-2.1.9.zip",
+   "size": 284199765,
+   "sha256": "b87cf10ea10efe03346a057d4a549cc0e57874618fd4ebc030b4de8d97c4b94b"
+  },
+  "new": {
+   "tag": "v2.1.12",
+   "name": "Etcher-win32-x64-2.1.12.zip",
+   "url": "https://github.com/balena-io/etcher/releases/download/v2.1.12/Etcher-win32-x64-2.1.12.zip",
+   "size": 284059842,
+   "sha256": "97c7f1b4cd1892d804e6e12cc833d35f1fddce114459ae3cf652e80461621738"
+  }
+ },
+ {
+  "repo": "webtorrent/webtorrent-desktop",
+  "old": {
+   "tag": "v0.23.0",
+   "name": "WebTorrent-v0.23.0-win.zip",
+   "url": "https://github.com/webtorrent/webtorrent-desktop/releases/download/v0.23.0/WebTorrent-v0.23.0-win.zip",
+   "size": 88809595,
+   "sha256": null
+  },
+  "new": {
+   "tag": "v0.24.0",
+   "name": "WebTorrent-v0.24.0-win.zip",
+   "url": "https://github.com/webtorrent/webtorrent-desktop/releases/download/v0.24.0/WebTorrent-v0.24.0-win.zip",
+   "size": 88755846,
+   "sha256": null
+  }
+ },
+ {
+  "repo": "marktext/marktext",
+  "old": {
+   "tag": "v0.23.0",
+   "name": "marktext-win-x64-0.23.0.zip",
+   "url": "https://github.com/marktext/marktext/releases/download/v0.23.0/marktext-win-x64-0.23.0.zip",
+   "size": 181482586,
+   "sha256": "10ff69f91303f1009e7bdb1f490a4b30d716804ebc95b9e98c12b0c84cffa16f"
+  },
+  "new": {
+   "tag": "v0.24.0",
+   "name": "marktext-win-x64-0.24.0.zip",
+   "url": "https://github.com/marktext/marktext/releases/download/v0.24.0/marktext-win-x64-0.24.0.zip",
+   "size": 196080195,
+   "sha256": "5128a043c6b450795e49804c18682c02b441f08cbc80fa9a46674a92aeda470d"
+  }
+ },
+ {
+  "repo": "upscayl/upscayl",
+  "old": {
+   "tag": "v2.11.5",
+   "name": "upscayl-2.11.5-win.zip",
+   "url": "https://github.com/upscayl/upscayl/releases/download/v2.11.5/upscayl-2.11.5-win.zip",
+   "size": 266427610,
+   "sha256": null
+  },
+  "new": {
+   "tag": "v2.15.0",
+   "name": "upscayl-2.15.0-win.zip",
+   "url": "https://github.com/upscayl/upscayl/releases/download/v2.15.0/upscayl-2.15.0-win.zip",
+   "size": 304247780,
+   "sha256": null
+  }
+ },
+ {
+  "repo": "usebruno/bruno",
+  "old": {
+   "tag": "v4.3.0",
+   "name": "bruno_4.3.0_x64_win.zip",
+   "url": "https://github.com/usebruno/bruno/releases/download/v4.3.0/bruno_4.3.0_x64_win.zip",
+   "size": 185171111,
+   "sha256": "d00a649e0120168f26b630aa3253c36f2fdc9a84b1a13ff6fd96abc48f7be3f0"
+  },
+  "new": {
+   "tag": "v4.4.0",
+   "name": "bruno_4.4.0_x64_win.zip",
+   "url": "https://github.com/usebruno/bruno/releases/download/v4.4.0/bruno_4.4.0_x64_win.zip",
+   "size": 214580475,
+   "sha256": "6a81d51c8fe9f3d2bbb63febff95d93871b48b2340d0f73c65f162522a522821"
+  }
+ },
+ {
+  "repo": "TriliumNext/Notes",
+  "old": {
+   "tag": "v0.94.1",
+   "name": "TriliumNextNotes-v0.94.1-windows-x64.zip",
+   "url": "https://github.com/TriliumNext/Notes/releases/download/v0.94.1/TriliumNextNotes-v0.94.1-windows-x64.zip",
+   "size": 186808272,
+   "sha256": "a5786283b71088c5a7c765077a3107769875c7bc8a9b4bf79cc6632ebade936f"
+  },
+  "new": {
+   "tag": "v0.95.0",
+   "name": "TriliumNextNotes-v0.95.0-windows-x64.zip",
+   "url": "https://github.com/TriliumNext/Notes/releases/download/v0.95.0/TriliumNextNotes-v0.95.0-windows-x64.zip",
+   "size": 176423136,
+   "sha256": "f165d591c935c52ed13d6cdd47dcd911bb4caf934d0518237640a050d8d2ea54"
+  }
+ },
+ {
+  "repo": "hydralauncher/hydra",
+  "old": {
+   "tag": "v5.0.2",
+   "name": "Hydra-Neo-5.0.2-0439e44-windows-x64.zip",
+   "url": "https://github.com/hydralauncher/hydra/releases/download/v5.0.2/Hydra-Neo-5.0.2-0439e44-windows-x64.zip",
+   "size": 124941154,
+   "sha256": "0a0726c4f6bc2209f9978a7134638d42e471462e1432199332dc2529abbdb7be"
+  },
+  "new": {
+   "tag": "v5.0.3",
+   "name": "Hydra-Neo-5.0.3-7b6420b-windows-x64.zip",
+   "url": "https://github.com/hydralauncher/hydra/releases/download/v5.0.3/Hydra-Neo-5.0.3-7b6420b-windows-x64.zip",
+   "size": 125139235,
+   "sha256": "ff366f8570adef81b3486aae6cbd5c00a688df99b969fbdebbcf5460be0ebbf5"
+  }
+ },
+ {
+  "repo": "notable/notable",
+  "old": {
+   "tag": "v1.8.3",
+   "name": "Notable-1.8.3-win.zip",
+   "url": "https://github.com/notable/notable/releases/download/v1.8.3/Notable-1.8.3-win.zip",
+   "size": 62893786,
+   "sha256": null
+  },
+  "new": {
+   "tag": "v1.8.4",
+   "name": "Notable-1.8.4-win.zip",
+   "url": "https://github.com/notable/notable/releases/download/v1.8.4/Notable-1.8.4-win.zip",
+   "size": 62881898,
+   "sha256": null
+  }
+ },
+ {
+  "repo": "agalwood/Motrix",
+  "old": {
+   "tag": "v2.6.1",
+   "name": "Motrix-2.6.1-win.zip",
+   "url": "https://github.com/agalwood/Motrix/releases/download/v2.6.1/Motrix-2.6.1-win.zip",
+   "size": 167916784,
+   "sha256": "74a69e2b2f7242c74acaea09595978ce4557dceec318bf0cd759b11a78636c45"
+  },
+  "new": {
+   "tag": "v2.7.1",
+   "name": "Motrix-2.7.1-win.zip",
+   "url": "https://github.com/agalwood/Motrix/releases/download/v2.7.1/Motrix-2.7.1-win.zip",
+   "size": 167986653,
+   "sha256": "e6eec4ad7f6158df30a142496fde4af83922c0707447f2b060e5d82fe722ad3f"
+  }
+ },
+ {
+  "repo": "minbrowser/min",
+  "old": {
+   "tag": "v1.35.7",
+   "name": "Min-v1.35.7-windows.zip",
+   "url": "https://github.com/minbrowser/min/releases/download/v1.35.7/Min-v1.35.7-windows.zip",
+   "size": 162454550,
+   "sha256": "6659766134e4d45bd75ac385390b02cea8284a58b37a9f60af2e193a9e04b3d5"
+  },
+  "new": {
+   "tag": "v1.35.8",
+   "name": "Min-v1.35.8-windows.zip",
+   "url": "https://github.com/minbrowser/min/releases/download/v1.35.8/Min-v1.35.8-windows.zip",
+   "size": 170610452,
+   "sha256": "9964b1832ec4a3cea08cea16073f02a15e4c206f18cdea053bbcfa28d375be22"
+  }
+ },
+ {
+  "repo": "electron/fiddle",
+  "old": {
+   "tag": "v0.38.0",
+   "name": "electron-fiddle-0.38.0-full.nupkg",
+   "url": "https://github.com/electron/fiddle/releases/download/v0.38.0/electron-fiddle-0.38.0-full.nupkg",
+   "size": 137995384,
+   "sha256": "4097ed1ae7a5c0138206f09006d734b5ba645018250da3474bca547f13aca501"
+  },
+  "new": {
+   "tag": "v0.39.0",
+   "name": "electron-fiddle-0.39.0-full.nupkg",
+   "url": "https://github.com/electron/fiddle/releases/download/v0.39.0/electron-fiddle-0.39.0-full.nupkg",
+   "size": 119836325,
+   "sha256": "d64a51963952f55b9df9e400a1f3d8aab1e15fe84b411a76e1dee217429a5dbd"
+  }
+ },
+ {
+  "repo": "Foundry376/Mailspring",
+  "old": {
+   "tag": "1.26.2",
+   "name": "Mailspring-1.26.2-full.nupkg",
+   "url": "https://github.com/Foundry376/Mailspring/releases/download/1.26.2/Mailspring-1.26.2-full.nupkg",
+   "size": 243367375,
+   "sha256": "c57dacdb17afe8d42d1c1da44ad9428fb80d92dcfe8b3aee5a9df2c6e743b6d9"
+  },
+  "new": {
+   "tag": "2.0.2",
+   "name": "Mailspring-2.0.2-full.nupkg",
+   "url": "https://github.com/Foundry376/Mailspring/releases/download/2.0.2/Mailspring-2.0.2-full.nupkg",
+   "size": 305341563,
+   "sha256": "fb2375787a762976d209e60ba7914004e93aa709a8ecccbde6400485930de03d"
+  }
+ },
+ {
+  "repo": "keeweb/keeweb",
+  "old": {
+   "tag": "v1.18.6",
+   "name": "KeeWeb-1.18.6.win.x64.zip",
+   "url": "https://github.com/keeweb/keeweb/releases/download/v1.18.6/KeeWeb-1.18.6.win.x64.zip",
+   "size": 83751091,
+   "sha256": null
+  },
+  "new": {
+   "tag": "v1.18.7",
+   "name": "KeeWeb-1.18.7.win.x64.zip",
+   "url": "https://github.com/keeweb/keeweb/releases/download/v1.18.7/KeeWeb-1.18.7.win.x64.zip",
+   "size": 83753334,
+   "sha256": null
+  }
+ },
+ {
+  "repo": "ProtonMail/inbox-desktop",
+  "old": {
+   "tag": "1.0.5",
+   "name": "Proton.Mail-win32-x64-1.0.5.zip",
+   "url": "https://github.com/ProtonMail/inbox-desktop/releases/download/1.0.5/Proton.Mail-win32-x64-1.0.5.zip",
+   "size": 108958318,
+   "sha256": null
+  },
+  "new": {
+   "tag": "1.0.6",
+   "name": "Proton.Mail-win32-x64-1.0.6.zip",
+   "url": "https://github.com/ProtonMail/inbox-desktop/releases/download/1.0.6/Proton.Mail-win32-x64-1.0.6.zip",
+   "size": 108958909,
+   "sha256": null
+  }
+ }
+]
