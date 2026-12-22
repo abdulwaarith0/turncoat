@@ -1,22 +1,27 @@
 """Pick clean Electron app releases for the false-alarm eval: open-source apps that publish a
 build on GitHub releases, the latest two stable releases of each.
 
-Usage: python -I eval/electron_pairs.py [out.json] [linux|mac]
+Usage: python -I eval/electron_pairs.py [out.json] [linux|mac|win]
        (defaults: eval/benign-electron.json, linux)
 
 For each repository below, the newest two non-prerelease releases that carry a matching asset.
 Linux: an x64 `.tar.gz`, `.tar.xz` or `.zip` when there is one, else a `.deb`. macOS: a `.zip`
-(universal, else x64, else arm64), whose `Info.plist` may record the archive's hash. The asset's
+(universal, else x64, else arm64), whose `Info.plist` may record the archive's hash. Windows: an
+x64 `.zip` or a Squirrel `-full.nupkg` (a zip too), whose program may record the archive's hash;
+NSIS installers and `.7z` files are left out (unpacking them needs 7-Zip). The asset's
 SHA-256 is the one GitHub records (`digest`), when it records one. Only release metadata is
 read here.
 """
 
 import json
+import os
 import re
 import sys
 import urllib.request
 
 HEADERS = {"User-Agent": "turncoat (dependency diff tool)", "Accept": "application/vnd.github+json"}
+if os.environ.get("GITHUB_TOKEN"):  # optional: the API's limit without one is 60 requests an hour
+    HEADERS["Authorization"] = "Bearer " + os.environ["GITHUB_TOKEN"]
 
 REPOS = """mattermost/desktop logseq/logseq obsidianmd/obsidian-releases Kong/insomnia Eugeny/tabby
 podman-desktop/podman-desktop Heroic-Games-Launcher/HeroicGamesLauncher balena-io/etcher
@@ -64,6 +69,30 @@ def pick_mac(release):
     return asset_row(release, min(names, key=rank))
 
 
+WIN = re.compile(r"((?<![a-z])win|windows|-full\.nupkg$)", re.I)
+NOT_WIN = re.compile(r"(arm64|aarch64|ia32|i386|mac|darwin|osx|linux|source|src|html|web-app|selfhosted|"
+                     r"inso-|bw-|airgap|blockmap|delta)", re.I)
+# Windows builds whose names don't say so, by name.
+WIN_ASSET = {
+    "Kong/insomnia": r"^insomnia-[\d.]+-full\.nupkg$",
+    "Foundry376/Mailspring": r"^Mailspring-[\d.]+-full\.nupkg$",
+    "Eugeny/tabby": r"^tabby-[\d.]+-portable-x64\.zip$",
+}
+
+
+def pick_win(repo, release):
+    """A Windows x64 `.zip` or `-full.nupkg`."""
+    pattern = WIN_ASSET.get(repo)
+    names = [a for a in release["assets"]
+             if (re.match(pattern, a["name"]) if pattern else
+                 a["name"].lower().endswith((".zip", ".nupkg"))
+                 and WIN.search(a["name"]) and not NOT_WIN.search(a["name"]))]
+    if not names:
+        return None
+    return asset_row(release, min(names, key=lambda a: (not re.search("x64|amd64", a["name"], re.I),
+                                                        a["name"].endswith(".nupkg"), a["size"])))
+
+
 def asset_row(release, a):
     digest = a.get("digest") or ""
     return {"tag": release["tag_name"], "name": a["name"], "url": a["browser_download_url"],
@@ -98,7 +127,8 @@ def main():
         for release in get(f"https://api.github.com/repos/{repo}/releases?per_page=20"):
             if release.get("prerelease") or release.get("draft"):
                 continue
-            asset = pick_mac(release) if platform == "mac" else pick(repo, release)
+            asset = (pick_mac(release) if platform == "mac" else pick_win(repo, release)
+                     if platform == "win" else pick(repo, release))
             if asset:
                 found.append(asset)
             if len(found) == 2:
