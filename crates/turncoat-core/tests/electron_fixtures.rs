@@ -522,3 +522,108 @@ fn mac_universal_app_reads_the_processor_archive() {
         ["HIGH - electron.integrity.header app-arm64.asar"]
     );
 }
+
+/// An Electron program built from `version`.
+fn electron_program(version: &str) -> Vec<u8> {
+    let mut b = executable(false, LOCKED, None);
+    b.extend_from_slice(format!("Chrome/140.0.7339.41 Electron/{version}\0").as_bytes());
+    b
+}
+
+#[test]
+fn snapshot_replaced_under_the_same_electron() {
+    // CVE-2025-55305: the V8 snapshot is swapped for one that redefines built-in functions; the
+    // archive and its hashes are left alone.
+    let code = pack(&files(&case_dir("clean-app-update").join("old")), true);
+    let side = |name: &str, version: &str, snapshot: &[u8]| {
+        layout(
+            name,
+            &[
+                ("resources/app.asar", &code),
+                ("todo", &electron_program(version)),
+                ("v8_context_snapshot.bin", snapshot),
+                ("snapshot_blob.bin", b"blob"),
+            ],
+        )
+    };
+    let old = side("snapshot-old", "38.2.0", b"official snapshot");
+    let report = diff_dirs(
+        &old,
+        &side("snapshot-new", "38.2.0", b"backdoored snapshot"),
+    );
+    assert_eq!(
+        summary(&report, Severity::Medium),
+        ["HIGH - electron.snapshot.changed v8_context_snapshot.bin"]
+    );
+    let f = find(&report, "electron.snapshot.changed");
+    assert!(
+        f.message
+            .contains("changed while Electron stayed at 38.2.0"),
+        "{}",
+        f.message
+    );
+    // A new Electron brings its own snapshot.
+    let old = side("snapshot-old2", "38.2.0", b"official snapshot");
+    let report = diff_dirs(&old, &side("snapshot-upgrade", "38.3.0", b"next snapshot"));
+    assert_eq!(summary(&report, Severity::Medium), Vec::<String>::new());
+    // macOS: the snapshots are in the framework's resources.
+    let framework = "Todo.app/Contents/Frameworks/Electron Framework.framework/Versions/A";
+    let program = electron_program("38.2.0");
+    let mac = |name: &str, snapshot: &[u8]| {
+        layout(
+            name,
+            &[
+                ("Todo.app/Contents/Resources/app.asar", &code),
+                (&format!("{framework}/Electron Framework"), &program),
+                (
+                    &format!("{framework}/Resources/v8_context_snapshot.arm64.bin"),
+                    snapshot,
+                ),
+            ],
+        )
+    };
+    let report = diff_dirs(
+        &mac("snapshot-mac-old", b"official"),
+        &mac("snapshot-mac-new", b"backdoored"),
+    );
+    assert_eq!(
+        summary(&report, Severity::Medium),
+        ["HIGH - electron.snapshot.changed v8_context_snapshot.arm64.bin"]
+    );
+}
+
+#[test]
+fn snapshot_the_app_builds_itself() {
+    // Hyper builds its snapshot from its own libraries with electron-link, so it changes with
+    // every release under the same Electron.
+    let code = pack(&files(&case_dir("clean-app-update").join("old")), true);
+    let side = |name: &str, snapshot: &[u8]| {
+        layout(
+            name,
+            &[
+                ("resources/app.asar", &code),
+                ("todo", &electron_program("20.3.6")),
+                ("v8_context_snapshot.bin", snapshot),
+            ],
+        )
+    };
+    let built = |libs: &str| format!("snapshotAuxiliaryData snapshotResult {libs}").into_bytes();
+    let report = diff_dirs(
+        &side("snapshot-own-old", &built("react 18.2.0")),
+        &side("snapshot-own-new", &built("react 18.3.1")),
+    );
+    assert_eq!(summary(&report, Severity::Medium), Vec::<String>::new());
+    assert_eq!(
+        summary(&report, Severity::Low),
+        ["LOW - electron.snapshot.rebuilt v8_context_snapshot.bin"]
+    );
+    // Electron's own snapshot swapped for one built like the app's is still a replacement.
+    let report = diff_dirs(
+        &side("snapshot-stock-old", b"official snapshot"),
+        &side("snapshot-stock-new", &built("payload")),
+    );
+    assert_eq!(
+        summary(&report, Severity::Medium),
+        ["HIGH - electron.snapshot.changed v8_context_snapshot.bin"]
+    );
+}
