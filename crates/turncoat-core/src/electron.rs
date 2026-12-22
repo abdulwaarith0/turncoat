@@ -41,6 +41,13 @@ pub struct App {
     /// the file it was read from; empty when no executable was found.
     pub fuses: Vec<u8>,
     pub fuse_file: Option<String>,
+    /// The Electron version the executable was built from (`Chrome/... Electron/45.8.2`).
+    pub electron_version: Option<String>,
+    /// SHA-256 of each V8 snapshot Electron loads before any of the app's code
+    /// (`v8_context_snapshot.bin`, `snapshot_blob.bin`), by file name.
+    pub snapshots: BTreeMap<String, String>,
+    /// The snapshots the app built from its own code (see [`built_by_app`]).
+    pub app_snapshots: BTreeSet<String>,
 }
 
 /// Electron's fuses that protect an app, by their place on the wire (`@electron/fuses`'
@@ -102,10 +109,11 @@ const WINDOWS_INTEGRITY: &[u8] = br#"[{"file":""#;
 pub struct Executable {
     pub fuses: Option<Vec<u8>>,
     pub hashes: BTreeMap<String, String>,
+    pub version: Option<String>,
 }
 
-/// Read an executable in chunks for its fuse wire and recorded archive hashes; it may be
-/// hundreds of megabytes, and is never held whole.
+/// Read an executable in chunks for its fuse wire, recorded archive hashes and Electron version;
+/// it may be hundreds of megabytes, and is never held whole.
 pub fn scan_executable(r: &mut dyn Read) -> std::io::Result<Executable> {
     const OVERLAP: usize = 4096;
     let mut found = Executable::default();
@@ -142,13 +150,61 @@ pub fn scan_executable(r: &mut dyn Read) -> std::io::Result<Executable> {
                 from = start + 1;
             }
         }
-        if done || (found.fuses.is_some() && !found.hashes.is_empty()) {
+        if found.version.is_none() {
+            found.version = electron_version(&buf);
+        }
+        if done || (found.fuses.is_some() && !found.hashes.is_empty() && found.version.is_some()) {
             break;
         }
         let keep = buf.len().saturating_sub(OVERLAP);
         buf.drain(..keep);
     }
     Ok(found)
+}
+
+/// The version in the user agent Electron builds into its executable:
+/// `Chrome/156.0.8078.159 Electron/45.8.2`, ended by a NUL.
+fn electron_version(buf: &[u8]) -> Option<String> {
+    const UA: &[u8] = b" Electron/";
+    let mut from = 0;
+    while let Some(at) = find(&buf[from..], UA) {
+        let start = from + at;
+        from = start + 1;
+        if !buf[start.saturating_sub(48)..start]
+            .windows(7)
+            .any(|w| w == b"Chrome/")
+        {
+            continue;
+        }
+        let rest = &buf[start + UA.len()..buf.len().min(start + UA.len() + 40)];
+        let Some(end) = rest.iter().position(|&b| b == 0) else {
+            continue;
+        };
+        let version = &rest[..end];
+        let ok = version.first().is_some_and(u8::is_ascii_digit)
+            && version.iter().filter(|&&b| b == b'.').count() >= 2
+            && version
+                .iter()
+                .all(|&b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-');
+        if ok {
+            return Some(String::from_utf8_lossy(version).into_owned());
+        }
+    }
+    None
+}
+
+/// Whether a file beside Electron is one of its V8 snapshots.
+pub fn is_snapshot(name: &str) -> bool {
+    name.ends_with(".bin") && name.contains("snapshot")
+}
+
+/// Whether a V8 snapshot was built by the app from its own code with `electron-link`, as Hyper
+/// does to start faster: its loader's names stay in the snapshot. Electron's own snapshots hold
+/// none of them.
+pub fn built_by_app(snapshot: &[u8]) -> bool {
+    [b"snapshotAuxiliaryData".as_slice(), b"snapshotResult"]
+        .iter()
+        .all(|name| find(snapshot, name).is_some())
 }
 
 fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
@@ -385,8 +441,15 @@ mod tests {
             br#"[{"file":"resources\\app.asar","alg":"SHA256","value":"ABCDEF"}]"#,
         );
         exe.extend_from_slice(&[0; 100]);
+        // The format string comes first, then the user agent with the version.
+        exe.extend_from_slice(b"Electron v45.8.2\0%s/%s Chrome/%s Electron/45.8.2\0");
+        exe.extend_from_slice(b"Chrome/156.0.8078.159 Electron/45.8.2\0");
         let found = scan_executable(&mut std::io::Cursor::new(exe)).unwrap();
         assert_eq!(found.fuses.as_deref(), Some(&b"0110"[..]));
+        assert_eq!(found.version.as_deref(), Some("45.8.2"));
+        // Not a version: no Chrome before it, or not ended.
+        assert_eq!(electron_version(b"x Electron/1.2.3\0"), None);
+        assert_eq!(electron_version(b"Chrome/1 Electron/%s\0"), None);
         assert_eq!(
             found.hashes.get("app.asar").map(String::as_str),
             Some("abcdef")
