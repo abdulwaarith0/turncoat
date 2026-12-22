@@ -945,10 +945,35 @@ fn read_executable(resources: &Path, app: &mut electron::App) {
             app.embedded = found.hashes;
             app.embedded_in = Some(name.clone());
         }
+        if app.electron_version.is_none() {
+            app.electron_version = found.version;
+        }
         if let Some(fuses) = found.fuses {
             app.fuses = fuses;
             app.fuse_file = Some(name);
             break;
+        }
+    }
+    // Electron's V8 snapshots: beside the executable, or in the framework's resources on macOS.
+    let snapshots = match contents.filter(|_| resources.ends_with("Resources")) {
+        Some(contents) => {
+            contents.join("Frameworks/Electron Framework.framework/Versions/A/Resources")
+        }
+        None => resources.parent().unwrap_or(Path::new(".")).to_path_buf(),
+    };
+    if let Ok(entries) = std::fs::read_dir(&snapshots) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let path = entry.path();
+            if !electron::is_snapshot(&name) || regular(&path).is_none_or(|len| len > 64 << 20) {
+                continue;
+            }
+            if let Ok(bytes) = std::fs::read(&path) {
+                if electron::built_by_app(&bytes) {
+                    app.app_snapshots.insert(name.clone());
+                }
+                app.snapshots.insert(name, asar::sha256_hex(&bytes));
+            }
         }
     }
 }
