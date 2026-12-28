@@ -1610,11 +1610,49 @@ Files beside the archive are no longer compared against the index (cherry-studio
   fuses of installer programs itself; the same-release diffs stand in.
 - A dependency was added: `lzma-rust2`.
 
+## v2: handlers registered through a helper (2026-12-28)
+
+### What was built
+
+- In an Electron app or a VS Code extension, a handler passed through the code's own helper is
+  kept for later, as one passed straight to `ipcMain.on`/`handle` or `registerCommand` is
+  (T2). A helper qualifies for a parameter when every use it makes of it passes it on to such a
+  call, bare, or sits inside a function handed to one: `function on(c, h) { ipcMain.on(c, h) }`,
+  or Mockoon's `(r, o) => ipcMain.on(r, (a, ...i) => { if (!check(a)) return; return o(a, ...i) })`.
+  Helpers that pass a handler on to another helper are settled over up to four passes.
+- What keeps a handler T1: the helper calls it there and then, passes on what it returns
+  (`ipcMain.on(c, h())`), or the name is also given another function or value. A helper's own
+  body is judged from its start, so one defined inside a handler can't make code at load look
+  later. Uses are counted against every reference oxc resolves to the parameter, so a use the
+  scan doesn't see keeps it T1.
+- Nothing changes for packages: plain Node has no calls that keep handlers.
+
+### Checks
+
+- Unit tests: a helper, Mockoon's sender check, a named function called from the handler, a
+  helper calling a helper (all later); calling the handler in the helper, passing its result,
+  a rebound name, a helper defined inside a handler (all at load); a VS Code `registerCommand`
+  helper (later).
+- Real files: mockoon 9.11.0 -> 9.12.0 (Linux `.deb` archives) now gives no new behavior; the
+  fixture apps with the helper give MEDIUM T2, as the direct form does.
+
+### Evals (all rerun)
+
+- VS Code extensions (300): the same as before for every pair (0 HIGH, 30 MEDIUM).
+- Electron: installers `diff` 0 HIGH (was 1, mockoon, now INFO); Linux, macOS, Windows zip and
+  installers otherwise unchanged but for one pair. Insomnia 13.4.0 -> 13.5.0 goes from INFO to
+  MEDIUM on Linux, Windows and the installers: "Code that runs when the app starts now makes
+  network requests (dns/promises.lookup)". The lookup is new in 13.5.0, given to an HTTP client
+  built as the app starts (`safe-fetch.ts`); 13.4.0's `dns/promises` lookup sits in a lint helper that
+  Insomnia's IPC handlers reach through `ipcMainHandle = (c, l) => ipcMain.handle(c, l)`, so it
+  is now later and the new one shows.
+- Same release, folder and installer: still no finding in 16 of 17.
+
 ## Next
 
-- Electron, continued: follow an IPC handler through a local helper that registers it
-  (`function on(channel, handler) { ipcMain.on(channel, handler) }`), so it stays T2: Mockoon
-  9.12.0's false HIGH. Plain NSIS installers.
+- Rerun the npm, PyPI and skills evals on the current code.
+- Electron, continued: plain NSIS installers; helpers that are methods (`ipc.on(c, h)` on an
+  object of the app's own) aren't followed yet.
 - First-release malware: 148 misses left (8.2%); most show nothing at any severity (no
   network, process or `exec` call at all: partial samples), the rest are call-time code that
   isn't a strong signal.
