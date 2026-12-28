@@ -7,13 +7,16 @@ Each release archive (`.tar.gz`, `.tar.xz`, `.zip`, or a `.deb`'s data archive) 
 GitHub, checked against the SHA-256 GitHub records when it records one, and only what turncoat
 reads is kept: the app's archives in `resources/` (with their `.unpacked/` folders) or an unpacked
 `resources/app/`, and what records the app's fuses and archive hashes (the executable beside
-`resources/`; in a macOS `.app`, `Info.plist` and `Electron Framework`). Nothing is run. Rows
-already in the output are kept, so a stopped run picks up where it left off.
+`resources/`; in a macOS `.app`, `Info.plist` and `Electron Framework`). A Windows installer
+(`.exe`) is kept whole and given to turncoat as is; when the pair lists the new release's `.zip`
+too, the two builds of that release are also diffed both ways, where nothing should show. Nothing
+is run. Rows already in the output are kept, so a stopped run picks up where it left off.
 """
 
 import hashlib
 import io
 import json
+import mmap
 import os
 import re
 import shutil
@@ -160,7 +163,11 @@ def fetch_app(asset, dest, work):
     with urllib.request.urlopen(req, timeout=600) as resp:
         stream = Hashing(resp)
         buffered = io.BufferedReader(stream, 1 << 20)
-        if name.endswith((".zip", ".nupkg")):
+        if name.lower().endswith((".exe", ".7z")):
+            # An installer: kept whole, turncoat reads it as is.
+            with open(os.path.join(dest, "installer" + os.path.splitext(name)[1].lower()), "wb") as f:
+                shutil.copyfileobj(buffered, f)
+        elif name.endswith((".zip", ".nupkg")):
             tmp = os.path.join(work, "_download.zip")
             with open(tmp, "wb") as f:
                 shutil.copyfileobj(buffered, f)
@@ -249,6 +256,26 @@ def coverage(root):
     return out
 
 
+def installer(root):
+    """The installer kept in `root`, if the release is one."""
+    for name in ("installer.exe", "installer.7z"):
+        if os.path.isfile(os.path.join(root, name)):
+            return os.path.join(root, name)
+    return None
+
+
+def installer_kind(path):
+    """How the installer carries the app, from its bytes: a 7z archive stored in it
+    (electron-builder) or a zip with a `-full.nupkg` (Squirrel). Python can't decode the BCJ2
+    filter 7-Zip uses for programs, so the program isn't checked here."""
+    with open(path, "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as m:
+        if m.find(b"7z\xbc\xaf\x27\x1c") >= 0:
+            return "7z"
+        if m.rfind(b"PK\x05\x06") >= 0 and m.find(b"-full.nupkg") >= 0:
+            return "squirrel"
+    return "unknown"
+
+
 def run(turncoat, args):
     started = time.time()
     p = subprocess.run([turncoat, *args, "--format", "json", "--min-severity", "info"],
@@ -292,12 +319,28 @@ def main():
                     verified.append(fetch_app(pair[side], os.path.join(scratch, side), scratch))
                 row["verified"] = all(verified)
                 sizes = {}
+                exe = {side: installer(os.path.join(scratch, side)) for side in ("old", "new")}
                 for side in ("old", "new"):
+                    if exe[side]:
+                        sizes[side] = os.path.getsize(exe[side])
+                        row[f"{side}_app"] = {"installer": installer_kind(exe[side])}
+                        continue
                     asar, _ = find_app(os.path.join(scratch, side))
                     sizes[side] = os.path.getsize(asar) if asar else None
                     row[f"{side}_app"] = coverage(os.path.join(scratch, side))
-                row["asar_bytes"] = sizes
-                if find_app(os.path.join(scratch, "new")) == (None, None):
+                row["asar_bytes" if not exe["new"] else "installer_bytes"] = sizes
+                if exe["new"]:
+                    row["diff"] = run(turncoat, ["diff", exe["old"], exe["new"]])
+                    row["inspect"] = run(turncoat, ["inspect", "--strict", exe["new"]])
+                    if pair.get("zip"):
+                        # The same release built twice: nothing should show either way.
+                        folder = os.path.join(scratch, "zip")
+                        fetch_app(pair["zip"], folder, scratch)
+                        row["same_release"] = {
+                            "zip_to_exe": run(turncoat, ["diff", folder, exe["new"]]),
+                            "exe_to_zip": run(turncoat, ["diff", exe["new"], folder]),
+                        }
+                elif find_app(os.path.join(scratch, "new")) == (None, None):
                     row["error"] = "no resources/app.asar or resources/app/ in the archive"
                 else:
                     row["diff"] = run(turncoat, ["diff", os.path.join(scratch, "old"),
