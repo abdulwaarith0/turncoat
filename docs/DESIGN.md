@@ -91,6 +91,10 @@ loaded when it activates, and VS Code calls the `activate` (and `deactivate`) th
   automatic either way.
 - T2: command handlers (`vscode.commands.registerCommand(id, handler)`, run when the user
   invokes them), and everything nothing reaches (webview scripts run in a sandboxed iframe).
+  A handler passed through the extension's own helper is one too, when every use the helper
+  makes of it is to pass it on to such a call or to call it from inside a function given to
+  one (`function command(id, f) { subs.push(registerCommand(id, f)) }`). A helper that also
+  calls it there and then, or a name later given another function, keeps it T1.
 - Meta: code added to an extension that had none (a theme starting to run code: HIGH),
   activation on every start added (MEDIUM), new `extensionDependencies` and `extensionPack`
   entries (VS Code installs those extensions with this one: MEDIUM), and from Open VSX a
@@ -182,7 +186,9 @@ media, source maps) and files over 64 MiB are known by size and hash and never h
   preload scripts (the app's own files named `preload`), which run in each window as it opens.
   Callbacks for `app.whenReady()` and the `ready` event run then too.
 - T2: everything else, including `ipcMain.handle`/`on` handlers (they run when a page asks, as
-  a VS Code command runs when chosen) and the pages' scripts.
+  a VS Code command runs when chosen), also when registered through the app's own helper (as
+  for an extension's commands, above: Mockoon wraps each handler in a check of the sender), and
+  the pages' scripts.
 
 The bundled packages resolve as Node would. A request at start is MEDIUM (apps talk to their
 services as they start); a send to a host the old app never named stays HIGH. Three rules are the
