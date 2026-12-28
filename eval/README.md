@@ -70,6 +70,12 @@ The suites:
   The Windows builds (an x64 `.zip` or Squirrel `-full.nupkg`; `python eval/electron_pairs.py
   eval/benign-electron-win.json win`) go to `eval/results/RESULTS-electron-win.md`:
   `python -I eval/harness_electron.py eval/benign-electron-win.json target/release/turncoat eval/results/results-electron-win.jsonl`
+  The Windows installers (an x64 `.exe`: electron-builder's NSIS installer or portable program,
+  or Squirrel's `Setup.exe`; `python eval/electron_pairs.py eval/benign-electron-exe.json exe`)
+  go to `eval/results/RESULTS-electron-exe.md`; each installer is kept whole and given to
+  turncoat as is, and when the new release also has a Windows `.zip` the two builds are diffed
+  both ways:
+  `python -I eval/harness_electron.py eval/benign-electron-exe.json target/release/turncoat eval/results/results-electron-exe.jsonl`
   `electron_pairs.py` uses `GITHUB_TOKEN` from the environment when it is set; without one,
   GitHub's API allows 60 requests an hour.
 - **Arriving packages** (`harness_arrivals.py`, no malware involved, so it runs outside Docker):
