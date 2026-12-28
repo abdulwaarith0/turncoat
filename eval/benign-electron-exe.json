@@ -1,0 +1,760 @@
+[
+ {
+  "repo": "mattermost/desktop",
+  "old": {
+   "tag": "v5.13.7",
+   "name": "mattermost-desktop-setup-5.13.7-win.exe",
+   "url": "https://github.com/mattermost/desktop/releases/download/v5.13.7/mattermost-desktop-setup-5.13.7-win.exe",
+   "size": 183784872,
+   "sha256": "039a1e9f4265a5b7f9cb85eb864fac7648e65a0e24f2835a2d61f5f658be7f5d"
+  },
+  "new": {
+   "tag": "v5.13.8",
+   "name": "mattermost-desktop-setup-5.13.8-win.exe",
+   "url": "https://github.com/mattermost/desktop/releases/download/v5.13.8/mattermost-desktop-setup-5.13.8-win.exe",
+   "size": 219870576,
+   "sha256": "95b1930d7d303bde4f12ded2f63271b96411dca523b690dc8a13a8e9a5ec186f"
+  },
+  "zip": {
+   "tag": "v5.13.8",
+   "name": "mattermost-desktop-5.13.8-win-x64.zip",
+   "url": "https://github.com/mattermost/desktop/releases/download/v5.13.8/mattermost-desktop-5.13.8-win-x64.zip",
+   "size": 148944311,
+   "sha256": "831efa9bdc55ccbf5db5ea34281302823ed7438aeb167a3f0e4061a93b5f5e00"
+  }
+ },
+ {
+  "repo": "logseq/logseq",
+  "old": {
+   "tag": "2.0.3",
+   "name": "Logseq-win-x64-2.0.3-nsis.exe",
+   "url": "https://github.com/logseq/logseq/releases/download/2.0.3/Logseq-win-x64-2.0.3-nsis.exe",
+   "size": 156778264,
+   "sha256": "a0a8a801f57440467ff8a4135ad7492da8887c5cf4e2566180b1433ddf135ba8"
+  },
+  "new": {
+   "tag": "2.0.4",
+   "name": "Logseq-win-x64-2.0.4-nsis.exe",
+   "url": "https://github.com/logseq/logseq/releases/download/2.0.4/Logseq-win-x64-2.0.4-nsis.exe",
+   "size": 156858056,
+   "sha256": "06e958c0f3b493dfdbcb58307bc80151bee0f63ddb05415c1968ec7ad69021be"
+  },
+  "zip": {
+   "tag": "2.0.4",
+   "name": "Logseq-win-x64-2.0.4.zip",
+   "url": "https://github.com/logseq/logseq/releases/download/2.0.4/Logseq-win-x64-2.0.4.zip",
+   "size": 201414794,
+   "sha256": "13fc81b1f1f298a9135d67c19ca30431b88e26b88ca8becadb1bceaafcbe39d2"
+  }
+ },
+ {
+  "repo": "obsidianmd/obsidian-releases",
+  "old": {
+   "tag": "v1.15.1",
+   "name": "Obsidian-1.15.1.exe",
+   "url": "https://github.com/obsidianmd/obsidian-releases/releases/download/v1.15.1/Obsidian-1.15.1.exe",
+   "size": 339406872,
+   "sha256": "218c7d30acc065355ce94719dd996d5e2a2347cde3811ea5dc29380583f02b58"
+  },
+  "new": {
+   "tag": "v1.16.2",
+   "name": "Obsidian-1.16.2.exe",
+   "url": "https://github.com/obsidianmd/obsidian-releases/releases/download/v1.16.2/Obsidian-1.16.2.exe",
+   "size": 250394528,
+   "sha256": "7091e2cbb364120d9a217a63c9eb95e09998d19cd888d1a5dced8b6f461d7f4c"
+  }
+ },
+ {
+  "repo": "Kong/insomnia",
+  "old": {
+   "tag": "core@13.4.0",
+   "name": "Insomnia.Core-nsis-13.4.0.exe",
+   "url": "https://github.com/Kong/insomnia/releases/download/core%4013.4.0/Insomnia.Core-nsis-13.4.0.exe",
+   "size": 553659120,
+   "sha256": "d0fe7bcfe4f7224ec2b3c837262d465fe6fdacbe10847e9c49dc5569169a427f"
+  },
+  "new": {
+   "tag": "core@13.5.0",
+   "name": "Insomnia.Core-nsis-13.5.0.exe",
+   "url": "https://github.com/Kong/insomnia/releases/download/core%4013.5.0/Insomnia.Core-nsis-13.5.0.exe",
+   "size": 575459512,
+   "sha256": "3b8280225ba96bb89258385502786801fff055673e890b39b18454d72e81332e"
+  },
+  "zip": {
+   "tag": "core@13.5.0",
+   "name": "insomnia-13.5.0-full.nupkg",
+   "url": "https://github.com/Kong/insomnia/releases/download/core%4013.5.0/insomnia-13.5.0-full.nupkg",
+   "size": 676283722,
+   "sha256": "481179748aa40c813fc659c270e2f74775f0aea5e70bef7edcf6f847805e39c0"
+  }
+ },
+ {
+  "repo": "Eugeny/tabby",
+  "old": {
+   "tag": "v1.0.237",
+   "name": "tabby-1.0.237-setup-x64.exe",
+   "url": "https://github.com/Eugeny/tabby/releases/download/v1.0.237/tabby-1.0.237-setup-x64.exe",
+   "size": 169734624,
+   "sha256": "38b63b09c082d1c13db82bb95e8f5b0a80311cd04a57a673c3db7b3c20ccd3b7"
+  },
+  "new": {
+   "tag": "v1.0.238",
+   "name": "tabby-1.0.238-setup-x64.exe",
+   "url": "https://github.com/Eugeny/tabby/releases/download/v1.0.238/tabby-1.0.238-setup-x64.exe",
+   "size": 169744184,
+   "sha256": "55d15ddd2ed4307d13359a5f9f79ea0728cead4c5c723d4a5029715ccfb7886b"
+  },
+  "zip": {
+   "tag": "v1.0.238",
+   "name": "tabby-1.0.238-portable-x64.zip",
+   "url": "https://github.com/Eugeny/tabby/releases/download/v1.0.238/tabby-1.0.238-portable-x64.zip",
+   "size": 185884613,
+   "sha256": "56de045fbb5a74d586903367d3f7227276d538281b0068d8132de3318cdd5019"
+  }
+ },
+ {
+  "repo": "podman-desktop/podman-desktop",
+  "old": {
+   "tag": "v1.30.7",
+   "name": "podman-desktop-1.30.7-x64.exe",
+   "url": "https://github.com/podman-desktop/podman-desktop/releases/download/v1.30.7/podman-desktop-1.30.7-x64.exe",
+   "size": 162590392,
+   "sha256": "1c9d4573a2f6a9c952dd8ba4156da5448856326df51851143bc74b417e597269"
+  },
+  "new": {
+   "tag": "v1.31.0",
+   "name": "podman-desktop-1.31.0-x64.exe",
+   "url": "https://github.com/podman-desktop/podman-desktop/releases/download/v1.31.0/podman-desktop-1.31.0-x64.exe",
+   "size": 166337816,
+   "sha256": "a7c29e75cc13aa7b5798eb5a5d5571852ea7edf24470c6bf88e23cecd63544fb"
+  }
+ },
+ {
+  "repo": "Heroic-Games-Launcher/HeroicGamesLauncher",
+  "old": {
+   "tag": "v2.22.3",
+   "name": "Heroic-2.22.3-Setup-x64.exe",
+   "url": "https://github.com/Heroic-Games-Launcher/HeroicGamesLauncher/releases/download/v2.22.3/Heroic-2.22.3-Setup-x64.exe",
+   "size": 154948712,
+   "sha256": "3c74b3f1727a005d9d578880a97e0b94c8ce04c94c6e08f99e644b072878360b"
+  },
+  "new": {
+   "tag": "v2.22.4",
+   "name": "Heroic-2.22.4-Setup-x64.exe",
+   "url": "https://github.com/Heroic-Games-Launcher/HeroicGamesLauncher/releases/download/v2.22.4/Heroic-2.22.4-Setup-x64.exe",
+   "size": 154830152,
+   "sha256": "a0e26e782cb0d7afa7be6469c1d2d5502fc3b559a82f84a7e7dde934879a6810"
+  }
+ },
+ {
+  "repo": "balena-io/etcher",
+  "old": {
+   "tag": "v2.1.9",
+   "name": "balenaEtcher-2.1.9.Setup.exe",
+   "url": "https://github.com/balena-io/etcher/releases/download/v2.1.9/balenaEtcher-2.1.9.Setup.exe",
+   "size": 274253464,
+   "sha256": "3fa63ea453e75c0338f8f1444b511f38decdd002e17922a910aec5e29b85b751"
+  },
+  "new": {
+   "tag": "v2.1.12",
+   "name": "Etcher-2.1.12.Setup.exe",
+   "url": "https://github.com/balena-io/etcher/releases/download/v2.1.12/Etcher-2.1.12.Setup.exe",
+   "size": 273744536,
+   "sha256": "6d05593b1b08ae886ff85c4bb70db494d7c628538b18aecd54a436fcb19c078e"
+  },
+  "zip": {
+   "tag": "v2.1.12",
+   "name": "Etcher-win32-x64-2.1.12.zip",
+   "url": "https://github.com/balena-io/etcher/releases/download/v2.1.12/Etcher-win32-x64-2.1.12.zip",
+   "size": 284059842,
+   "sha256": "97c7f1b4cd1892d804e6e12cc833d35f1fddce114459ae3cf652e80461621738"
+  }
+ },
+ {
+  "repo": "webtorrent/webtorrent-desktop",
+  "old": {
+   "tag": "v0.23.0",
+   "name": "WebTorrentSetup-v0.23.0.exe",
+   "url": "https://github.com/webtorrent/webtorrent-desktop/releases/download/v0.23.0/WebTorrentSetup-v0.23.0.exe",
+   "size": 85749680,
+   "sha256": null
+  },
+  "new": {
+   "tag": "v0.24.0",
+   "name": "WebTorrentSetup-v0.24.0.exe",
+   "url": "https://github.com/webtorrent/webtorrent-desktop/releases/download/v0.24.0/WebTorrentSetup-v0.24.0.exe",
+   "size": 85760256,
+   "sha256": null
+  },
+  "zip": {
+   "tag": "v0.24.0",
+   "name": "WebTorrent-v0.24.0-win.zip",
+   "url": "https://github.com/webtorrent/webtorrent-desktop/releases/download/v0.24.0/WebTorrent-v0.24.0-win.zip",
+   "size": 88755846,
+   "sha256": null
+  }
+ },
+ {
+  "repo": "marktext/marktext",
+  "old": {
+   "tag": "v0.23.0",
+   "name": "marktext-win-x64-0.23.0-setup.exe",
+   "url": "https://github.com/marktext/marktext/releases/download/v0.23.0/marktext-win-x64-0.23.0-setup.exe",
+   "size": 132435617,
+   "sha256": "49bf66035f92072ce7dd8fa2f88b91f7036d674c05f872355a2d6e366fc53964"
+  },
+  "new": {
+   "tag": "v0.24.0",
+   "name": "marktext-win-x64-0.24.0-setup.exe",
+   "url": "https://github.com/marktext/marktext/releases/download/v0.24.0/marktext-win-x64-0.24.0-setup.exe",
+   "size": 155848059,
+   "sha256": "5570fb9158e05c81ac7903ce5e8a8e9eac11b33ea0e834c9f10ba1fdfe3d8fec"
+  },
+  "zip": {
+   "tag": "v0.24.0",
+   "name": "marktext-win-x64-0.24.0.zip",
+   "url": "https://github.com/marktext/marktext/releases/download/v0.24.0/marktext-win-x64-0.24.0.zip",
+   "size": 196080195,
+   "sha256": "5128a043c6b450795e49804c18682c02b441f08cbc80fa9a46674a92aeda470d"
+  }
+ },
+ {
+  "repo": "ferdium/ferdium-app",
+  "old": {
+   "tag": "v7.2.2",
+   "name": "Ferdium-win-AutoSetup-7.2.2-x64.exe",
+   "url": "https://github.com/ferdium/ferdium-app/releases/download/v7.2.2/Ferdium-win-AutoSetup-7.2.2-x64.exe",
+   "size": 135552072,
+   "sha256": "e1869073941e88546324c4d0139742bfd2656ee8a03988f0cf345e50635c086d"
+  },
+  "new": {
+   "tag": "v7.2.3",
+   "name": "Ferdium-win-AutoSetup-7.2.3-x64.exe",
+   "url": "https://github.com/ferdium/ferdium-app/releases/download/v7.2.3/Ferdium-win-AutoSetup-7.2.3-x64.exe",
+   "size": 135558756,
+   "sha256": "ab15d3efcfc7703ac13d159c8a784ff73b22d0c83cd96fbcc33b5527719a9be3"
+  }
+ },
+ {
+  "repo": "Automattic/simplenote-electron",
+  "old": {
+   "tag": "v2.27.2",
+   "name": "Simplenote-win-2.27.2-x64.exe",
+   "url": "https://github.com/Automattic/simplenote-electron/releases/download/v2.27.2/Simplenote-win-2.27.2-x64.exe",
+   "size": 114063016,
+   "sha256": "df8a62b921d87ba502fb7b2206a83272a8aeb76236ba9b8964f118253efb25b0"
+  },
+  "new": {
+   "tag": "v2.27.3",
+   "name": "Simplenote-win-2.27.3-x64.exe",
+   "url": "https://github.com/Automattic/simplenote-electron/releases/download/v2.27.3/Simplenote-win-2.27.3-x64.exe",
+   "size": 114254960,
+   "sha256": "62fcec32d8f62ae53eb6cc73828e6af1d82d98297e3e8d044a444eb256f35d5d"
+  }
+ },
+ {
+  "repo": "johannesjo/super-productivity",
+  "old": {
+   "tag": "v20.3.2",
+   "name": "superProductivity-x64.exe",
+   "url": "https://github.com/super-productivity/super-productivity/releases/download/v20.3.2/superProductivity-x64.exe",
+   "size": 262066776,
+   "sha256": "19b7193b06035e4980ae818cf9c1368ee331ac871ea464debc0e29f4d9ed6861"
+  },
+  "new": {
+   "tag": "v20.4.0",
+   "name": "superProductivity-x64.exe",
+   "url": "https://github.com/super-productivity/super-productivity/releases/download/v20.4.0/superProductivity-x64.exe",
+   "size": 261084000,
+   "sha256": "b37016db47aea5d02f4ab7ade315bf1c67bb6aabfd3c8851afbef92227d3c12a"
+  }
+ },
+ {
+  "repo": "upscayl/upscayl",
+  "old": {
+   "tag": "v2.11.5",
+   "name": "upscayl-2.11.5-win.exe",
+   "url": "https://github.com/upscayl/upscayl/releases/download/v2.11.5/upscayl-2.11.5-win.exe",
+   "size": 226277864,
+   "sha256": null
+  },
+  "new": {
+   "tag": "v2.15.0",
+   "name": "upscayl-2.15.0-win.exe",
+   "url": "https://github.com/upscayl/upscayl/releases/download/v2.15.0/upscayl-2.15.0-win.exe",
+   "size": 260912662,
+   "sha256": null
+  },
+  "zip": {
+   "tag": "v2.15.0",
+   "name": "upscayl-2.15.0-win.zip",
+   "url": "https://github.com/upscayl/upscayl/releases/download/v2.15.0/upscayl-2.15.0-win.zip",
+   "size": 304247780,
+   "sha256": null
+  }
+ },
+ {
+  "repo": "mockoon/mockoon",
+  "old": {
+   "tag": "v9.11.0",
+   "name": "mockoon.setup.9.11.0.exe",
+   "url": "https://github.com/mockoon/mockoon/releases/download/v9.11.0/mockoon.setup.9.11.0.exe",
+   "size": 128442496,
+   "sha256": "be6358d1e50a413367251b313b302c284c497ff928918f15281d56c4d962601c"
+  },
+  "new": {
+   "tag": "v9.12.0",
+   "name": "mockoon.setup.9.12.0.exe",
+   "url": "https://github.com/mockoon/mockoon/releases/download/v9.12.0/mockoon.setup.9.12.0.exe",
+   "size": 128441440,
+   "sha256": "42248e613bb700b40a75921d2f334aa96bc2bad15642d8936726f541b02930fd"
+  }
+ },
+ {
+  "repo": "usebruno/bruno",
+  "old": {
+   "tag": "v4.3.0",
+   "name": "bruno_4.3.0_x64_win.exe",
+   "url": "https://github.com/usebruno/bruno/releases/download/v4.3.0/bruno_4.3.0_x64_win.exe",
+   "size": 123071368,
+   "sha256": "e1149fba7def0bd5b9654d745c769a16e62212e2683c5a6523807262b369c3c3"
+  },
+  "new": {
+   "tag": "v4.4.0",
+   "name": "bruno_4.4.0_x64_win.exe",
+   "url": "https://github.com/usebruno/bruno/releases/download/v4.4.0/bruno_4.4.0_x64_win.exe",
+   "size": 149932640,
+   "sha256": "ad351e149ff9b435d01457c0b6a01005b3620dba22a4023b30f02cd63e8706aa"
+  },
+  "zip": {
+   "tag": "v4.4.0",
+   "name": "bruno_4.4.0_x64_win.zip",
+   "url": "https://github.com/usebruno/bruno/releases/download/v4.4.0/bruno_4.4.0_x64_win.zip",
+   "size": 214580475,
+   "sha256": "6a81d51c8fe9f3d2bbb63febff95d93871b48b2340d0f73c65f162522a522821"
+  }
+ },
+ {
+  "repo": "TriliumNext/Notes",
+  "old": {
+   "tag": "v0.94.1",
+   "name": "TriliumNextNotes-v0.94.1-windows-x64.exe",
+   "url": "https://github.com/TriliumNext/Notes/releases/download/v0.94.1/TriliumNextNotes-v0.94.1-windows-x64.exe",
+   "size": 181259632,
+   "sha256": "e5145b5b57febf6c9fa23678c78f0f835c353ea2208fb013f4292e9baac8064a"
+  },
+  "new": {
+   "tag": "v0.95.0",
+   "name": "TriliumNextNotes-v0.95.0-windows-x64.exe",
+   "url": "https://github.com/TriliumNext/Notes/releases/download/v0.95.0/TriliumNextNotes-v0.95.0-windows-x64.exe",
+   "size": 171361136,
+   "sha256": "75e3c0e46717b0667f922cd367e08e87fb5d3b673366fb06cb3581c201e4456f"
+  },
+  "zip": {
+   "tag": "v0.95.0",
+   "name": "TriliumNextNotes-v0.95.0-windows-x64.zip",
+   "url": "https://github.com/TriliumNext/Notes/releases/download/v0.95.0/TriliumNextNotes-v0.95.0-windows-x64.zip",
+   "size": 176423136,
+   "sha256": "f165d591c935c52ed13d6cdd47dcd911bb4caf934d0518237640a050d8d2ea54"
+  }
+ },
+ {
+  "repo": "beekeeper-studio/beekeeper-studio",
+  "old": {
+   "tag": "v6.3.6",
+   "name": "Beekeeper-Studio-Setup-6.3.6.exe",
+   "url": "https://github.com/beekeeper-studio/beekeeper-studio/releases/download/v6.3.6/Beekeeper-Studio-Setup-6.3.6.exe",
+   "size": 282390728,
+   "sha256": "40845b410b0b5ce9c8e070a72ff98088054bd48109835101c7bc6a738c2d0f27"
+  },
+  "new": {
+   "tag": "v6.3.7",
+   "name": "Beekeeper-Studio-Setup-6.3.7.exe",
+   "url": "https://github.com/beekeeper-studio/beekeeper-studio/releases/download/v6.3.7/Beekeeper-Studio-Setup-6.3.7.exe",
+   "size": 282406600,
+   "sha256": "ab6ef81927c03de13c858fe4de49dbd09b5b1c7a89762e5d103c0b088a0b7793"
+  }
+ },
+ {
+  "repo": "Zettlr/Zettlr",
+  "old": {
+   "tag": "v4.11.0",
+   "name": "Zettlr-4.11.0-x64.exe",
+   "url": "https://github.com/Zettlr/Zettlr/releases/download/v4.11.0/Zettlr-4.11.0-x64.exe",
+   "size": 166195344,
+   "sha256": "c2a1cdac2d8b80e188470ff7fbd9f51626cab3fa602d3b297b20110a561fb984"
+  },
+  "new": {
+   "tag": "v4.11.1",
+   "name": "Zettlr-4.11.1-x64.exe",
+   "url": "https://github.com/Zettlr/Zettlr/releases/download/v4.11.1/Zettlr-4.11.1-x64.exe",
+   "size": 166614336,
+   "sha256": "61d80ed4e5d8ab51c3d33cbb9abab0642a690e6952e9d5a1e59967a6ac9a4533"
+  }
+ },
+ {
+  "repo": "vercel/hyper",
+  "old": {
+   "tag": "v3.4.0",
+   "name": "Hyper-Setup-3.4.0.exe",
+   "url": "https://github.com/vercel/hyper/releases/download/v3.4.0/Hyper-Setup-3.4.0.exe",
+   "size": 73839792,
+   "sha256": null
+  },
+  "new": {
+   "tag": "v3.4.1",
+   "name": "Hyper-Setup-3.4.1.exe",
+   "url": "https://github.com/vercel/hyper/releases/download/v3.4.1/Hyper-Setup-3.4.1.exe",
+   "size": 73828760,
+   "sha256": null
+  }
+ },
+ {
+  "repo": "RocketChat/Rocket.Chat.Electron",
+  "old": {
+   "tag": "4.19.5",
+   "name": "rocketchat-4.19.5-win-x64.exe",
+   "url": "https://github.com/RocketChat/Rocket.Chat.Electron/releases/download/4.19.5/rocketchat-4.19.5-win-x64.exe",
+   "size": 119111648,
+   "sha256": "0a84f09c3f9773c2d80b6fc3a0f3a270be43ea27a292b1c8a7a1a3c1e3ccbd7b"
+  },
+  "new": {
+   "tag": "4.20.0",
+   "name": "rocketchat-4.20.0-win-x64.exe",
+   "url": "https://github.com/RocketChat/Rocket.Chat.Electron/releases/download/4.20.0/rocketchat-4.20.0-win-x64.exe",
+   "size": 119203712,
+   "sha256": "7b7bf52187ad25a6eb9f682fb2caf704a3024b641acef1d0f66d518513e3ee08"
+  }
+ },
+ {
+  "repo": "jitsi/jitsi-meet-electron",
+  "old": {
+   "tag": "v2026.12.0",
+   "name": "jitsi-meet.exe",
+   "url": "https://github.com/jitsi/jitsi-meet-electron/releases/download/v2026.12.0/jitsi-meet.exe",
+   "size": 239008710,
+   "sha256": "9ecf95698ded7e3166a2f90c33e4e5580bad2ad8e3b2131b5d5a9f5b2c041bb8"
+  },
+  "new": {
+   "tag": "v2026.12.1",
+   "name": "jitsi-meet.exe",
+   "url": "https://github.com/jitsi/jitsi-meet-electron/releases/download/v2026.12.1/jitsi-meet.exe",
+   "size": 238926082,
+   "sha256": "b5a37947a69b9ddad3cca8d329d7ae9a7472d47a9a5e220fa665cd3def22be28"
+  }
+ },
+ {
+  "repo": "notable/notable",
+  "old": {
+   "tag": "v1.8.3",
+   "name": "Notable.Setup.1.8.3.exe",
+   "url": "https://github.com/notable/notable/releases/download/v1.8.3/Notable.Setup.1.8.3.exe",
+   "size": 90628076,
+   "sha256": null
+  },
+  "new": {
+   "tag": "v1.8.4",
+   "name": "Notable.Setup.1.8.4.exe",
+   "url": "https://github.com/notable/notable/releases/download/v1.8.4/Notable.Setup.1.8.4.exe",
+   "size": 90623743,
+   "sha256": null
+  },
+  "zip": {
+   "tag": "v1.8.4",
+   "name": "Notable-1.8.4-win.zip",
+   "url": "https://github.com/notable/notable/releases/download/v1.8.4/Notable-1.8.4-win.zip",
+   "size": 62881898,
+   "sha256": null
+  }
+ },
+ {
+  "repo": "anyproto/anytype-ts",
+  "old": {
+   "tag": "v0.57.14-beta",
+   "name": "Anytype.Setup.0.57.14-beta.exe",
+   "url": "https://github.com/anyproto/anytype-ts/releases/download/v0.57.14-beta/Anytype.Setup.0.57.14-beta.exe",
+   "size": 270773368,
+   "sha256": "b69fcb80223c186c7e500d76bcfd8add96d0206c1fbd8ab8b8811a75dc39e9eb"
+  },
+  "new": {
+   "tag": "v0.58.0",
+   "name": "Anytype.Setup.0.58.0.exe",
+   "url": "https://github.com/anyproto/anytype-ts/releases/download/v0.58.0/Anytype.Setup.0.58.0.exe",
+   "size": 269910216,
+   "sha256": "ede5e6cf3f3a223fc9f749c0538057145579607954cabdcdca96b3a5a861ea8c"
+  }
+ },
+ {
+  "repo": "CherryHQ/cherry-studio",
+  "old": {
+   "tag": "v2.2.11",
+   "name": "Cherry-Studio-2.2.11-win-x64-setup.exe",
+   "url": "https://github.com/CherryHQ/cherry-studio/releases/download/v2.2.11/Cherry-Studio-2.2.11-win-x64-setup.exe",
+   "size": 323782928,
+   "sha256": "b749422a1b7897372a15dd14702f97de73652bc87f67e52835d01358210ac88a"
+  },
+  "new": {
+   "tag": "v2.2.12",
+   "name": "Cherry-Studio-2.2.12-win-x64-setup.exe",
+   "url": "https://github.com/CherryHQ/cherry-studio/releases/download/v2.2.12/Cherry-Studio-2.2.12-win-x64-setup.exe",
+   "size": 324728208,
+   "sha256": "827cc11ebdbc352cde3e5b77acb2582189d716c1755e8fdc2ca4a1f96139d4d4"
+  }
+ },
+ {
+  "repo": "freelensapp/freelens",
+  "old": {
+   "tag": "v2.1.0",
+   "name": "Freelens-2.1.0-windows-amd64.exe",
+   "url": "https://github.com/freelensapp/freelens/releases/download/v2.1.0/Freelens-2.1.0-windows-amd64.exe",
+   "size": 176407520,
+   "sha256": "dbbfeec8f1535e538a23485ec0b8cdb72029ce92004030f8b7bb11119297cfd0"
+  },
+  "new": {
+   "tag": "v2.2.0",
+   "name": "Freelens-2.2.0-windows-amd64.exe",
+   "url": "https://github.com/freelensapp/freelens/releases/download/v2.2.0/Freelens-2.2.0-windows-amd64.exe",
+   "size": 176434048,
+   "sha256": "ed598e2489993bd32f5c9004cb62caed9bfd9d65142919e5c9b160dca7a00b8f"
+  }
+ },
+ {
+  "repo": "altair-graphql/altair",
+  "old": {
+   "tag": "v8.5.13",
+   "name": "altair_8.5.13_x64_win.exe",
+   "url": "https://github.com/altair-graphql/altair/releases/download/v8.5.13/altair_8.5.13_x64_win.exe",
+   "size": 150303183,
+   "sha256": "6fe75bb86db20eb8fdbdcac72f2cddb9d52dd550f4d06fa633502b441978e2e1"
+  },
+  "new": {
+   "tag": "v8.5.15",
+   "name": "altair_8.5.15_x64_win.exe",
+   "url": "https://github.com/altair-graphql/altair/releases/download/v8.5.15/altair_8.5.15_x64_win.exe",
+   "size": 150326087,
+   "sha256": "24917d65ed5a4107ce5aad83cd3ce628f35724f99aacd0623ce59420b9293577"
+  }
+ },
+ {
+  "repo": "agalwood/Motrix",
+  "old": {
+   "tag": "v2.7.1",
+   "name": "Motrix-Setup-2.7.1.exe",
+   "url": "https://github.com/agalwood/Motrix/releases/download/v2.7.1/Motrix-Setup-2.7.1.exe",
+   "size": 133598757,
+   "sha256": "edd946bb4c889f543dde37bae1135b83f38b8863706e8d6ad9f99277b07243de"
+  },
+  "new": {
+   "tag": "v2.7.2",
+   "name": "Motrix-Setup-2.7.2.exe",
+   "url": "https://github.com/agalwood/Motrix/releases/download/v2.7.2/Motrix-Setup-2.7.2.exe",
+   "size": 133599388,
+   "sha256": "1d6e2f37d15a23a8c853f30e5a48cebbc7f63b1ad35c71b72997684d725ae8d1"
+  },
+  "zip": {
+   "tag": "v2.7.2",
+   "name": "Motrix-2.7.2-win.zip",
+   "url": "https://github.com/agalwood/Motrix/releases/download/v2.7.2/Motrix-2.7.2-win.zip",
+   "size": 168006191,
+   "sha256": "42d84bf839b3be70b23336ecd17aeb9723833d0e999a76ba693793df0a160911"
+  }
+ },
+ {
+  "repo": "minbrowser/min",
+  "old": {
+   "tag": "v1.35.7",
+   "name": "min-1.35.7-setup.exe",
+   "url": "https://github.com/minbrowser/min/releases/download/v1.35.7/min-1.35.7-setup.exe",
+   "size": 154537472,
+   "sha256": "4354c37338e78ddf7a74025624468be2354868b36a69a1b451a8b20f031a3db7"
+  },
+  "new": {
+   "tag": "v1.35.8",
+   "name": "min-1.35.8-setup.exe",
+   "url": "https://github.com/minbrowser/min/releases/download/v1.35.8/min-1.35.8-setup.exe",
+   "size": 164149248,
+   "sha256": "bb4dfa34a3c288907b20d17d59abafd4ab867987604c085b468ea289826c17fe"
+  },
+  "zip": {
+   "tag": "v1.35.8",
+   "name": "Min-v1.35.8-windows.zip",
+   "url": "https://github.com/minbrowser/min/releases/download/v1.35.8/Min-v1.35.8-windows.zip",
+   "size": 170610452,
+   "sha256": "9964b1832ec4a3cea08cea16073f02a15e4c206f18cdea053bbcfa28d375be22"
+  }
+ },
+ {
+  "repo": "bitwarden/clients",
+  "old": {
+   "tag": "desktop-v2026.11.1",
+   "name": "oss-Bitwarden-Portable-2026.11.1.exe",
+   "url": "https://github.com/bitwarden/clients/releases/download/desktop-v2026.11.1/oss-Bitwarden-Portable-2026.11.1.exe",
+   "size": 257804112,
+   "sha256": "2fb508aa56b600e54e6e9d4b95a1b24a828adc23ec95b936a4d8c9218572c5f0"
+  },
+  "new": {
+   "tag": "desktop-v2026.11.2",
+   "name": "oss-Bitwarden-Portable-2026.11.2.exe",
+   "url": "https://github.com/bitwarden/clients/releases/download/desktop-v2026.11.2/oss-Bitwarden-Portable-2026.11.2.exe",
+   "size": 257777912,
+   "sha256": "e56eb6ea764e02c39d186030febb3716447c07c149279c6f305144926cd9e7e1"
+  }
+ },
+ {
+  "repo": "session-foundation/session-desktop",
+  "old": {
+   "tag": "v1.19.1",
+   "name": "session-desktop-win-x64-1.19.1.exe",
+   "url": "https://github.com/session-foundation/session-desktop/releases/download/v1.19.1/session-desktop-win-x64-1.19.1.exe",
+   "size": 128884952,
+   "sha256": "ef580b5cb6029baaea9f0e24c52dcc11af952abd684f38b34430ca2520558613"
+  },
+  "new": {
+   "tag": "v1.19.2",
+   "name": "session-desktop-win-x64-1.19.2.exe",
+   "url": "https://github.com/session-foundation/session-desktop/releases/download/v1.19.2/session-desktop-win-x64-1.19.2.exe",
+   "size": 128029904,
+   "sha256": "837b017d3db53626ef785a84e9fb86f20a8ba281ac3e87ad4a712bb341dc8124"
+  }
+ },
+ {
+  "repo": "electron/fiddle",
+  "old": {
+   "tag": "v0.38.0",
+   "name": "electron-fiddle-0.38.0-win32-x64-setup.exe",
+   "url": "https://github.com/electron/fiddle/releases/download/v0.38.0/electron-fiddle-0.38.0-win32-x64-setup.exe",
+   "size": 138982608,
+   "sha256": "ee85d90950822aab4bbb0638c316c92b56eb009a1bebcb2a4c913893e5e2f330"
+  },
+  "new": {
+   "tag": "v0.39.0",
+   "name": "electron-fiddle-0.39.0-win32-x64-setup.exe",
+   "url": "https://github.com/electron/fiddle/releases/download/v0.39.0/electron-fiddle-0.39.0-win32-x64-setup.exe",
+   "size": 139307216,
+   "sha256": "3ab13b8491e7548b6273cddba084e47c646196f1dd9f993a6e3e2795006adfb1"
+  }
+ },
+ {
+  "repo": "Foundry376/Mailspring",
+  "old": {
+   "tag": "2.0.2",
+   "name": "MailspringSetup.exe",
+   "url": "https://github.com/Foundry376/Mailspring/releases/download/2.0.2/MailspringSetup.exe",
+   "size": 304725320,
+   "sha256": "1e8aaeec7886f6d402f72d3f228fa4e9e031a301068bffa79cf10b3c6e644324"
+  },
+  "new": {
+   "tag": "2.0.3",
+   "name": "MailspringSetup.exe",
+   "url": "https://github.com/Foundry376/Mailspring/releases/download/2.0.3/MailspringSetup.exe",
+   "size": 304910152,
+   "sha256": "e0aa87e618694fa0d1814dd0618643eafa0584e9099ff9bb0252d9a640070297"
+  },
+  "zip": {
+   "tag": "2.0.3",
+   "name": "Mailspring-2.0.3-full.nupkg",
+   "url": "https://github.com/Foundry376/Mailspring/releases/download/2.0.3/Mailspring-2.0.3-full.nupkg",
+   "size": 305529032,
+   "sha256": "5c6c019317034f9e406fd023fbc9853402dd6eaddfea4c61364ec7723554812a"
+  }
+ },
+ {
+  "repo": "lobehub/lobe-chat",
+  "old": {
+   "tag": "v2.3.11",
+   "name": "LobeHub-2.3.11-setup.exe",
+   "url": "https://github.com/lobehub/lobehub/releases/download/v2.3.11/LobeHub-2.3.11-setup.exe",
+   "size": 163133154,
+   "sha256": "5fef3ec0f4dd0853f52307f17ffcc5f89518555d18127e1bf31731acd58d98cb"
+  },
+  "new": {
+   "tag": "v2.3.12",
+   "name": "LobeHub-2.3.12-setup.exe",
+   "url": "https://github.com/lobehub/lobehub/releases/download/v2.3.12/LobeHub-2.3.12-setup.exe",
+   "size": 172337792,
+   "sha256": "d43c3590d5f145f53d79de512932e86a55c3612f2fc4c040f9e1a0caa8c3a7c0"
+  }
+ },
+ {
+  "repo": "keeweb/keeweb",
+  "old": {
+   "tag": "v1.18.6",
+   "name": "KeeWeb-1.18.6.win.x64.exe",
+   "url": "https://github.com/keeweb/keeweb/releases/download/v1.18.6/KeeWeb-1.18.6.win.x64.exe",
+   "size": 63049504,
+   "sha256": null
+  },
+  "new": {
+   "tag": "v1.18.7",
+   "name": "KeeWeb-1.18.7.win.x64.exe",
+   "url": "https://github.com/keeweb/keeweb/releases/download/v1.18.7/KeeWeb-1.18.7.win.x64.exe",
+   "size": 63026752,
+   "sha256": null
+  },
+  "zip": {
+   "tag": "v1.18.7",
+   "name": "KeeWeb-1.18.7.win.x64.zip",
+   "url": "https://github.com/keeweb/keeweb/releases/download/v1.18.7/KeeWeb-1.18.7.win.x64.zip",
+   "size": 83753334,
+   "sha256": null
+  }
+ },
+ {
+  "repo": "th-ch/youtube-music",
+  "old": {
+   "tag": "v3.12.0",
+   "name": "YouTube-Music-3.12.0.exe",
+   "url": "https://github.com/pear-devs/pear-desktop/releases/download/v3.12.0/YouTube-Music-3.12.0.exe",
+   "size": 287332219,
+   "sha256": "877841bdda4457d4f9d5c3d051c724c2aa363e15229bdf8b2dc955971b8cd24e"
+  },
+  "new": {
+   "tag": "v3.12.1",
+   "name": "YouTube-Music-3.12.1.exe",
+   "url": "https://github.com/pear-devs/pear-desktop/releases/download/v3.12.1/YouTube-Music-3.12.1.exe",
+   "size": 238034360,
+   "sha256": "ddc87114ff31a7441fc1536e521a342eabcc7cd347ddfb720d899f1e030aa377"
+  }
+ },
+ {
+  "repo": "ProtonMail/inbox-desktop",
+  "old": {
+   "tag": "1.0.5",
+   "name": "Proton.Mail-1.0.5.Setup.exe",
+   "url": "https://github.com/ProtonMail/inbox-desktop/releases/download/1.0.5/Proton.Mail-1.0.5.Setup.exe",
+   "size": 106500984,
+   "sha256": null
+  },
+  "new": {
+   "tag": "1.0.6",
+   "name": "Proton.Mail-1.0.6.Setup.exe",
+   "url": "https://github.com/ProtonMail/inbox-desktop/releases/download/1.0.6/Proton.Mail-1.0.6.Setup.exe",
+   "size": 106509920,
+   "sha256": null
+  },
+  "zip": {
+   "tag": "1.0.6",
+   "name": "Proton.Mail-win32-x64-1.0.6.zip",
+   "url": "https://github.com/ProtonMail/inbox-desktop/releases/download/1.0.6/Proton.Mail-win32-x64-1.0.6.zip",
+   "size": 108958909,
+   "sha256": null
+  }
+ },
+ {
+  "repo": "electerm/electerm",
+  "old": {
+   "tag": "v6.8.6",
+   "name": "electerm-6.8.6-win-x64-installer.exe",
+   "url": "https://github.com/electerm/electerm/releases/download/v6.8.6/electerm-6.8.6-win-x64-installer.exe",
+   "size": 117380115,
+   "sha256": "5565e3cce776fefc3a54f01acd400c26a3ba093b71f22d97d8b8190c7e981c01"
+  },
+  "new": {
+   "tag": "v7.0.6",
+   "name": "electerm-7.0.6-win-x64-installer.exe",
+   "url": "https://github.com/electerm/electerm/releases/download/v7.0.6/electerm-7.0.6-win-x64-installer.exe",
+   "size": 118385130,
+   "sha256": "c3ee733069e67914ee4cff22777b76e4c7c4c8f823bb44d8839d1c70af6efce1"
+  }
+ }
+]
