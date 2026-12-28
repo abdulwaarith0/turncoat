@@ -1544,9 +1544,77 @@ Files beside the archive are no longer compared against the index (cherry-studio
 - Windows builds published only as `.exe` (NSIS installers, portable programs) or other 7-Zip
   archives aren't in the eval; turncoat reads an installed app's folder, not the installer.
 
+## v2: Electron, Windows installers (2026-12-28)
+
+### What was built
+
+- turncoat reads a Windows installer as the app it installs: `turncoat diff
+  MyApp-Setup-1.4.0.exe MyApp-Setup-1.5.0.exe`, `turncoat inspect MyApp-Setup.exe`. A file that
+  starts as a program (`MZ`) or a 7z archive is opened as one.
+  - electron-builder's NSIS installers and portable programs carry the app as a 7z archive
+    (`app-64.7z`) after the program. turncoat finds each 7z archive in the file and takes the
+    one whose main program is built for x64 (then ia32, then the rest), so an installer for
+    several processors reads as its x64 app.
+  - Squirrel's `Setup.exe` (Electron Forge) carries a zip in its resources holding
+    `<app>-<version>-full.nupkg`, itself a zip with the app under `lib/net45/`.
+  - A `.7z` archive is read the same way.
+- `sevenz.rs`, a 7z reader: the archive's own header and its compressed header, LZMA, LZMA2,
+  BCJ (x86) and BCJ2, as electron-builder writes them. Every stream is checked against its CRC,
+  and the reader is bounded (a 64 MiB header, 500,000 entries, 8 coders a folder, a 256 MiB
+  dictionary). The decompressors are `lzma-rust2` 0.27.0 with only its `std` feature, which has
+  no `unsafe` code and no dependencies; `turncoat inspect crates:lzma-rust2@0.27.0` gives no new
+  behavior.
+- What is copied out, to a temporary folder removed afterwards: the programs at the app's root
+  and its V8 snapshots, `resources/*.asar` and the folders beside them (`app.asar.unpacked`,
+  `app/`). Names that would land outside the folder or can't be Windows file names (`..`, `:`,
+  `CON`, `LPT9.log`) stop the read; so do more than 200,000 files or 4 GiB. Nothing is run.
+- The harness has an installer mode (`electron_pairs.py ... exe`,
+  `eval/benign-electron-exe.json`): an x64 `.exe` of at least 20 MB, and the new release's
+  Windows `.zip` or `.nupkg` when it has one, diffed against the installer both ways.
+
+### Checks
+
+- Fixtures, with archives written by the tests: an NSIS-style installer reads as its app
+  (folder and installer give no finding either way), and with its archive changed and the
+  recorded hash left gives HIGH `electron.integrity.header` "in Todo.exe"; an installer for
+  several processors reads as x64; a Squirrel `Setup.exe` reads as its nupkg; an archive with a
+  bad CRC, a name that climbs out (`../`) and an installer with no app are refused. Every
+  coder chain electron-builder uses (Copy, LZMA2, LZMA2 + BCJ, BCJ2) is in them.
+- Real installers: Hyper 3.4.1 (BCJ2) reads as 2,626 files; Hyper 3.4.0 -> 3.4.1 gives LOW
+  `electron.snapshot.rebuilt` twice, as on Linux and macOS, so the snapshots are copied out.
+  Proton Mail 1.0.6 (Squirrel) and Tabby 1.0.238 (LZMA2 + BCJ, records its archive's hash): the
+  release's zip and its installer give no finding either way.
+
+### Evals
+
+- Windows installers (`RESULTS-electron-exe.md`, 37 of 38 read: 30 electron-builder, 7
+  Squirrel): `diff` 1 HIGH, `inspect` 2 HIGH (beekeeper-studio and cherry-studio, as on Linux
+  and macOS). In 16 of 17 apps the release's zip and its installer give no finding either way.
+- The 17th was a wrong pair: electron/fiddle's `-full.nupkg` is its ia32 build (Squirrel names
+  every processor's package the same), so its snapshots differ from the x64 installer's.
+  `electron_pairs.py` now leaves an unnamed nupkg out when the release has setups for other
+  processors. Round 3's Windows pair for Fiddle was x64 -> ia32 for the same reason (noted in
+  `RESULTS-electron-win.md`; its Electron changed, so nothing there depended on it).
+- The diff HIGH, mockoon 9.11.0 -> 9.12.0, isn't the installer's: the Linux `.deb` builds of
+  the two versions give the same. Mockoon's updater `spawn` is in both; 9.11.0 registers it with
+  `ipcMain.on` (T2), 9.12.0 through a local helper that calls `ipcMain.on`, which turncoat reads
+  as a call at startup (T1).
+- Median 34 s to diff a pair of installers, 154 s for insomnia's two 530 MiB ones.
+
+### Limits
+
+- Plain NSIS installers (keeweb), which compress their files themselves and keep the names
+  only in their script, aren't read; nor are MSI or MSIX/AppX packages, or web setups that
+  download the app.
+- The harness can't unpack BCJ2-coded programs in Python, so it doesn't check the hashes and
+  fuses of installer programs itself; the same-release diffs stand in.
+- A dependency was added: `lzma-rust2`.
+
 ## Next
 
-- Electron, continued: Windows `.exe` builds in the eval (most apps publish only those).
+- Electron, continued: follow an IPC handler through a local helper that registers it
+  (`function on(channel, handler) { ipcMain.on(channel, handler) }`), so it stays T2: Mockoon
+  9.12.0's false HIGH. Plain NSIS installers.
 - First-release malware: 148 misses left (8.2%); most show nothing at any severity (no
   network, process or `exec` call at all: partial samples), the rest are call-time code that
   isn't a strong signal.
