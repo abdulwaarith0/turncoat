@@ -18,13 +18,13 @@ Reproduce: `python -I eval/harness_electron.py eval/benign-electron.json <turnco
 |---|---|---|
 | apps analyzed | 37 | 37 |
 | **HIGH+** | **0** | **2** (5.4%) |
-| MEDIUM (highest) | 3 | 7 |
+| MEDIUM (highest) | 4 | 7 |
 
 Three pairs couldn't be read: hydralauncher/hydra 5.0 isn't an Electron build (no `app.asar`),
 and electron/fiddle and Foundry376/Mailspring ship `.deb` files compressed with zstd, which the
 harness's Python can't unpack.
 
-Time to diff a pair: median 6.8 s, slowest 168 s (anytype). Archives: median 50 MiB, largest
+Time to diff a pair: median 7.1 s, slowest 174 s (anytype). Archives: median 50 MiB, largest
 708 MiB (beekeeper-studio); two apps ship an unpacked `resources/app/` folder instead.
 
 ## Fuses, second archives and snapshots
@@ -74,6 +74,12 @@ Neither shows in `diff`: both apps already had the same code in the release befo
 
 - diff: new hosts referenced at start (freelens' theme credits, trilium's `git.new` link), and
   `Module._compile` in a lint tool bundled by upscayl.
+- diff: insomnia 13.5.0: "Code that runs when the app starts now makes network requests
+  (dns/promises.lookup)" in `entry.main.min.js`. The new `src/main/safe-fetch.ts` builds an
+  HTTP client as the app starts and gives it a lookup function, which turncoat counts as able
+  to run then. Until IPC handlers registered through a helper counted as later (2026-12-28,
+  `docs/MILESTONES.md`), 13.4.0's lookup in a lint helper only its handlers reach seemed to run
+  at start too, so this one wasn't new; the rows here are from the rerun after that change.
 - inspect: data sent to hosts the app names in code that runs later (AI providers in bruno,
   insomnia and lobe-chat, sync services, analytics).
 
@@ -96,7 +102,7 @@ one character per fuse, in Electron's order: `1` on, `0` off, `r` removed.
 | mattermost/desktop | v6.4.2 -> v6.4.3 | 45.2.1 | 10 | yes | app.asar | `010001001` | none | low |
 | logseq/logseq | 2.0.3 -> 2.0.4 | 42.11.16 | 182 | yes | app.asar | `101100011` | none | medium |
 | obsidianmd/obsidian-releases | v1.15.0 -> v1.15.1 | 43.8.4 -> 43.8.9 | 0 | yes | app.asar, obsidian.asar | `010000011` | info | low |
-| Kong/insomnia | core@13.4.0 -> core@13.5.0 | 43.2.0 | 587 | yes | app.asar | `101100011` | info | medium |
+| Kong/insomnia | core@13.4.0 -> core@13.5.0 | 43.2.0 | 587 | yes | app.asar | `101100011` | medium | medium |
 | Eugeny/tabby | v1.0.237 -> v1.0.238 | 43.7.0 | 29 | yes | app.asar | `000000011` | none | low |
 | podman-desktop/podman-desktop | v1.30.7 -> v1.31.0 | 44.4.2 -> 45.3.2 | 174 | yes | app.asar | `000000011` | info | low |
 | Heroic-Games-Launcher/HeroicGamesLauncher | v2.22.3 -> v2.22.4 | 43.1.1 | 29 | yes | app.asar | `101100011` | none | low |
