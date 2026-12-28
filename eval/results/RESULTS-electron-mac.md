@@ -26,7 +26,7 @@ Two pairs couldn't be read. For Kong/insomnia the pair maker took `inso-macos-13
 `inso` command-line tool; Insomnia's own zip (`Insomnia.Core-13.5.0.zip`) has no platform in
 its name. notable/notable's zip didn't open in Python's `zipfile`; this wasn't looked into.
 
-Time to diff a pair: median 10.7 s, slowest 166 s (anytype). Archives: median 92 MiB, largest
+Time to diff a pair: median 11.2 s, slowest 173 s (anytype). Archives: median 92 MiB, largest
 708 MiB (beekeeper-studio).
 
 ## Archive hashes, fuses and snapshots
