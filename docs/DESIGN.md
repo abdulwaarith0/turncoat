@@ -173,8 +173,8 @@ their install hooks, requests and processes (`eval/results/RESULTS-mcp*.md`).
 (`Contents/Resources/app.asar` on macOS): an archive with a JSON index, its own JavaScript and
 HTML, and the npm packages it bundles under `node_modules/`. Files that must stay on disk (native
 modules) sit beside it in `app.asar.unpacked/`. turncoat reads the archive itself (never
-extracting it to disk), an app's folder that holds one, an unpacked `resources/app/`, or a
-release `.zip`/`.tar.gz` with one inside. An archive on disk is read a file at a time (big
+extracting it to disk), an app's folder that holds one, an unpacked `resources/app/`, a
+release `.zip`/`.tar.gz` with one inside, or a Windows installer (below). An archive on disk is read a file at a time (big
 apps' archives run to 700 MB): native code (known by its first bytes), assets (images, fonts,
 media, source maps) and files over 64 MiB are known by size and hash and never held. The tiers:
 
@@ -202,10 +202,25 @@ app's own:
   `contextIsolation: false`, `sandbox: false`, `webSecurity: false` or
   `allowRunningInsecureContent: true`, so a page it shows can reach Node.js.
 
-Given the app's folder (or an `.asar` still inside it), turncoat also reads what Electron checks
-before the code: the executable beside `resources/` (on macOS, `Electron Framework`) for its fuses,
-and the hash of the archive's index the app records (`Info.plist`'s `ElectronAsarIntegrity` on
-macOS, the `INTEGRITY` resource in a Windows executable), both read as bytes, never run:
+Most apps publish their Windows builds only as installers. electron-builder's NSIS installer
+and portable program store the app as a 7z archive, kept as is after NSIS's header (an installer
+for several processors holds one per processor; the x64 one is read). Squirrel's `Setup.exe`
+(Electron Forge) keeps a zip in its resources that holds the app's `.nupkg`, a zip with the app
+under `lib/net45/`. turncoat finds the archive by its signature and reads its index itself
+(`sevenz`): 7-Zip's LZMA, LZMA2, BCJ and BCJ2 methods, decoded by `lzma-rust2` built without
+`unsafe` code, each file checked against its recorded CRC, the index, file count and
+dictionaries bounded. Only what is read below is copied out (the app's archives and their
+`.unpacked/` folders, an unpacked `resources/app/`, the programs beside `resources/`, the V8
+snapshots), into a private temporary folder, under names checked part by part, links skipped;
+the folder is then read as the app's and removed. Nothing in the installer is run. An NSIS
+installer that compresses its files itself (rather than storing electron-builder's 7z) isn't
+read: its file names are only in NSIS's install script.
+
+Given the app's folder (or an `.asar` still inside it, or an installer), turncoat also reads
+what Electron checks before the code: the executable beside `resources/` (on macOS, `Electron
+Framework`) for its fuses, and the hash of the archive's index the app records (`Info.plist`'s
+`ElectronAsarIntegrity` on macOS, the `INTEGRITY` resource in a Windows executable), both read as
+bytes, never run:
 
 - `electron.integrity.header` (HIGH, kept in `inspect`): the archive's index no longer matches the
   recorded hash. This catches what the per-file hashes can't: an archive repacked with
