@@ -1282,6 +1282,219 @@ impl<'a> Visit<'a> for Mentions<'_, '_> {
 // What runs while the module loads
 // ---------------------------------------------------------------------------------------------
 
+/// A call that keeps the handlers it's given for later (see [`Host::later`]): `ipcMain.on`,
+/// with `ipcMain` a name or a property (`electron_1.ipcMain.on`), or a method named alone.
+fn keeps_for_later(later: &[&str], callee: &Expression<'_>) -> bool {
+    let Expression::StaticMemberExpression(m) = callee.without_parentheses() else {
+        return false;
+    };
+    let method = m.property.name.as_str();
+    let object = match m.object.without_parentheses() {
+        Expression::Identifier(id) => Some(id.name.as_str()),
+        Expression::StaticMemberExpression(o) => Some(o.property.name.as_str()),
+        _ => None,
+    };
+    later.iter().any(|p| match p.split_once('.') {
+        Some((obj, meth)) => meth == method && object == Some(obj),
+        None => *p == method,
+    })
+}
+
+/// Local functions that keep a handler for later: every use of one of their parameters passes
+/// it to a call that keeps it (`function on(channel, handler) { ipcMain.on(channel, handler) }`)
+/// or sits inside a function handed to one (`ipcMain.on(channel, (e, ...a) => check(e) &&
+/// handler(e, ...a))`). A handler passed to one of them is kept for later too. A parameter
+/// used any other way (`handler()` there and then) runs with the call, as before.
+#[derive(Default)]
+struct Registrars {
+    /// The function's name -> for each parameter, whether only later code uses it.
+    later: HashMap<Key, Vec<bool>>,
+}
+
+impl Registrars {
+    fn new(program: &oxc_ast::ast::Program<'_>, names: Names<'_>, later_calls: &[&str]) -> Self {
+        let mut found = Registrars::default();
+        if later_calls.is_empty() {
+            return found;
+        }
+        // A helper may pass its handler on to another helper: settle them over a few passes.
+        for _ in 0..4 {
+            let mut scan = RegistrarScan {
+                names,
+                later_calls,
+                known: &found,
+                depth: 0,
+                deferred: HashMap::new(),
+                functions: HashMap::new(),
+                rebound: HashSet::new(),
+            };
+            scan.visit_program(program);
+            let mut later = HashMap::new();
+            for (key, bodies) in &scan.functions {
+                if scan.rebound.contains(key) {
+                    continue;
+                }
+                // The name may hold several functions: a parameter is kept only by all of them.
+                let n = bodies.iter().map(Vec::len).min().unwrap_or(0);
+                let flags: Vec<bool> = (0..n)
+                    .map(|i| {
+                        bodies.iter().all(|params| {
+                            params[i].is_some_and(|symbol| {
+                                let total = names.scoping.get_resolved_reference_ids(symbol).len();
+                                total > 0 && scan.deferred.get(&symbol) == Some(&total)
+                            })
+                        })
+                    })
+                    .collect();
+                if flags.contains(&true) {
+                    later.insert(key.clone(), flags);
+                }
+            }
+            if later == found.later {
+                break;
+            }
+            found.later = later;
+        }
+        found
+    }
+
+    /// For a call to one of them, which arguments it keeps for later.
+    fn positions(&self, names: Names<'_>, callee: &Expression<'_>) -> Option<&[bool]> {
+        if self.later.is_empty() {
+            return None;
+        }
+        match callee.without_parentheses() {
+            Expression::Identifier(id) => self.later.get(&names.reference(id)).map(Vec::as_slice),
+            _ => None,
+        }
+    }
+}
+
+struct RegistrarScan<'s> {
+    names: Names<'s>,
+    later_calls: &'s [&'s str],
+    known: &'s Registrars,
+    /// How many functions kept for later the walk is inside, within the current function.
+    depth: usize,
+    /// Parameter -> how many of its uses are in code kept for later.
+    deferred: HashMap<SymbolId, usize>,
+    /// Name -> the parameters of each function bound to it.
+    functions: HashMap<Key, Vec<Vec<Option<SymbolId>>>>,
+    /// Names also given something other than a function.
+    rebound: HashSet<Key>,
+}
+
+impl<'a> RegistrarScan<'_> {
+    /// A function bound to `key`; uses of its parameters are counted from its own body down.
+    fn bind(&mut self, key: Key, value: &Expression<'a>) {
+        let params = match value.without_parentheses() {
+            Expression::FunctionExpression(f) => &f.params,
+            Expression::ArrowFunctionExpression(a) => &a.params,
+            other => {
+                self.rebound.insert(key);
+                self.visit_expression(other);
+                return;
+            }
+        };
+        self.params(key, params);
+        let saved = std::mem::replace(&mut self.depth, 0);
+        self.visit_expression(value);
+        self.depth = saved;
+    }
+
+    fn params(&mut self, key: Key, params: &oxc_ast::ast::FormalParameters<'a>) {
+        let symbols = params
+            .items
+            .iter()
+            .map(|p| match &p.pattern {
+                BindingPattern::BindingIdentifier(id) => id.symbol_id.get(),
+                _ => None,
+            })
+            .collect();
+        self.functions.entry(key).or_default().push(symbols);
+    }
+}
+
+impl<'a> Visit<'a> for RegistrarScan<'_> {
+    fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
+        let all = keeps_for_later(self.later_calls, &it.callee);
+        let some = if all {
+            None
+        } else {
+            self.known.positions(self.names, &it.callee)
+        };
+        if !all && some.is_none() {
+            walk::walk_call_expression(self, it);
+            return;
+        }
+        self.visit_expression(&it.callee);
+        for (i, argument) in it.arguments.iter().enumerate() {
+            let kept = all || some.is_some_and(|p| p.get(i) == Some(&true));
+            match argument
+                .as_expression()
+                .map(Expression::without_parentheses)
+            {
+                // Passed on, or called from inside a handler: not run by the call itself.
+                Some(
+                    e @ (Expression::Identifier(_)
+                    | Expression::FunctionExpression(_)
+                    | Expression::ArrowFunctionExpression(_)),
+                ) if kept => {
+                    self.depth += 1;
+                    self.visit_expression(e);
+                    self.depth -= 1;
+                }
+                _ => self.visit_argument(argument),
+            }
+        }
+    }
+
+    fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
+        if self.depth > 0
+            && let Key::Symbol(symbol) = self.names.reference(it)
+        {
+            *self.deferred.entry(symbol).or_default() += 1;
+        }
+    }
+
+    fn visit_function(&mut self, it: &oxc_ast::ast::Function<'a>, flags: oxc_semantic::ScopeFlags) {
+        if it.r#type == oxc_ast::ast::FunctionType::FunctionDeclaration
+            && let Some(id) = &it.id
+        {
+            self.params(self.names.binding(id), &it.params);
+            let saved = std::mem::replace(&mut self.depth, 0);
+            walk::walk_function(self, it, flags);
+            self.depth = saved;
+        } else {
+            walk::walk_function(self, it, flags);
+        }
+    }
+
+    fn visit_variable_declarator(&mut self, it: &VariableDeclarator<'a>) {
+        match (&it.id, &it.init) {
+            (BindingPattern::BindingIdentifier(id), Some(init)) => {
+                self.bind(self.names.binding(id), init);
+            }
+            _ => walk::walk_variable_declarator(self, it),
+        }
+    }
+
+    fn visit_assignment_expression(&mut self, it: &AssignmentExpression<'a>) {
+        match &it.left {
+            AssignmentTarget::AssignmentTargetIdentifier(id) => {
+                let key = self.names.reference(id);
+                if it.operator == oxc_ast::ast::AssignmentOperator::Assign {
+                    self.bind(key, &it.right);
+                } else {
+                    self.rebound.insert(key);
+                    self.visit_expression(&it.right);
+                }
+            }
+            _ => walk::walk_assignment_expression(self, it),
+        }
+    }
+}
+
 /// The parts of a module that don't run when it is imported: function bodies nothing calls
 /// while it loads, and class methods. A fact inside one counts as call-time (T2), as in Python.
 struct LoadModel {
@@ -1295,10 +1508,12 @@ impl LoadModel {
     /// One walk splits the module into units of code, each with the condition under which it
     /// runs; then the units that run are settled from the top level down.
     fn new(program: &oxc_ast::ast::Program<'_>, names: Names<'_>, host: &Host) -> Self {
+        let registrars = Registrars::new(program, names, host.later);
         let mut scan = LoadScan {
             names,
             host_calls: host.calls,
             later_calls: host.later,
+            registrars: &registrars,
             units: vec![Unit {
                 parent: 0,
                 trigger: Trigger::Always,
@@ -1453,6 +1668,8 @@ struct LoadScan<'s> {
     host_calls: &'s [&'s str],
     /// Calls whose handlers run later (see [`Host::later`]).
     later_calls: &'s [&'s str],
+    /// Local functions that pass handlers on to those calls.
+    registrars: &'s Registrars,
     units: Vec<Unit>,
     current: usize,
     /// Code that never runs on load (methods, functions stored where nothing calls them).
@@ -1731,26 +1948,20 @@ impl<'a> Visit<'a> for LoadScan<'_> {
         // In an extension, `vscode.commands.registerCommand(id, handler)` keeps the handler
         // for when the user runs the command; in an Electron app, `ipcMain.handle(channel,
         // handler)` for when a window asks. Event handlers (`onDidChangeTextDocument`,
-        // `app.on('ready')`) run unasked, so they keep running with the code around them.
-        let command = match it.callee.without_parentheses() {
-            Expression::StaticMemberExpression(m) => {
-                let method = m.property.name.as_str();
-                let object = match m.object.without_parentheses() {
-                    Expression::Identifier(id) => Some(id.name.as_str()),
-                    Expression::StaticMemberExpression(o) => Some(o.property.name.as_str()),
-                    _ => None,
-                };
-                self.later_calls.iter().any(|p| match p.split_once('.') {
-                    Some((obj, meth)) => meth == method && object == Some(obj),
-                    None => *p == method,
-                })
-            }
-            _ => false,
-        };
-        if command {
+        // `app.on('ready')`) run unasked, so they keep running with the code around them. So
+        // does a local function that only passes its handler on to one (see [`Registrars`]).
+        if keeps_for_later(self.later_calls, &it.callee) {
             for argument in &it.arguments {
                 match argument.as_expression() {
                     Some(e) => self.value(e, Value::Later),
+                    None => self.visit_argument(argument),
+                }
+            }
+        } else if let Some(later) = self.registrars.positions(self.names, &it.callee) {
+            for (i, argument) in it.arguments.iter().enumerate() {
+                match argument.as_expression() {
+                    Some(e) if later.get(i) == Some(&true) => self.value(e, Value::Later),
+                    Some(e) => self.value(e, Value::Run),
                     None => self.visit_argument(argument),
                 }
             }
@@ -3116,5 +3327,85 @@ app.on('ready', () => cp.spawn('b'));
                 "6 later child_process.fork",
             ]
         );
+    }
+
+    #[test]
+    fn electron_handlers_through_a_helper() {
+        let when = |src: &str| -> Vec<String> {
+            let src = format!(
+                "const {{ ipcMain }} = require('electron');\nconst cp = require('child_process');\n{src}"
+            );
+            let mut v: Vec<String> = analyze_hosted("main.js", &src, &Host::ELECTRON)
+                .facts
+                .iter()
+                .filter(|f| f.capability == Capability::ExecProcess && !f.binding_site)
+                .map(|f| {
+                    let when = if f.deferred { "later" } else { "load" };
+                    format!("{when} {}", f.api)
+                })
+                .collect();
+            v.sort();
+            v
+        };
+        let on = "function on(c, h) { ipcMain.on(c, h); }\n";
+        // The handler is only passed on, or only called from the handler `ipcMain.on` keeps
+        // (Mockoon's check of the sender), or through another helper: kept for later.
+        assert_eq!(
+            when(&format!("{on}on('a', () => cp.exec('a'));")),
+            ["later child_process.exec"]
+        );
+        assert_eq!(
+            when(
+                "const t = (r, o) => { ipcMain.on(r, (e, ...a) => { if (!e) return; return o(e, ...a); }); };\n\
+                 const update = () => cp.spawn('u');\n\
+                 t('b', () => { update(); });"
+            ),
+            ["later child_process.spawn"]
+        );
+        assert_eq!(
+            when(&format!(
+                "{on}const two = (c, h) => on(c, h);\ntwo('e', () => cp.execSync('e'));"
+            )),
+            ["later child_process.execSync"]
+        );
+        // The helper runs the handler itself, passes on what it returns, or the name is given
+        // a function that runs it: the handler runs with the call.
+        assert_eq!(
+            when("function now(c, h) { h(); ipcMain.on(c, h); }\nnow('c', () => cp.fork('c'));"),
+            ["load child_process.fork"]
+        );
+        assert_eq!(
+            when("function res(c, h) { ipcMain.on(c, h()); }\nres('d', () => cp.execFile('d'));"),
+            ["load child_process.execFile"]
+        );
+        assert_eq!(
+            when(
+                "let r = (c, h) => ipcMain.on(c, h);\nr = (c, h) => h();\nr('f', () => cp.spawnSync('f'));"
+            ),
+            ["load child_process.spawnSync"]
+        );
+        // A helper defined inside a handler counts from its own body: run there, it runs.
+        assert_eq!(
+            when(
+                "let g;\nipcMain.on('x', () => { g = (h) => { ipcMain.on('y', () => 0); h(); }; });\n\
+                 g(() => cp.exec('g'));"
+            ),
+            ["load child_process.exec"]
+        );
+    }
+
+    #[test]
+    fn extension_commands_through_a_helper() {
+        let src = "const cp = require('child_process');\nconst vscode = require('vscode');\n\
+                   function command(ctx, id, f) { ctx.subscriptions.push(vscode.commands.registerCommand(id, f)); }\n\
+                   function activate(c) { command(c, 'x', () => cp.exec('a')); }\n\
+                   module.exports = { activate };";
+        let facts = analyze_hosted("extension.js", src, &Host::VSCODE).facts;
+        let exec: Vec<bool> = facts
+            .iter()
+            .filter(|f| f.capability == Capability::ExecProcess && !f.binding_site)
+            .map(|f| f.deferred)
+            .collect();
+        assert_eq!(exec, [true]);
     }
 }
