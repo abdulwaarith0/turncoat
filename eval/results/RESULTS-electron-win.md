@@ -56,7 +56,11 @@ The harness reads each release's programs itself, in Python:
 
 - Apps that publish only `.exe` builds (an NSIS installer, a portable program) or another
   7-Zip-packed build aren't read; the harness can't unpack those, and they are most of the Windows builds on GitHub. arm64
-  and 32-bit builds were left out.
+  and 32-bit builds were left out, except one: electron/fiddle 0.39.0's `-full.nupkg` is its
+  ia32 build, 0.38.0's its x64 one (found on 2026-12-28,
+  [RESULTS-electron-exe.md](RESULTS-electron-exe.md)). Squirrel names every processor's package
+  the same, and a release keeps the last one uploaded. The pair's Electron changed too, so the
+  snapshot rule had nothing to compare; its findings are in the app's JavaScript.
 - That the hash rule fires on a Windows program is shown by a fixture and by one altered real
   release: electron/fiddle 0.39.0 with one character of the hash in `electron-fiddle.exe`
   changed gives HIGH `electron.integrity.header` "in electron-fiddle.exe" (`docs/MILESTONES.md`).
@@ -82,7 +86,7 @@ The Electron, archives, fuses and hash columns are the new release's, as the har
 | notable/notable | v1.8.3 -> v1.8.4 | 7.1.9 | 6 | no | app.asar | not found | none | none | low |
 | agalwood/Motrix | v2.6.1 -> v2.7.1 | 45.7.0 -> 45.8.1 | 16 | yes | app.asar, default_app.asar | `000001011` | matches | info | low |
 | minbrowser/min | v1.35.7 -> v1.35.8 | 43.4.1 -> 45.3.2 | folder | yes | folder | `101100001` | none | none | medium |
-| electron/fiddle | v0.38.0 -> v0.39.0 | 40.1.0 -> 40.8.5 | 20 | yes | app.asar | `00000101` | matches | medium | medium |
+| electron/fiddle (x64 -> ia32) | v0.38.0 -> v0.39.0 | 40.1.0 -> 40.8.5 | 20 | yes | app.asar | `00000101` | matches | medium | medium |
 | Foundry376/Mailspring | 1.26.2 -> 2.0.2 | 44.9.1 -> 45.6.1 | 116 | yes | app.asar | `101100011` | matches | info | medium |
 | keeweb/keeweb | v1.18.6 -> v1.18.7 | 12.0.7 | 1 | no | app.asar | `0` | none | none | low |
 | ProtonMail/inbox-desktop | 1.0.5 -> 1.0.6 | 29.0.1 | 0 | no | app.asar | `01001101` | none | none | low |
