@@ -627,3 +627,466 @@ fn snapshot_the_app_builds_itself() {
         ["HIGH - electron.snapshot.changed v8_context_snapshot.bin"]
     );
 }
+
+// Windows installers. The tests build them as electron-builder and Squirrel do: a 7z archive
+// stored in a program after an NSIS header, or a `.nupkg` in a zip in a program. The programs
+// are stand-ins, never run.
+
+mod sevenz_writer {
+    use std::io::Write;
+
+    use lzma_rust2::filter::bcj::BcjWriter;
+    use lzma_rust2::filter::bcj2::{Bcj2Options, Bcj2Writer};
+    use lzma_rust2::{Lzma2Options, Lzma2Writer, LzmaOptions, LzmaWriter};
+
+    /// How a file is packed, as 7-Zip packs an app's files and programs.
+    #[derive(Clone, Copy)]
+    pub enum Method {
+        Copy,
+        Lzma2,
+        /// x86 branch conversion, then LZMA2 (as Tabby's installer).
+        BcjLzma2,
+        /// BCJ2's four streams: LZMA, LZMA2, stored, and its range-coded one (as Hyper's).
+        Bcj2,
+    }
+
+    struct Coder {
+        id: Vec<u8>,
+        ins: u64,
+        props: Vec<u8>,
+    }
+
+    struct Folder {
+        coders: Vec<Coder>,
+        binds: Vec<(u64, u64)>,
+        packed: Vec<u64>,
+        sizes: Vec<u64>,
+        packs: Vec<Vec<u8>>,
+    }
+
+    fn num(out: &mut Vec<u8>, v: u64) {
+        if v < 0x80 {
+            out.push(v as u8);
+        } else {
+            out.push(0xFF);
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+    }
+
+    pub fn crc(b: &[u8]) -> u32 {
+        let mut c = flate2::Crc::new();
+        c.update(b);
+        c.sum()
+    }
+
+    fn lzma2(data: &[u8]) -> (Vec<u8>, Coder) {
+        let opts = Lzma2Options::with_preset(1);
+        let dict = opts.lzma_options.dict_size;
+        let mut w = Lzma2Writer::new(Vec::new(), opts);
+        w.write_all(data).unwrap();
+        let p = (0u8..40)
+            .find(|&p| (2 | (u32::from(p) & 1)) << (p / 2 + 11) >= dict)
+            .unwrap();
+        let coder = Coder {
+            id: vec![0x21],
+            ins: 1,
+            props: vec![p],
+        };
+        (w.finish().unwrap(), coder)
+    }
+
+    fn lzma(data: &[u8]) -> (Vec<u8>, Coder) {
+        let opts = LzmaOptions::with_preset(1);
+        let mut w = LzmaWriter::new_no_header(Vec::new(), &opts, false).unwrap();
+        w.write_all(data).unwrap();
+        let mut props = vec![w.props()];
+        props.extend_from_slice(&opts.dict_size.to_le_bytes());
+        let coder = Coder {
+            id: vec![3, 1, 1],
+            ins: 1,
+            props,
+        };
+        (w.finish().unwrap(), coder)
+    }
+
+    fn copy() -> Coder {
+        Coder {
+            id: vec![0],
+            ins: 1,
+            props: Vec::new(),
+        }
+    }
+
+    fn folder(method: Method, data: &[u8]) -> Folder {
+        let len = data.len() as u64;
+        match method {
+            Method::Copy => Folder {
+                coders: vec![copy()],
+                binds: vec![],
+                packed: vec![0],
+                sizes: vec![len],
+                packs: vec![data.to_vec()],
+            },
+            Method::Lzma2 => {
+                let (packed, coder) = lzma2(data);
+                Folder {
+                    coders: vec![coder],
+                    binds: vec![],
+                    packed: vec![0],
+                    sizes: vec![len],
+                    packs: vec![packed],
+                }
+            }
+            Method::BcjLzma2 => {
+                let mut w = BcjWriter::new_x86(Vec::new(), 0);
+                w.write_all(data).unwrap();
+                let filtered = w.finish().unwrap();
+                let (packed, coder) = lzma2(&filtered);
+                let bcj = Coder {
+                    id: vec![3, 3, 1, 3],
+                    ins: 1,
+                    props: Vec::new(),
+                };
+                Folder {
+                    coders: vec![coder, bcj],
+                    binds: vec![(1, 0)],
+                    packed: vec![0],
+                    sizes: vec![filtered.len() as u64, len],
+                    packs: vec![packed],
+                }
+            }
+            Method::Bcj2 => {
+                let opts = Bcj2Options {
+                    uncompressed_size: Some(len),
+                    ..Bcj2Options::default()
+                };
+                let mut w = Bcj2Writer::new(std::array::from_fn(|_| Vec::new()), &opts).unwrap();
+                w.write_all(data).unwrap();
+                let [main, call, jump, rc] = w.finish().unwrap();
+                let (main_packed, main_coder) = lzma(&main);
+                let (call_packed, call_coder) = lzma2(&call);
+                let bcj2 = Coder {
+                    id: vec![3, 3, 1, 0x1b],
+                    ins: 4,
+                    props: Vec::new(),
+                };
+                Folder {
+                    coders: vec![main_coder, call_coder, copy(), bcj2],
+                    binds: vec![(3, 0), (4, 1), (5, 2)],
+                    packed: vec![0, 1, 2, 6],
+                    sizes: vec![main.len() as u64, call.len() as u64, jump.len() as u64, len],
+                    packs: vec![main_packed, call_packed, jump, rc],
+                }
+            }
+        }
+    }
+
+    /// A 7z archive of `files`, one folder each, and of empty `dirs`.
+    pub fn archive(files: &[(&str, &[u8], Method)], dirs: &[&str]) -> Vec<u8> {
+        let folders: Vec<Folder> = files.iter().map(|(_, d, m)| folder(*m, d)).collect();
+        let mut body = Vec::new();
+        let mut pack_sizes = Vec::new();
+        for f in &folders {
+            for p in &f.packs {
+                body.extend_from_slice(p);
+                pack_sizes.push(p.len() as u64);
+            }
+        }
+        let mut h = vec![0x01, 0x04, 0x06];
+        num(&mut h, 0);
+        num(&mut h, pack_sizes.len() as u64);
+        h.push(0x09);
+        for s in &pack_sizes {
+            num(&mut h, *s);
+        }
+        h.extend_from_slice(&[0x00, 0x07, 0x0B]);
+        num(&mut h, folders.len() as u64);
+        h.push(0);
+        for f in &folders {
+            num(&mut h, f.coders.len() as u64);
+            for c in &f.coders {
+                let mut flags = c.id.len() as u8;
+                if c.ins != 1 {
+                    flags |= 0x10;
+                }
+                if !c.props.is_empty() {
+                    flags |= 0x20;
+                }
+                h.push(flags);
+                h.extend_from_slice(&c.id);
+                if c.ins != 1 {
+                    num(&mut h, c.ins);
+                    num(&mut h, 1);
+                }
+                if !c.props.is_empty() {
+                    num(&mut h, c.props.len() as u64);
+                    h.extend_from_slice(&c.props);
+                }
+            }
+            for (i, o) in &f.binds {
+                num(&mut h, *i);
+                num(&mut h, *o);
+            }
+            if f.packed.len() > 1 {
+                for p in &f.packed {
+                    num(&mut h, *p);
+                }
+            }
+        }
+        h.push(0x0C);
+        for f in &folders {
+            for s in &f.sizes {
+                num(&mut h, *s);
+            }
+        }
+        // No folder CRCs; each file's is in the substreams.
+        h.extend_from_slice(&[0x00, 0x08, 0x0A, 0x01]);
+        for (_, d, _) in files {
+            h.extend_from_slice(&crc(d).to_le_bytes());
+        }
+        h.extend_from_slice(&[0x00, 0x00, 0x05]);
+        let n = files.len() + dirs.len();
+        num(&mut h, n as u64);
+        if !dirs.is_empty() {
+            let mut bits = vec![0u8; n.div_ceil(8)];
+            for i in files.len()..n {
+                bits[i / 8] |= 0x80 >> (i % 8);
+            }
+            h.push(0x0E);
+            num(&mut h, bits.len() as u64);
+            h.extend_from_slice(&bits);
+        }
+        let mut names = vec![0u8];
+        for name in files.iter().map(|f| f.0).chain(dirs.iter().copied()) {
+            for u in name.encode_utf16().chain([0]) {
+                names.extend_from_slice(&u.to_le_bytes());
+            }
+        }
+        h.push(0x11);
+        num(&mut h, names.len() as u64);
+        h.extend_from_slice(&names);
+        h.extend_from_slice(&[0x00, 0x00]);
+        let mut start = Vec::new();
+        start.extend_from_slice(&(body.len() as u64).to_le_bytes());
+        start.extend_from_slice(&(h.len() as u64).to_le_bytes());
+        start.extend_from_slice(&crc(&h).to_le_bytes());
+        let mut out = b"7z\xBC\xAF\x27\x1C\x00\x04".to_vec();
+        out.extend_from_slice(&crc(&start).to_le_bytes());
+        out.extend_from_slice(&start);
+        out.extend_from_slice(&body);
+        out.extend_from_slice(&h);
+        out
+    }
+}
+
+use sevenz_writer::Method;
+
+/// A stand-in for an NSIS installer: a PE header, NSIS's signature where its data starts, then
+/// each 7z archive, stored as is.
+fn nsis_installer(payloads: &[&[u8]]) -> Vec<u8> {
+    let mut b = vec![0u8; 0x400];
+    b[..2].copy_from_slice(b"MZ");
+    b[0x3c..0x40].copy_from_slice(&0x80u32.to_le_bytes());
+    b[0x80..0x84].copy_from_slice(b"PE\0\0");
+    b.extend_from_slice(b"\0\0\0\0\xef\xbe\xad\xdeNullsoftInst");
+    b.extend_from_slice(&[0u8; 300]);
+    for p in payloads {
+        b.extend_from_slice(p);
+        b.extend_from_slice(&[0u8; 77]);
+    }
+    b
+}
+
+/// An Electron program for Windows built for `machine` (`IMAGE_FILE_MACHINE_*`).
+fn windows_program(machine: u16, asar_hash: Option<&str>) -> Vec<u8> {
+    let mut b = executable(true, LOCKED, asar_hash);
+    b[0x84..0x86].copy_from_slice(&machine.to_le_bytes());
+    b.extend_from_slice(b"Chrome/140.0.7339.41 Electron/38.2.0\0");
+    b
+}
+
+fn write_file(name: &str, bytes: &[u8]) -> PathBuf {
+    let dir =
+        std::env::temp_dir().join(format!("turncoat-installer-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(format!("{name}.exe"));
+    std::fs::write(&path, bytes).unwrap();
+    path
+}
+
+fn diff_paths(old: &Source, new: &Source) -> Result<Report, turncoat_core::Error> {
+    turncoat_core::diff(old, new, &options())
+}
+
+fn remove(source: &Source) {
+    let (Source::File(p) | Source::Dir(p)) = source else {
+        return;
+    };
+    let dir = if p.is_file() { p.parent().unwrap() } else { p };
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The files of an app as an installer carries them, the program last.
+fn app_files(code: &[u8], program: &[u8]) -> Vec<(String, Vec<u8>)> {
+    vec![
+        ("resources/app.asar".into(), code.to_vec()),
+        (
+            "resources/app.asar.unpacked/node_modules/keytar/keytar.node".into(),
+            b"\x7fELF native".to_vec(),
+        ),
+        (
+            "v8_context_snapshot.bin".into(),
+            b"official snapshot".to_vec(),
+        ),
+        ("locales/en-US.pak".into(), b"pak".to_vec()),
+        ("ffmpeg.dll".into(), b"MZ dll".to_vec()),
+        ("Todo.exe".into(), program.to_vec()),
+    ]
+}
+
+/// An app's files as a 7z, each method used, BCJ2 for the program as 7-Zip does.
+fn seven_z(files: &[(String, Vec<u8>)]) -> Vec<u8> {
+    let methods = [Method::Lzma2, Method::Copy, Method::BcjLzma2];
+    let list: Vec<(&str, &[u8], Method)> = files
+        .iter()
+        .enumerate()
+        .map(|(i, (p, b))| {
+            let m = if p.ends_with(".exe") {
+                Method::Bcj2
+            } else {
+                methods[i % methods.len()]
+            };
+            (p.as_str(), b.as_slice(), m)
+        })
+        .collect();
+    sevenz_writer::archive(&list, &["resources", "locales"])
+}
+
+fn refs(files: &[(String, Vec<u8>)]) -> Vec<(&str, &[u8])> {
+    files
+        .iter()
+        .map(|(p, b)| (p.as_str(), b.as_slice()))
+        .collect()
+}
+
+#[test]
+fn nsis_installer_reads_as_its_app() {
+    let code = pack(&files(&case_dir("clean-app-update").join("old")), true);
+    let program = windows_program(0x8664, Some(&header_sha256(&code)));
+    let app = app_files(&code, &program);
+    let folder = Source::Dir(layout("nsis-folder", &refs(&app)));
+    let exe = Source::File(write_file("nsis-same", &nsis_installer(&[&seven_z(&app)])));
+    // The same app, as a folder and as an installer, either way round: nothing new, and no
+    // hash, program or snapshot missed (which would show as one dropped or appearing).
+    for (old, new) in [(&folder, &exe), (&exe, &folder)] {
+        let report = diff_paths(old, new).expect("diff");
+        assert_eq!(report.ecosystem, "electron");
+        assert!(report.findings.is_empty(), "{:#?}", report.findings);
+    }
+    // The program is read from the installer: its recorded hash catches a repacked archive.
+    let patched = pack(&files(&case_dir("clean-app-update").join("new")), true);
+    let repacked = app_files(&patched, &program);
+    let new = Source::File(write_file(
+        "nsis-repacked",
+        &nsis_installer(&[&seven_z(&repacked)]),
+    ));
+    let report = diff_paths(&exe, &new).expect("diff");
+    let f = find(&report, "electron.integrity.header");
+    assert_eq!(f.severity, Severity::High);
+    assert!(f.message.contains("in Todo.exe"), "{}", f.message);
+    for s in [&folder, &exe, &new] {
+        remove(s);
+    }
+}
+
+#[test]
+fn installer_for_several_processors_reads_x64() {
+    let clean = pack(&files(&case_dir("clean-app-update").join("old")), true);
+    let other = pack(&files(&case_dir("clean-app-update").join("new")), true);
+    let x64 = seven_z(&app_files(&clean, &windows_program(0x8664, None)));
+    let arm64 = seven_z(&app_files(&other, &windows_program(0xAA64, None)));
+    let old = Source::File(write_file("multi-old", &nsis_installer(&[&x64])));
+    let new = Source::File(write_file("multi-new", &nsis_installer(&[&arm64, &x64])));
+    let report = diff_paths(&old, &new).expect("diff");
+    assert!(report.findings.is_empty(), "{:#?}", report.findings);
+    remove(&old);
+    remove(&new);
+}
+
+#[test]
+fn squirrel_setup_reads_its_nupkg() {
+    use std::io::Write;
+    let code = pack(&files(&case_dir("clean-app-update").join("old")), true);
+    let program = windows_program(0x8664, Some(&header_sha256(&code)));
+    let zip = |entries: &[(String, Vec<u8>)]| {
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let opts = zip::write::SimpleFileOptions::default();
+        for (p, b) in entries {
+            zip.start_file(p.as_str(), opts).unwrap();
+            zip.write_all(b).unwrap();
+        }
+        zip.finish().unwrap().into_inner()
+    };
+    let app = app_files(&code, &program);
+    let mut nupkg: Vec<(String, Vec<u8>)> = app
+        .iter()
+        .map(|(p, b)| (format!("lib/net45/{p}"), b.clone()))
+        .collect();
+    nupkg.push(("todo.nuspec".into(), b"<package/>".to_vec()));
+    let outer = zip(&[
+        ("RELEASES".into(), b"SHA1 todo-1.0.0-full.nupkg 1".to_vec()),
+        ("todo-1.0.0-full.nupkg".into(), zip(&nupkg)),
+        ("Update.exe".into(), b"MZ update".to_vec()),
+    ]);
+    // Squirrel's Setup.exe keeps the zip in its resources, with more of the program after it.
+    let mut setup = vec![0u8; 0x400];
+    setup[..2].copy_from_slice(b"MZ");
+    setup.extend_from_slice(&outer);
+    setup.extend_from_slice(&[0u8; 0x200]);
+    let folder = Source::Dir(layout("squirrel-folder", &refs(&app)));
+    let exe = Source::File(write_file("squirrel", &setup));
+    for (old, new) in [(&folder, &exe), (&exe, &folder)] {
+        let report = diff_paths(old, new).expect("diff");
+        assert!(report.findings.is_empty(), "{:#?}", report.findings);
+    }
+    remove(&folder);
+    remove(&exe);
+}
+
+#[test]
+fn hostile_installers_are_refused() {
+    let code = pack(&files(&case_dir("clean-app-update").join("old")), true);
+    let good = Source::Dir(layout("hostile-good", &[("resources/app.asar", &code)]));
+    let refused = |name: &str, bytes: &[u8]| {
+        let exe = Source::File(write_file(name, bytes));
+        let err = diff_paths(&good, &exe).expect_err(name).to_string();
+        remove(&exe);
+        err
+    };
+    // A file that doesn't match its CRC.
+    let mut archive = sevenz_writer::archive(&[("resources/app.asar", &code, Method::Copy)], &[]);
+    let at = 32 + code.len() / 2;
+    archive[at] ^= 1;
+    let err = refused("crc", &nsis_installer(&[&archive]));
+    assert!(err.contains("doesn't match its CRC"), "{err}");
+    // A name that climbs out of the app's folder is never written.
+    let archive = sevenz_writer::archive(
+        &[
+            ("resources/app.asar", &code, Method::Copy),
+            (
+                "resources/app.asar.unpacked/../../escaped.exe",
+                b"MZ",
+                Method::Copy,
+            ),
+        ],
+        &[],
+    );
+    let err = refused("climb", &nsis_installer(&[&archive]));
+    assert!(err.contains("unsafe file name"), "{err}");
+    assert!(!std::env::temp_dir().join("escaped.exe").exists());
+    // A program with nothing turncoat reads in it.
+    let err = refused("plain-program", &executable(true, LOCKED, None));
+    assert!(err.contains("no Electron app found"), "{err}");
+    remove(&good);
+}
