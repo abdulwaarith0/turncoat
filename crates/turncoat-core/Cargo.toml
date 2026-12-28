@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 base64.workspace = true
 flate2.workspace = true
+lzma-rust2.workspace = true
 nodejs-semver.workspace = true
 oxc_allocator.workspace = true
 oxc_ast.workspace = true
@@ -37,5 +38,6 @@ zip.workspace = true
 
 [dev-dependencies]
 flate2.workspace = true
+lzma-rust2 = { workspace = true, features = ["encoder"] }
 sha2.workspace = true
 tar.workspace = true
