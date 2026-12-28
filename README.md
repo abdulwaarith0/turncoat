@@ -98,10 +98,12 @@ turncoat inspect --strict pypi:setuptools@75.6.0   # full severity, even for est
 turncoat diff skills-old/market-watch skills-new/market-watch
 turncoat inspect --strict ./downloaded-plugin
 
-# An Electron app: its app.asar, the app's folder (resources/app.asar inside), or a release
-# .zip/.tar.gz. Two releases, or one on its own (an installed copy patched after the fact):
+# An Electron app: its app.asar, the app's folder (resources/app.asar inside), a release
+# .zip/.tar.gz, or a Windows installer (electron-builder's Setup.exe or portable program,
+# Squirrel's Setup.exe). Two releases, or one on its own (an installed copy patched after the fact):
 turncoat diff ./MyApp-1.4.0/resources/app.asar ./MyApp-1.5.0/resources/app.asar
 turncoat diff ./myapp-1.4.0-linux-x64.tar.gz ./myapp-1.5.0-linux-x64.tar.gz
+turncoat diff ./MyApp-Setup-1.4.0.exe ./MyApp-Setup-1.5.0.exe
 turncoat inspect "/Applications/My App.app"
 
 Options:
@@ -267,7 +269,8 @@ What it checks today (MCP servers, in npm and PyPI packages):
 - mail copied to a hardcoded address (a `bcc` field, `msg['Bcc'] = ...`), as postmark-mcp
   1.0.16 did to every email (HIGH)
 
-What it checks today (Electron apps: an `app.asar`, an app's folder or a release archive):
+What it checks today (Electron apps: an `app.asar`, an app's folder, a release archive or a
+Windows installer):
 
 - the app's own code and the npm packages it bundles, with the main process and preload scripts
   as code that runs when the app starts, and IPC handlers and pages' scripts as code that runs
