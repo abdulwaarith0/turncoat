@@ -17,6 +17,7 @@ pub mod diff;
 pub mod electron;
 pub mod fetch;
 pub mod graph;
+pub mod installer;
 pub mod js;
 pub mod lockfile;
 pub mod mcp;
@@ -28,6 +29,7 @@ pub mod pypi;
 pub mod pypi_index;
 pub mod python;
 pub mod rust;
+pub mod sevenz;
 pub mod skill;
 pub mod tree;
 pub mod vscode;
@@ -678,6 +680,9 @@ fn analyze_local(source: &Source) -> Result<diff::PackageAnalysis, Error> {
             if starts_as_asar(path)? {
                 return analyze_app(path);
             }
+            if may_be_installer(path)? {
+                return analyze_installer(path);
+            }
             let bytes = read_archive_file(path)?;
             analyze_tree(&fetch::unpack_archive(&bytes, tree::Limits::default())?)
         }
@@ -745,6 +750,26 @@ fn starts_as_asar(path: &Path) -> Result<bool, Error> {
         .and_then(|f| f.take(17).read_to_end(&mut head))
         .map_err(|e| Error::io(path, e))?;
     Ok(asar::is_asar(&head))
+}
+
+/// Whether the file at `path` starts like a Windows program or a 7z archive.
+fn may_be_installer(path: &Path) -> Result<bool, Error> {
+    use std::io::Read;
+    let mut head = Vec::with_capacity(6);
+    std::fs::File::open(path)
+        .and_then(|f| f.take(6).read_to_end(&mut head))
+        .map_err(|e| Error::io(path, e))?;
+    Ok(installer::may_be_installer(&head))
+}
+
+/// An Electron app's Windows installer, or a `.7z` of the app: its files are copied out to a
+/// temporary folder, read as an app's folder, and removed (see [`installer`]).
+fn analyze_installer(path: &Path) -> Result<diff::PackageAnalysis, Error> {
+    let dir = installer::TempDir::new().map_err(|e| Error::io(&std::env::temp_dir(), e))?;
+    installer::extract_app(path, dir.path())?;
+    let app = electron_in_dir(dir.path())
+        .ok_or_else(|| Error::BadArchive(format!("{}: no Electron app in it", path.display())))?;
+    analyze_app(&app)
 }
 
 /// An `.asar` on disk, read a file at a time (apps' archives run to hundreds of megabytes).
