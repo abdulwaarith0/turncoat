@@ -19,14 +19,14 @@ Reproduce: `python -I eval/harness_electron.py eval/benign-electron-win.json <tu
 |---|---|---|
 | apps analyzed | 17 | 17 |
 | **HIGH+** | **0** | **0** |
-| MEDIUM (highest) | 3 | 6 |
+| MEDIUM (highest) | 4 | 6 |
 
 The two apps whose `inspect` is HIGH on Linux and macOS (beekeeper-studio, cherry-studio) ship
 only `.exe` builds for Windows (an installer and a portable program), so they aren't in this set.
 
 One pair couldn't be read: hydralauncher/hydra 5.0 isn't an Electron build, as on Linux.
 
-Time to diff a pair: median 8.7 s, slowest 75 s (Mailspring). Archives: median 29 MiB, largest
+Time to diff a pair: median 9.0 s, slowest 73 s (Mailspring). Archives: median 29 MiB, largest
 582 MiB (insomnia); min ships a `resources/app/` folder instead.
 
 ## Archive hashes, fuses and snapshots
@@ -51,6 +51,12 @@ The harness reads each release's programs itself, in Python:
 - trilium's `git.new` link and upscayl's bundled lint tool, as on Linux.
 - electron/fiddle 0.39.0: the newly bundled `.webpack/sfw/dist/sfw.mjs` makes HTTPS requests and
   starts processes, in code that runs when called (T2), as on macOS.
+- insomnia 13.5.0: "Code that runs when the app starts now makes network requests
+  (dns/promises.lookup)" in `entry.main.min.js`. The new `src/main/safe-fetch.ts` builds an
+  HTTP client as the app starts and gives it a lookup function, which turncoat counts as able
+  to run then. Until IPC handlers registered through a helper counted as later (2026-12-28,
+  `docs/MILESTONES.md`), 13.4.0's lookup in a lint helper only its handlers reach seemed to run
+  at start too, so this one wasn't new; the rows here, as on Linux, are from the rerun after that change.
 
 ## What this doesn't cover
 
@@ -74,7 +80,7 @@ The Electron, archives, fuses and hash columns are the new release's, as the har
 |---|---|---|---|---|---|---|---|---|---|
 | mattermost/desktop | v6.4.2 -> v6.4.3 | 45.2.1 | 10 | yes | app.asar | `010001001` | matches | none | low |
 | logseq/logseq | 2.0.3 -> 2.0.4 | 42.11.16 | 182 | yes | app.asar | `101100011` | matches | none | medium |
-| Kong/insomnia | core@13.4.0 -> core@13.5.0 | 43.2.0 | 582 | yes | app.asar | `101100011` | matches | info | medium |
+| Kong/insomnia | core@13.4.0 -> core@13.5.0 | 43.2.0 | 582 | yes | app.asar | `101100011` | matches | medium | medium |
 | Eugeny/tabby | v1.0.237 -> v1.0.238 | 43.7.0 | 29 | yes | app.asar | `000000011` | matches | none | low |
 | balena-io/etcher | v2.1.9 -> v2.1.12 | 44.9.1 | 4 | yes | app.asar | `101100011` | matches | none | low |
 | webtorrent/webtorrent-desktop | v0.23.0 -> v0.24.0 | 10.0.0-beta.11 -> 10.1.0 | 34 | no | app.asar | not found | none | info | low |
