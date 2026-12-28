@@ -20,8 +20,8 @@ Reproduce: `python -I eval/harness_electron.py eval/benign-electron-exe.json <tu
 | | diff (latest update) | inspect (new release alone) |
 |---|---|---|
 | apps analyzed | 37 | 37 |
-| **HIGH+** | **1** | **2** |
-| MEDIUM (highest) | 6 | 8 |
+| **HIGH+** | **0** | **2** |
+| MEDIUM (highest) | 7 | 8 |
 
 - **Installers read**: 37 of 38. 30 are electron-builder builds (NSIS installers and portable
   programs, both holding a 7z archive), 7 are Squirrel `Setup.exe` files (Electron Forge). The
@@ -35,18 +35,20 @@ Reproduce: `python -I eval/harness_electron.py eval/benign-electron-exe.json <tu
   machine `0x14c`), while the installer is x64. Its snapshots differ because its processor does.
   `electron_pairs.py` now leaves out an unnamed nupkg when the release has setups for other
   processors, and the pair file no longer lists one for Fiddle.
-- **The diff HIGH** (mockoon 9.11.0 -> 9.12.0) is a false alarm, not one in the installer: the
-  Linux `.deb` builds of the same two versions give the same finding (below).
+- **The diff HIGH of the first run** (mockoon 9.11.0 -> 9.12.0) was a false alarm, not one in
+  the installer: the Linux `.deb` builds of the same two versions gave the same finding. It
+  came from IPC handlers registered through a helper, now followed (below); the rows here are
+  from the rerun after that change, which gives mockoon INFO.
 - **The inspect HIGHs**, beekeeper-studio and cherry-studio, are the two apps that are HIGH on
   Linux and macOS ([RESULTS-electron.md](RESULTS-electron.md)). They publish only `.exe` builds
   for Windows, so the zip eval ([RESULTS-electron-win.md](RESULTS-electron-win.md)) didn't have
   them.
 
-Time to diff a pair: median 34 s, slowest 154 s (insomnia, two 530 MiB installers). Installers:
+Time to diff a pair: median 32 s, slowest 142 s (insomnia, two 530 MiB installers). Installers:
 median 159 MiB, largest 549 MiB (insomnia). Each side is unpacked to its own temporary folder,
 and nothing is left behind: after the run there were no `turncoat-app-*` folders left.
 
-## The HIGH (diff): mockoon
+## The first run's HIGH (diff): mockoon
 
 "Code that runs when the app starts now starts processes (child_process.spawn)" in
 `dist/app.js`. The call isn't new: both versions have it, in the updater that starts a
@@ -55,15 +57,22 @@ changed is how. 9.11.0 passes the handler to `ipcMain.on`, which turncoat knows 
 when a window asks (T2, and `inspect` shows no T2 for a new app). 9.12.0's "harden Electron IPC"
 change registers every handler through a local helper that calls `ipcMain.on`, and turncoat
 treats a function passed to a local function as run where it's passed, so the same call reads
-as running at startup (T1). Fixtures with the two shapes give MEDIUM T2 and HIGH T1. Following a
-handler through such a helper is in `docs/MILESTONES.md` under Next.
+as running at startup (T1). Fixtures with the two shapes gave MEDIUM T2 and HIGH T1.
 
-The MEDIUM beside it, "references host (127.0.0.1)", is new in 9.12.0: the sign-in flow now
-waits on a local port for the browser to come back.
+turncoat now follows a handler through such a helper (`docs/MILESTONES.md`, 2026-12-28), and
+the rerun gives no finding above INFO. The MEDIUM beside it, "references host (127.0.0.1)", went
+too: the sign-in flow that waits on a local port for the browser is reached only from a
+window's request as well.
 
 ## The MEDIUMs (diff)
 
 - trilium's `git.new` link and upscayl's bundled lint tool, as on Linux and in the zip eval.
+- insomnia 13.5.0: "Code that runs when the app starts now makes network requests
+  (dns/promises.lookup)" in `entry.main.min.js`. The new `src/main/safe-fetch.ts` builds an
+  HTTP client as the app starts and gives it a lookup function, which turncoat counts as able
+  to run then. Until IPC handlers registered through a helper counted as later (2026-12-28,
+  `docs/MILESTONES.md`), 13.4.0's lookup in a lint helper only its handlers reach seemed to run
+  at start too, so this one wasn't new; the rows here, as on Linux and in the zip eval, are from the rerun after that change.
 - electron/fiddle 0.39.0: the newly bundled `.webpack/sfw/dist/sfw.mjs` makes requests and
   starts processes, in code that runs when called (T2), as on macOS and in the zip eval.
 - cherry-studio 2.2.12: two new hosts at startup, `analytics.cherry-ai.com` and
@@ -94,7 +103,7 @@ the installer vs folder diff, for apps that also publish a `.zip` or `.nupkg`.
 | mattermost/desktop | v5.13.7 -> v5.13.8 | mattermost-desktop-setup-5.13.8-win.exe | 7z | 210 | yes | none | low | zip: none / none |
 | logseq/logseq | 2.0.3 -> 2.0.4 | Logseq-win-x64-2.0.4-nsis.exe | 7z | 150 | yes | none | medium | zip: none / none |
 | obsidianmd/obsidian-releases | v1.15.1 -> v1.16.2 | Obsidian-1.16.2.exe | 7z | 239 | yes | info | low |  |
-| Kong/insomnia | core@13.4.0 -> core@13.5.0 | Insomnia.Core-nsis-13.5.0.exe | 7z | 549 | yes | info | medium | nupkg: none / none |
+| Kong/insomnia | core@13.4.0 -> core@13.5.0 | Insomnia.Core-nsis-13.5.0.exe | 7z | 549 | yes | medium | medium | nupkg: none / none |
 | Eugeny/tabby | v1.0.237 -> v1.0.238 | tabby-1.0.238-setup-x64.exe | 7z | 162 | yes | none | low | zip: none / none |
 | podman-desktop/podman-desktop | v1.30.7 -> v1.31.0 | podman-desktop-1.31.0-x64.exe | 7z | 159 | yes | info | low |  |
 | Heroic-Games-Launcher/HeroicGamesLauncher | v2.22.3 -> v2.22.4 | Heroic-2.22.4-Setup-x64.exe | 7z | 148 | yes | none | low |  |
@@ -105,7 +114,7 @@ the installer vs folder diff, for apps that also publish a `.zip` or `.nupkg`.
 | Automattic/simplenote-electron | v2.27.2 -> v2.27.3 | Simplenote-win-2.27.3-x64.exe | 7z | 109 | yes | info | medium |  |
 | johannesjo/super-productivity | v20.3.2 -> v20.4.0 | superProductivity-x64.exe | 7z | 249 | yes | low | none |  |
 | upscayl/upscayl | v2.11.5 -> v2.15.0 | upscayl-2.15.0-win.exe | 7z | 249 | no | medium | low | zip: none / none |
-| mockoon/mockoon | v9.11.0 -> v9.12.0 | mockoon.setup.9.12.0.exe | 7z | 122 | yes | high | low |  |
+| mockoon/mockoon | v9.11.0 -> v9.12.0 | mockoon.setup.9.12.0.exe | 7z | 122 | yes | info | low |  |
 | usebruno/bruno | v4.3.0 -> v4.4.0 | bruno_4.4.0_x64_win.exe | 7z | 143 | yes | info | medium | zip: none / none |
 | TriliumNext/Notes | v0.94.1 -> v0.95.0 | TriliumNextNotes-v0.95.0-windows-x64.exe | squirrel | 163 | yes | medium | low | zip: none / none |
 | beekeeper-studio/beekeeper-studio | v6.3.6 -> v6.3.7 | Beekeeper-Studio-Setup-6.3.7.exe | 7z | 269 | yes | info | high |  |
