@@ -1,9 +1,8 @@
 # turncoat evaluation: agent skills malicious from their first release
 
-Dataset: DataDog/malicious-software-packages-dataset, `samples/ai-skills/malicious_intent`
-(one sample per skill). Each is checked with `turncoat inspect --strict --offline`, in a
-container with no network: what its plugin runs on its own and what its instructions have
-the agent run. Nothing is executed.
+Dataset: DataDog/malicious-software-packages-dataset, `samples/ai-skills/malicious_intent`, one sample each.
+Each is checked with `turncoat inspect --strict --offline`, in a container with no network:
+what its plugin runs on its own and what its instructions have the agent run. Nothing is executed.
 
 ## Summary
 
