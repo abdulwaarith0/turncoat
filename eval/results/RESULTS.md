@@ -128,4 +128,4 @@ look (a new install script is one); this counts them all as alarms.
 | `@memtensor/memos-cloud-openclaw-plugin` | 0.1.23 | 0.1.22 | 2026-09-23 | medium | medium file.executable.added; medium behavior.added.exec.process; medium behavior.added.exec.process |
 | `@memtensor/memos-cloud-openclaw-plugin` | 0.1.25 | 0.1.24 | 2026-09-23 | medium | medium file.executable.added; medium behavior.added.exec.process; medium behavior.added.exec.process |
 
-Timing: median 414 ms, p95 1298 ms per diff (offline, release build).
+Timing: median 493 ms, p95 1587 ms per diff (offline, release build).
