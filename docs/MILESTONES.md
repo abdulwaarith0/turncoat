@@ -1648,9 +1648,26 @@ Files beside the archive are no longer compared against the index (cherry-studio
   is now later and the new one shows.
 - Same release, folder and installer: still no finding in 16 of 17.
 
+## Evals rerun on the current code (2026-12-29)
+
+The suites last run on 12-20, before the MCP tool diff, Electron, fuses, snapshots, installers
+and the helper rule, rerun at 8e88bc3 (Docker image rebuilt; host binary for the skills and MCP
+pairs). Pairs and samples are the same as before; each row was compared with the last run's.
+
+- npm, compromised releases: 1448 rows, the same severities and counts (HIGH 1363/1368).
+- npm, clean updates: 902, still 10 HIGH. Four MCP packages go from nothing or INFO to LOW,
+  "Tool ... has a new description", the rule added that night, after this suite ran.
+- PyPI, compromised releases 28/28 and clean updates 0/489: every row the same.
+- PyPI, malicious from the first release: 1816 samples and 491 clean releases, every row the
+  same (install view HIGH 91.8%).
+- Skills, malicious (51/204) and MCP-named packages (23/32): every row the same.
+- Skills and plugins, clean: 808 units at the same commits, the same but for one LOW (a new tool
+  in the Discord plugin's `server.ts`, from the same MCP tool diff). diff 3/487, inspect 16/808.
+- MCP servers, clean: 150 npm and 71 PyPI pairs, every row the same (4 HIGH npm, 0 PyPI), and the
+  same tools counted (5,843 and 1,658, none poisoned).
+
 ## Next
 
-- Rerun the npm, PyPI and skills evals on the current code.
 - Electron, continued: plain NSIS installers; helpers that are methods (`ipc.on(c, h)` on an
   object of the app's own) aren't followed yet.
 - First-release malware: 148 misses left (8.2%); most show nothing at any severity (no
