@@ -87,10 +87,10 @@ The latest release of each of the 500 most downloaded PyPI projects
 | Rule, install view (HIGH+, once per package) | Packages |
 |---|---|
 | `pypi.pth.added` | 2 |
-| `behavior.added.exec.process` | 1 |
 | `behavior.added.pkg.install` | 1 |
-| `behavior.added.code.dynamic` | 1 |
 | `behavior.added.net.outbound` | 1 |
+| `behavior.added.exec.process` | 1 |
+| `behavior.added.code.dynamic` | 1 |
 | `behavior.added.net.send` | 1 |
 | `behavior.added.exec.dropped` | 1 |
 
@@ -112,4 +112,4 @@ Not analyzed, by reason:
 - 1: turncoat: limit exceeded: torch-2.15.0-cp315-cp315t-manylinux_2_28_x86_64.whl is 513 MiB, over the 256 MiB download limit
 - 1: turncoat: limit exceeded: pyspark-4.3.0.tar.gz is 434 MiB, over the 256 MiB download limit
 
-Timing: median 8 ms per `inspect` (offline, release build).
+Timing: median 7 ms per `inspect` (offline, release build).
