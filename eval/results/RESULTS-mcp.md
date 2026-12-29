@@ -29,7 +29,7 @@ dataset's postmark-mcp stops at 1.0.15, the clean copies published before the tu
 | **HIGH or above** | **4/150 (2.7%)** | **0/71** |
 | MEDIUM or above | 25/150 | 5/71 |
 | highest LOW / INFO / nothing | 18 / 43 / 64 | 19 / 13 / 34 |
-| time per pair, median / p90 | 0.3 s / 2.4 s | 0.2 s / 0.4 s |
+| time per pair, median / p90 | 0.3 s / 1.9 s | 0.2 s / 0.4 s |
 
 No MCP rule (`mcp.tool.poisoned`, `behavior.added.mail.copy`) fires on any pair. The four HIGH
 findings come from rules that predate MCP support:
