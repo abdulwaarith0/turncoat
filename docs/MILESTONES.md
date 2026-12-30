@@ -1691,6 +1691,16 @@ pairs). Pairs and samples are the same as before; each row was compared with the
 - VS Code extensions (300), Electron Linux (40), macOS (26), Windows zip (18) and installers
   (38): every pair the same as before, findings included.
 
+## Release 0.2 (2026-12-30)
+
+- Everything since 0.1.0 (306 commits): VS Code extensions, agent skills and Claude Code
+  plugins, MCP servers (the tool diff included), and Electron apps (Linux, macOS and Windows
+  archives, electron-builder and Squirrel installers, fuses, recorded archive hashes, V8
+  snapshots, handlers registered through helpers and methods), with the npm, PyPI and
+  crates.io suites rerun on the current code (2026-12-29).
+- Workspace version 0.2.0, README action pinned to `@v0.2.0`; README and INCIDENTS no longer
+  call the v2 ecosystems unreleased.
+
 ## Next
 
 - Electron, continued: plain NSIS installers.
