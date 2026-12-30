@@ -1,8 +1,7 @@
 # Replaying the incidents
 
 What turncoat says about real supply-chain attacks on npm, PyPI, crates.io, VS Code
-extensions, agent skills, MCP servers and Electron apps, as of 0.1.0 (the v2 ecosystems:
-unreleased).
+extensions, agent skills, MCP servers and Electron apps, as of 0.2.0.
 
 Two kinds of evidence:
 
