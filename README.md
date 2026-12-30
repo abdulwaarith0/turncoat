@@ -7,7 +7,7 @@ one didn't (network calls, new processes, dynamically built code, new install ho
 that code runs, and the exact lines as evidence. It never executes the code it analyzes.
 
 > Status: pre-alpha. npm, PyPI, crates.io, VS Code extensions, agent skills and Claude Code
-> plugins, MCP servers and Electron apps (unreleased). See [docs/DESIGN.md](docs/DESIGN.md) for the plan,
+> plugins, MCP servers and Electron apps. See [docs/DESIGN.md](docs/DESIGN.md) for the plan,
 > [docs/INCIDENTS.md](docs/INCIDENTS.md) for what it says about real attacks, and
 > [docs/MILESTONES.md](docs/MILESTONES.md) for what has been verified so far.
 
@@ -319,7 +319,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: abdulwaarith0/turncoat@v0.1.0
+      - uses: abdulwaarith0/turncoat@v0.2.0
         with:
           lockfile: package-lock.json   # default
           fail-on: high                 # default; `none` never fails
