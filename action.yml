@@ -45,7 +45,7 @@ outputs:
 runs:
   using: composite
   steps:
-    # Pinned to a release tag (`@v0.1.0`): use that release's binary, checked against its
+    # Pinned to a release tag (`@v0.2.0`): use that release's binary, checked against its
     # SHA256SUMS. Anything else (a branch, a commit, no binary for this runner, or a release the
     # token can't read): build from source below.
     - name: Download the prebuilt turncoat
