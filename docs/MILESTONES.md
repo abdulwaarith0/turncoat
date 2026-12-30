@@ -1666,10 +1666,34 @@ pairs). Pairs and samples are the same as before; each row was compared with the
 - MCP servers, clean: 150 npm and 71 PyPI pairs, every row the same (4 HIGH npm, 0 PyPI), and the
   same tools counted (5,843 and 1,658, none poisoned).
 
+## v2: handlers registered through a method (2026-12-30)
+
+### What was built
+
+- The helper rule above now follows methods of the code's own objects and classes, found
+  through the object, never by name: an object literal's methods and function-valued
+  properties, class methods (static too) and function-valued fields, `X.prototype.m = ...` and
+  `x.m = ...`. A call reaches the method through the object's name, `this` inside a class or
+  object method, `new C().m`, or a name or field (`this.ipc`) given `new C()` once. So
+  `ipc.on(channel, handler)` on an app's own `Ipc` object keeps the handler for later (T2), as
+  `ipcMain.on` does, and so does a VS Code `commands.add(id, f)` that calls `registerCommand`.
+- What keeps a handler T1: another object's `on` (an emitter's, or one the scan can't tie to
+  the app's code), a method that calls the handler, an object or method name given something
+  else, or `this` inside a plain function, which isn't the method's object.
+
+### Checks
+
+- Unit tests: 260 passed; ten method forms (all later), seven that must stay at load, and a VS
+  Code `Commands` class. Live suites: 18 passed.
+
+### Evals (all rerun)
+
+- VS Code extensions (300), Electron Linux (40), macOS (26), Windows zip (18) and installers
+  (38): every pair the same as before, findings included.
+
 ## Next
 
-- Electron, continued: plain NSIS installers; helpers that are methods (`ipc.on(c, h)` on an
-  object of the app's own) aren't followed yet.
+- Electron, continued: plain NSIS installers.
 - First-release malware: 148 misses left (8.2%); most show nothing at any severity (no
   network, process or `exec` call at all: partial samples), the rest are call-time code that
   isn't a strong signal.
