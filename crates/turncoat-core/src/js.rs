@@ -1300,15 +1300,37 @@ fn keeps_for_later(later: &[&str], callee: &Expression<'_>) -> bool {
     })
 }
 
-/// Local functions that keep a handler for later: every use of one of their parameters passes
-/// it to a call that keeps it (`function on(channel, handler) { ipcMain.on(channel, handler) }`)
-/// or sits inside a function handed to one (`ipcMain.on(channel, (e, ...a) => check(e) &&
-/// handler(e, ...a))`). A handler passed to one of them is kept for later too. A parameter
-/// used any other way (`handler()` there and then) runs with the call, as before.
+/// Where a helper's methods live: a name (an object literal, a class, a constructor function),
+/// or a field of a class's instances (`this.ipc` in its methods).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum Holder {
+    Name(Key),
+    Field(Key, String),
+}
+
+/// A local function, or a method of an object or class of the module's own.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum Helper {
+    Function(Key),
+    Method(Holder, String),
+}
+
+/// Local functions and methods that keep a handler for later: every use of one of their
+/// parameters passes it to a call that keeps it (`function on(channel, handler) {
+/// ipcMain.on(channel, handler) }`) or sits inside a function handed to one (`ipcMain.on(channel,
+/// (e, ...a) => check(e) && handler(e, ...a))`). A handler passed to one of them is kept for
+/// later too. A parameter used any other way (`handler()` there and then) runs with the call, as
+/// before. A method is found through the object that holds it, never by its name alone:
+/// `ipc.on(c, h)` with `const ipc = { on(c, h) { ... } }`, `new Ipc()`, `this.on(...)` in the
+/// class, `Ipc.prototype.on = function (c, h) { ... }`; another object's `on` is not one.
 #[derive(Default)]
 struct Registrars {
-    /// The function's name -> for each parameter, whether only later code uses it.
-    later: HashMap<Key, Vec<bool>>,
+    /// The helper -> for each parameter, whether only later code uses it.
+    later: HashMap<Helper, Vec<bool>>,
+    /// Names and fields given one value, `new C()`: the class whose methods they have.
+    instances: HashMap<Holder, Key>,
+    /// The calls to a helper, by span: which arguments each keeps for later.
+    calls: HashMap<(u32, u32), Vec<bool>>,
 }
 
 impl Registrars {
@@ -1318,55 +1340,27 @@ impl Registrars {
             return found;
         }
         // A helper may pass its handler on to another helper: settle them over a few passes.
-        for _ in 0..4 {
-            let mut scan = RegistrarScan {
-                names,
-                later_calls,
-                known: &found,
-                depth: 0,
-                deferred: HashMap::new(),
-                functions: HashMap::new(),
-                rebound: HashSet::new(),
-            };
-            scan.visit_program(program);
-            let mut later = HashMap::new();
-            for (key, bodies) in &scan.functions {
-                if scan.rebound.contains(key) {
-                    continue;
-                }
-                // The name may hold several functions: a parameter is kept only by all of them.
-                let n = bodies.iter().map(Vec::len).min().unwrap_or(0);
-                let flags: Vec<bool> = (0..n)
-                    .map(|i| {
-                        bodies.iter().all(|params| {
-                            params[i].is_some_and(|symbol| {
-                                let total = names.scoping.get_resolved_reference_ids(symbol).len();
-                                total > 0 && scan.deferred.get(&symbol) == Some(&total)
-                            })
-                        })
-                    })
-                    .collect();
-                if flags.contains(&true) {
-                    later.insert(key.clone(), flags);
-                }
+        // The calls are recorded by a pass that knew every helper.
+        for pass in 0..5 {
+            let scan = RegistrarScan::run(program, names, later_calls, &found);
+            if pass == 4 {
+                found.calls = scan.calls;
+                break;
             }
-            if later == found.later {
+            let (later, instances) = scan.settle();
+            if later == found.later && instances == found.instances {
+                found.calls = scan.calls;
                 break;
             }
             found.later = later;
+            found.instances = instances;
         }
         found
     }
 
     /// For a call to one of them, which arguments it keeps for later.
-    fn positions(&self, names: Names<'_>, callee: &Expression<'_>) -> Option<&[bool]> {
-        if self.later.is_empty() {
-            return None;
-        }
-        match callee.without_parentheses() {
-            Expression::Identifier(id) => self.later.get(&names.reference(id)).map(Vec::as_slice),
-            _ => None,
-        }
+    fn at(&self, span: Span) -> Option<&[bool]> {
+        self.calls.get(&(span.start, span.end)).map(Vec::as_slice)
     }
 }
 
@@ -1376,33 +1370,241 @@ struct RegistrarScan<'s> {
     known: &'s Registrars,
     /// How many functions kept for later the walk is inside, within the current function.
     depth: usize,
+    /// What `this` is in the code being walked: the class or object whose method it is.
+    this: Option<Key>,
+    /// Set just before walking a method: the `this` its body sees.
+    method_of: Option<Key>,
+    /// Set just before walking `const C = class {}`: the class's name.
+    class_name: Option<Key>,
     /// Parameter -> how many of its uses are in code kept for later.
     deferred: HashMap<SymbolId, usize>,
-    /// Name -> the parameters of each function bound to it.
-    functions: HashMap<Key, Vec<Vec<Option<SymbolId>>>>,
-    /// Names also given something other than a function.
-    rebound: HashSet<Key>,
+    /// Helper -> the parameters of each function bound to it.
+    functions: HashMap<Helper, Vec<Vec<Option<SymbolId>>>>,
+    /// Helpers also given something other than a function.
+    rebound: HashSet<Helper>,
+    /// How many times each name or field is given a value, and the class when every one is
+    /// `new C()` of the same class.
+    bindings: HashMap<Holder, (usize, Option<Key>)>,
+    calls: HashMap<(u32, u32), Vec<bool>>,
 }
 
-impl<'a> RegistrarScan<'_> {
-    /// A function bound to `key`; uses of its parameters are counted from its own body down.
-    fn bind(&mut self, key: Key, value: &Expression<'a>) {
-        let params = match value.without_parentheses() {
-            Expression::FunctionExpression(f) => &f.params,
-            Expression::ArrowFunctionExpression(a) => &a.params,
-            other => {
-                self.rebound.insert(key);
-                self.visit_expression(other);
-                return;
+/// A property's name, when it is written out (`on`, `'on'`).
+fn property_name(key: &oxc_ast::ast::PropertyKey<'_>) -> Option<String> {
+    key.static_name()?.as_str().map(str::to_string)
+}
+
+impl<'a, 's> RegistrarScan<'s> {
+    fn run(
+        program: &oxc_ast::ast::Program<'a>,
+        names: Names<'s>,
+        later_calls: &'s [&'s str],
+        known: &'s Registrars,
+    ) -> Self {
+        let mut scan = RegistrarScan {
+            names,
+            later_calls,
+            known,
+            depth: 0,
+            this: None,
+            method_of: None,
+            class_name: None,
+            deferred: HashMap::new(),
+            functions: HashMap::new(),
+            rebound: HashSet::new(),
+            bindings: HashMap::new(),
+            calls: HashMap::new(),
+        };
+        scan.visit_program(program);
+        scan
+    }
+
+    /// The helpers this pass found, and the instances it saw.
+    fn settle(&self) -> (HashMap<Helper, Vec<bool>>, HashMap<Holder, Key>) {
+        let once = |holder: &Holder| self.bindings.get(holder).is_none_or(|(n, _)| *n <= 1);
+        let mut later = HashMap::new();
+        for (helper, bodies) in &self.functions {
+            if self.rebound.contains(helper) {
+                continue;
+            }
+            // An object or class given another value may not hold these methods any more.
+            if let Helper::Method(holder, _) = helper
+                && !once(holder)
+            {
+                continue;
+            }
+            // The name may hold several functions: a parameter is kept only by all of them.
+            let n = bodies.iter().map(Vec::len).min().unwrap_or(0);
+            let flags: Vec<bool> = (0..n)
+                .map(|i| {
+                    bodies.iter().all(|params| {
+                        params[i].is_some_and(|symbol| {
+                            let total = self.names.scoping.get_resolved_reference_ids(symbol).len();
+                            total > 0 && self.deferred.get(&symbol) == Some(&total)
+                        })
+                    })
+                })
+                .collect();
+            if flags.contains(&true) {
+                later.insert(helper.clone(), flags);
+            }
+        }
+        let instances = self
+            .bindings
+            .iter()
+            .filter_map(|(holder, (n, class))| match class {
+                Some(class) if *n == 1 => Some((holder.clone(), class.clone())),
+                _ => None,
+            })
+            .collect();
+        (later, instances)
+    }
+
+    /// The name or field an expression reads: `ipc`, `this.ipc`.
+    fn holder(&self, expr: &Expression<'_>) -> Option<Holder> {
+        match expr.without_parentheses() {
+            Expression::Identifier(id) => Some(Holder::Name(self.names.reference(id))),
+            Expression::StaticMemberExpression(m)
+                if matches!(
+                    m.object.without_parentheses(),
+                    Expression::ThisExpression(_)
+                ) =>
+            {
+                Some(Holder::Field(
+                    self.this.clone()?,
+                    m.property.name.to_string(),
+                ))
+            }
+            _ => None,
+        }
+    }
+
+    /// The helper a callee names, if it is one of the module's own.
+    fn helper(&self, callee: &Expression<'_>) -> Option<Helper> {
+        let Expression::StaticMemberExpression(m) = callee.without_parentheses() else {
+            return match callee.without_parentheses() {
+                Expression::Identifier(id) => Some(Helper::Function(self.names.reference(id))),
+                _ => None,
+            };
+        };
+        let method = m.property.name.to_string();
+        let holder = match m.object.without_parentheses() {
+            Expression::ThisExpression(_) => Holder::Name(self.this.clone()?),
+            Expression::NewExpression(n) => match n.callee.without_parentheses() {
+                Expression::Identifier(class) => Holder::Name(self.names.reference(class)),
+                _ => return None,
+            },
+            object => {
+                let holder = self.holder(object)?;
+                match self.known.instances.get(&holder) {
+                    Some(class) => Holder::Name(class.clone()),
+                    None => holder,
+                }
             }
         };
-        self.params(key, params);
+        Some(Helper::Method(holder, method))
+    }
+
+    /// A value given to a name or field: counted, and remembered when it is `new C()`.
+    fn assigned(&mut self, holder: Holder, value: Option<&Expression<'_>>) {
+        let class = match value.map(Expression::without_parentheses) {
+            Some(Expression::NewExpression(n)) => match n.callee.without_parentheses() {
+                Expression::Identifier(class) => Some(self.names.reference(class)),
+                _ => None,
+            },
+            _ => None,
+        };
+        let entry = self.bindings.entry(holder).or_insert((0, class.clone()));
+        entry.0 += 1;
+        if entry.1 != class {
+            entry.1 = None;
+        }
+    }
+
+    /// Walks a function body on its own: uses of its parameters count from there down, and
+    /// `this` there is `this_is` (or, in an arrow, what it is around it).
+    fn body(&mut self, value: &Expression<'a>, this_is: Option<Key>) {
         let saved = std::mem::replace(&mut self.depth, 0);
+        if matches!(
+            value.without_parentheses(),
+            Expression::FunctionExpression(_)
+        ) {
+            self.method_of = this_is;
+        }
         self.visit_expression(value);
         self.depth = saved;
     }
 
-    fn params(&mut self, key: Key, params: &oxc_ast::ast::FormalParameters<'a>) {
+    /// A helper bound to a function (or not: then it is no helper).
+    fn bind(&mut self, helper: Helper, value: &Expression<'a>, this_is: Option<Key>) {
+        let params = match value.without_parentheses() {
+            Expression::FunctionExpression(f) => &f.params,
+            Expression::ArrowFunctionExpression(a) => &a.params,
+            other => {
+                self.rebound.insert(helper);
+                self.visit_expression(other);
+                return;
+            }
+        };
+        self.params(helper, params);
+        self.body(value, this_is);
+    }
+
+    /// A name given a value: a function, an object literal with methods, a class or `new C()`.
+    fn bind_name(&mut self, key: Key, value: &Expression<'a>) {
+        self.assigned(Holder::Name(key.clone()), Some(value));
+        match value.without_parentheses() {
+            Expression::ObjectExpression(o) => {
+                self.rebound.insert(Helper::Function(key.clone()));
+                for property in &o.properties {
+                    match property {
+                        ObjectPropertyKind::ObjectProperty(p) => {
+                            self.visit_property_key(&p.key);
+                            match property_name(&p.key) {
+                                Some(name)
+                                    if matches!(
+                                        p.value.without_parentheses(),
+                                        Expression::FunctionExpression(_)
+                                            | Expression::ArrowFunctionExpression(_)
+                                    ) =>
+                                {
+                                    let helper = Helper::Method(Holder::Name(key.clone()), name);
+                                    self.bind(helper, &p.value, Some(key.clone()));
+                                }
+                                _ => self.visit_expression(&p.value),
+                            }
+                        }
+                        ObjectPropertyKind::MethodProperty(m) => {
+                            self.visit_property_key(&m.key);
+                            if m.kind == oxc_ast::ast::ObjectMethodKind::Method
+                                && let Some(name) = property_name(&m.key)
+                            {
+                                let helper = Helper::Method(Holder::Name(key.clone()), name);
+                                self.params(helper, &m.value.params);
+                            }
+                            self.method(&m.value, Some(key.clone()));
+                        }
+                        ObjectPropertyKind::SpreadProperty(s) => self.visit_spread_element(s),
+                    }
+                }
+            }
+            Expression::ClassExpression(_) => {
+                self.rebound.insert(Helper::Function(key.clone()));
+                self.class_name = Some(key);
+                self.visit_expression(value);
+            }
+            _ => self.bind(Helper::Function(key), value, None),
+        }
+    }
+
+    /// Walks a method's function, with `this` the object or class that holds it.
+    fn method(&mut self, f: &oxc_ast::ast::Function<'a>, this_is: Option<Key>) {
+        let saved = std::mem::replace(&mut self.depth, 0);
+        self.method_of = this_is;
+        self.visit_function(f, oxc_semantic::ScopeFlags::Function);
+        self.depth = saved;
+    }
+
+    fn params(&mut self, helper: Helper, params: &oxc_ast::ast::FormalParameters<'a>) {
         let symbols = params
             .items
             .iter()
@@ -1411,7 +1613,7 @@ impl<'a> RegistrarScan<'_> {
                 _ => None,
             })
             .collect();
-        self.functions.entry(key).or_default().push(symbols);
+        self.functions.entry(helper).or_default().push(symbols);
     }
 }
 
@@ -1421,15 +1623,21 @@ impl<'a> Visit<'a> for RegistrarScan<'_> {
         let some = if all {
             None
         } else {
-            self.known.positions(self.names, &it.callee)
+            self.helper(&it.callee)
+                .and_then(|helper| self.known.later.get(&helper))
+                .cloned()
         };
-        if !all && some.is_none() {
+        let Some(kept) = (if all { Some(Vec::new()) } else { some }) else {
             walk::walk_call_expression(self, it);
             return;
+        };
+        if !all {
+            self.calls
+                .insert((it.span.start, it.span.end), kept.clone());
         }
         self.visit_expression(&it.callee);
         for (i, argument) in it.arguments.iter().enumerate() {
-            let kept = all || some.is_some_and(|p| p.get(i) == Some(&true));
+            let kept = all || kept.get(i) == Some(&true);
             match argument
                 .as_expression()
                 .map(Expression::without_parentheses)
@@ -1458,36 +1666,143 @@ impl<'a> Visit<'a> for RegistrarScan<'_> {
     }
 
     fn visit_function(&mut self, it: &oxc_ast::ast::Function<'a>, flags: oxc_semantic::ScopeFlags) {
+        // A function has its own `this`: a method's object or class, or none we know.
+        let this_is = self.method_of.take();
+        let saved_this = std::mem::replace(&mut self.this, this_is);
         if it.r#type == oxc_ast::ast::FunctionType::FunctionDeclaration
             && let Some(id) = &it.id
         {
-            self.params(self.names.binding(id), &it.params);
+            let key = self.names.binding(id);
+            self.assigned(Holder::Name(key.clone()), None);
+            self.params(Helper::Function(key), &it.params);
             let saved = std::mem::replace(&mut self.depth, 0);
             walk::walk_function(self, it, flags);
             self.depth = saved;
         } else {
             walk::walk_function(self, it, flags);
         }
+        self.this = saved_this;
+    }
+
+    fn visit_class(&mut self, it: &oxc_ast::ast::Class<'a>) {
+        let key = self.class_name.take().or_else(|| {
+            let id = it.id.as_ref()?;
+            let key = self.names.binding(id);
+            if it.r#type == oxc_ast::ast::ClassType::ClassDeclaration {
+                self.assigned(Holder::Name(key.clone()), None);
+            }
+            Some(key)
+        });
+        for decorator in &it.decorators {
+            self.visit_decorator(decorator);
+        }
+        if let Some(heritage) = &it.heritage {
+            self.visit_class_heritage(heritage);
+        }
+        // In the class body, `this` is the class (static parts) or an instance of it (the
+        // rest); both find its methods.
+        let saved_this = std::mem::replace(&mut self.this, key.clone());
+        for element in &it.body.body {
+            match element {
+                oxc_ast::ast::ClassElement::MethodDefinition(m) => {
+                    self.visit_property_key(&m.key);
+                    if m.kind == oxc_ast::ast::MethodDefinitionKind::Method
+                        && let (Some(class), Some(name)) = (&key, property_name(&m.key))
+                    {
+                        let helper = Helper::Method(Holder::Name(class.clone()), name);
+                        self.params(helper, &m.value.params);
+                    }
+                    self.method(&m.value, key.clone());
+                }
+                oxc_ast::ast::ClassElement::PropertyDefinition(p) => {
+                    self.visit_property_key(&p.key);
+                    let Some(value) = &p.value else {
+                        continue;
+                    };
+                    match (&key, property_name(&p.key)) {
+                        (Some(class), Some(name)) => {
+                            if !p.r#static {
+                                let field = Holder::Field(class.clone(), name.clone());
+                                self.assigned(field, Some(value));
+                            }
+                            let helper = Helper::Method(Holder::Name(class.clone()), name);
+                            if matches!(
+                                value.without_parentheses(),
+                                Expression::FunctionExpression(_)
+                                    | Expression::ArrowFunctionExpression(_)
+                            ) {
+                                self.bind(helper, value, key.clone());
+                            } else {
+                                self.rebound.insert(helper);
+                                self.visit_expression(value);
+                            }
+                        }
+                        _ => self.visit_expression(value),
+                    }
+                }
+                other => walk::walk_class_element(self, other),
+            }
+        }
+        self.this = saved_this;
     }
 
     fn visit_variable_declarator(&mut self, it: &VariableDeclarator<'a>) {
         match (&it.id, &it.init) {
             (BindingPattern::BindingIdentifier(id), Some(init)) => {
-                self.bind(self.names.binding(id), init);
+                self.bind_name(self.names.binding(id), init);
             }
             _ => walk::walk_variable_declarator(self, it),
         }
     }
 
     fn visit_assignment_expression(&mut self, it: &AssignmentExpression<'a>) {
+        let assign = it.operator == oxc_ast::ast::AssignmentOperator::Assign;
         match &it.left {
             AssignmentTarget::AssignmentTargetIdentifier(id) => {
                 let key = self.names.reference(id);
-                if it.operator == oxc_ast::ast::AssignmentOperator::Assign {
-                    self.bind(key, &it.right);
+                if assign {
+                    self.bind_name(key, &it.right);
                 } else {
-                    self.rebound.insert(key);
+                    self.assigned(Holder::Name(key.clone()), None);
+                    self.rebound.insert(Helper::Function(key));
                     self.visit_expression(&it.right);
+                }
+            }
+            AssignmentTarget::StaticMemberExpression(m) => {
+                let name = m.property.name.to_string();
+                // `this.ipc = new Ipc()`: a field of the class's instances.
+                if let Expression::ThisExpression(_) = m.object.without_parentheses() {
+                    if let Some(class) = self.this.clone() {
+                        let value = if assign { Some(&it.right) } else { None };
+                        self.assigned(Holder::Field(class, name), value);
+                    }
+                    self.visit_expression(&it.right);
+                    return;
+                }
+                // `Ipc.prototype.on = function (c, h) {}`, `ipc.on = (c, h) => ...`.
+                let owner = match m.object.without_parentheses() {
+                    Expression::StaticMemberExpression(p)
+                        if p.property.name.as_str() == "prototype" =>
+                    {
+                        match p.object.without_parentheses() {
+                            Expression::Identifier(id) => Some(self.names.reference(id)),
+                            _ => None,
+                        }
+                    }
+                    Expression::Identifier(id) => Some(self.names.reference(id)),
+                    _ => None,
+                };
+                match owner {
+                    Some(owner) if assign => {
+                        let helper = Helper::Method(Holder::Name(owner.clone()), name);
+                        self.bind(helper, &it.right, Some(owner));
+                    }
+                    Some(owner) => {
+                        self.rebound
+                            .insert(Helper::Method(Holder::Name(owner), name));
+                        self.visit_expression(&it.right);
+                    }
+                    None => walk::walk_assignment_expression(self, it),
                 }
             }
             _ => walk::walk_assignment_expression(self, it),
@@ -1957,7 +2272,7 @@ impl<'a> Visit<'a> for LoadScan<'_> {
                     None => self.visit_argument(argument),
                 }
             }
-        } else if let Some(later) = self.registrars.positions(self.names, &it.callee) {
+        } else if let Some(later) = self.registrars.at(it.span) {
             for (i, argument) in it.arguments.iter().enumerate() {
                 match argument.as_expression() {
                     Some(e) if later.get(i) == Some(&true) => self.value(e, Value::Later),
@@ -3392,6 +3707,128 @@ app.on('ready', () => cp.spawn('b'));
             ),
             ["load child_process.exec"]
         );
+    }
+
+    #[test]
+    fn electron_handlers_through_a_method() {
+        let when = |src: &str| -> Vec<String> {
+            let src = format!(
+                "const {{ ipcMain }} = require('electron');\nconst cp = require('child_process');\n{src}"
+            );
+            let mut v: Vec<String> = analyze_hosted("main.js", &src, &Host::ELECTRON)
+                .facts
+                .iter()
+                .filter(|f| f.capability == Capability::ExecProcess && !f.binding_site)
+                .map(|f| {
+                    let when = if f.deferred { "later" } else { "load" };
+                    format!("{when} {}", f.api)
+                })
+                .collect();
+            v.sort();
+            v
+        };
+        let later = |src: &str, api: &str| assert_eq!(when(src), [format!("later {api}")], "{src}");
+        let load = |src: &str, api: &str| assert_eq!(when(src), [format!("load {api}")], "{src}");
+        let ipc = "const ipc = { on(c, h) { ipcMain.on(c, h); } };\n";
+        let class = "class Ipc { on(c, h) { ipcMain.on(c, h); } }\n";
+
+        // A method of an object literal, of a class (on an instance, a new one, `this`, a field
+        // holding an instance), a static one, one set on a prototype or on the object.
+        later(
+            &format!("{ipc}ipc.on('a', () => cp.exec('a'));"),
+            "child_process.exec",
+        );
+        later(
+            "const ipc = { handle: (c, h) => ipcMain.handle(c, h) };\nipc.handle('b', () => cp.spawn('b'));",
+            "child_process.spawn",
+        );
+        later(
+            &format!("{class}const i = new Ipc();\ni.on('c', () => cp.fork('c'));"),
+            "child_process.fork",
+        );
+        later(
+            &format!("{class}new Ipc().on('d', () => cp.execFile('d'));"),
+            "child_process.execFile",
+        );
+        later(
+            "class App {\n  constructor() { this.on('e', () => cp.execSync('e')); }\n  on(c, h) { ipcMain.on(c, h); }\n}\nnew App();",
+            "child_process.execSync",
+        );
+        later(
+            &format!(
+                "{class}class App {{ constructor() {{ this.ipc = new Ipc(); this.ipc.on('f', () => cp.spawnSync('f')); }} }}\nnew App();"
+            ),
+            "child_process.spawnSync",
+        );
+        later(
+            "class Ipc { static on(c, h) { ipcMain.on(c, h); } }\nIpc.on('g', () => cp.exec('g'));",
+            "child_process.exec",
+        );
+        later(
+            "function Ipc() {}\nIpc.prototype.on = function (c, h) { ipcMain.on(c, h); };\nnew Ipc().on('h', () => cp.spawn('h'));",
+            "child_process.spawn",
+        );
+        later(
+            "const ipc = {};\nipc.on = (c, h) => ipcMain.on(c, h);\nipc.on('i', () => cp.fork('i'));",
+            "child_process.fork",
+        );
+        // A method that hands its handler to another of the object's methods.
+        later(
+            "const ipc = {\n  on(c, h) { ipcMain.on(c, h); },\n  go(c, h) { this.on(c, h); },\n};\nipc.go('j', () => cp.exec('j'));",
+            "child_process.exec",
+        );
+
+        // Another object's method of the same name, a method that runs its handler, an object
+        // or method given another value, an instance name given something else: runs now.
+        load(
+            &format!(
+                "{ipc}const other = {{ on(c, h) {{ h(); }} }};\nother.on('k', () => cp.exec('k'));"
+            ),
+            "child_process.exec",
+        );
+        load(
+            "const em = require('events');\nconst ipc = { on(c, h) { ipcMain.on(c, h); } };\nem.on('l', () => cp.exec('l'));",
+            "child_process.exec",
+        );
+        load(
+            "const ipc = { on(c, h) { h(); ipcMain.on(c, h); } };\nipc.on('m', () => cp.spawn('m'));",
+            "child_process.spawn",
+        );
+        load(
+            "let ipc = { on(c, h) { ipcMain.on(c, h); } };\nipc = { on(c, h) { h(); } };\nipc.on('n', () => cp.fork('n'));",
+            "child_process.fork",
+        );
+        load(
+            &format!("{ipc}ipc.on = (c, h) => h();\nipc.on('o', () => cp.execFile('o'));"),
+            "child_process.execFile",
+        );
+        load(
+            &format!(
+                "{class}let i = new Ipc();\ni = {{ on: (c, h) => h() }};\ni.on('p', () => cp.execSync('p'));"
+            ),
+            "child_process.execSync",
+        );
+        // `this` in a plain function inside a method is not the object.
+        load(
+            "const ipc = {\n  on(c, h) { ipcMain.on(c, h); },\n  go(c, h) { (function () { this.on(c, h); })(); },\n};\nipc.go('q', () => cp.spawnSync('q'));",
+            "child_process.spawnSync",
+        );
+    }
+
+    #[test]
+    fn extension_commands_through_a_method() {
+        let src = "const cp = require('child_process');\nconst vscode = require('vscode');\n\
+                   class Commands {\n  constructor(ctx) { this.ctx = ctx; }\n  \
+                   add(id, f) { this.ctx.subscriptions.push(vscode.commands.registerCommand(id, f)); }\n}\n\
+                   function activate(c) { const commands = new Commands(c); commands.add('x', () => cp.exec('a')); }\n\
+                   module.exports = { activate };";
+        let facts = analyze_hosted("extension.js", src, &Host::VSCODE).facts;
+        let exec: Vec<bool> = facts
+            .iter()
+            .filter(|f| f.capability == Capability::ExecProcess && !f.binding_site)
+            .map(|f| f.deferred)
+            .collect();
+        assert_eq!(exec, [true]);
     }
 
     #[test]
