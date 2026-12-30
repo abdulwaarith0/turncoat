@@ -1700,6 +1700,13 @@ pairs). Pairs and samples are the same as before; each row was compared with the
   crates.io suites rerun on the current code (2026-12-29).
 - Workspace version 0.2.0, README action pinned to `@v0.2.0`; README and INCIDENTS no longer
   call the v2 ecosystems unreleased.
+- Released 2026-12-30 (owner's OK): tag `v0.2.0` on `af6fc3a`, after CI passed on it. All five
+  platform builds passed their smoke tests and the release is published with `SHA256SUMS` and
+  notes on what's new. Checked again: the downloaded archives match their checksums, and the
+  Linux binary, run in a container with no network, reports `turncoat 0.2.0` and diffs the
+  `setup-cmdclass` and `hook-to-curl` fixtures as CRITICAL, the VS Code `invisible-loader` and
+  MCP `tool-poisoning` replicas as HIGH, and the clean Electron app update as MEDIUM, as the
+  tests expect.
 
 ## Next
 
