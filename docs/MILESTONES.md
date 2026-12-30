@@ -1707,6 +1707,10 @@ pairs). Pairs and samples are the same as before; each row was compared with the
   `setup-cmdclass` and `hook-to-curl` fixtures as CRITICAL, the VS Code `invisible-loader` and
   MCP `tool-poisoning` replicas as HIGH, and the clean Electron app update as MEDIUM, as the
   tests expect.
+- The Action pinned to `@v0.2.0` on the test repo's PR #1: the release can't be read from
+  another repository while turncoat is private, so it built from source at the tag (4.5 min,
+  cold cache), as designed. It found esbuild's install script (HIGH), failed the check, and
+  updated its one PR comment in place (27 packages changed).
 
 ## Next
 
