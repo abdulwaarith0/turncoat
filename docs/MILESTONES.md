@@ -1732,6 +1732,14 @@ pairs). Pairs and samples are the same as before; each row was compared with the
 - Checked: `cargo install turncoat --locked` from crates.io builds (3.5 min) and the installed
   command reports `turncoat 0.2.0` and diffs the `hook-to-curl` fixture as CRITICAL.
 
+## Release 0.2.1, for the GitHub Marketplace (2026-12-31)
+
+- The Marketplace refuses an Action named after an existing GitHub user or organization, and
+  the account `turncoat` exists. The Action's display name is now "turncoat dependency diff",
+  with a shorter description; workflows still use `abdulwaarith0/turncoat@<tag>`.
+- No change to what turncoat finds: 0.2.1 is 0.2.0 with the crates.io manifests and the new
+  Action metadata. README action pinned to `@v0.2.1`.
+
 ## Next
 
 - Electron, continued: plain NSIS installers.
