@@ -1722,6 +1722,16 @@ pairs). Pairs and samples are the same as before; each row was compared with the
   downloaded the x86_64 Linux build, checked it against `SHA256SUMS`, ran `turncoat 0.2.0`, and
   the whole job took 23 s (4.5 min when it built from source). Same finding, same comment.
 
+## crates.io (2026-12-31)
+
+- Published 0.2.0 (owner's OK): `turncoat-core` (the engine) and `turncoat` (the command; the
+  package was `turncoat-cli`, renamed so `cargo install turncoat` works). Only the sources,
+  `data/` and the README go in the packages: the tests and their fixtures, inert replicas of
+  malicious packages, stay in the repository. The code is the same as the `v0.2.0` tag; the
+  manifests gained the crates.io metadata after it.
+- Checked: `cargo install turncoat --locked` from crates.io builds (3.5 min) and the installed
+  command reports `turncoat 0.2.0` and diffs the `hook-to-curl` fixture as CRITICAL.
+
 ## Next
 
 - Electron, continued: plain NSIS installers.
