@@ -1739,6 +1739,11 @@ pairs). Pairs and samples are the same as before; each row was compared with the
   with a shorter description; workflows still use `abdulwaarith0/turncoat@<tag>`.
 - No change to what turncoat finds: 0.2.1 is 0.2.0 with the crates.io manifests and the new
   Action metadata. README action pinned to `@v0.2.1`.
+- Released 2026-12-31 (owner's OK): tag `v0.2.1` on `8c39cb7`, after CI passed on it. One macOS
+  build was cancelled when no GitHub runner picked it up; rerun, it passed and the release was
+  published. The archives match `SHA256SUMS`, and the Linux binary, offline in a container,
+  reports `turncoat 0.2.1` and gives the same five fixture results as 0.2.0. `turncoat-core`
+  and `turncoat` 0.2.1 published to crates.io from the tagged commit.
 
 ## Next
 
