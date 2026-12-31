@@ -1,8 +1,7 @@
-name: turncoat
+name: turncoat dependency diff
 description: >-
-  A behavior changelog for dependency updates: diffs every package a pull request changes in
-  a lockfile (package-lock.json, uv.lock, poetry.lock, or requirements.txt with hashes) and
-  reports what the new versions do that the old ones didn't.
+  Reports what each dependency update in a pull request newly does: network calls, new
+  processes, install hooks.
 branding:
   icon: shield
   color: red
@@ -45,7 +44,7 @@ outputs:
 runs:
   using: composite
   steps:
-    # Pinned to a release tag (`@v0.2.0`): use that release's binary, checked against its
+    # Pinned to a release tag (`@v0.2.1`): use that release's binary, checked against its
     # SHA256SUMS. Anything else (a branch, a commit, no binary for this runner, or a release the
     # token can't read): build from source below.
     - name: Download the prebuilt turncoat
