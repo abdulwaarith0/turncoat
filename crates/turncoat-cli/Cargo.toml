@@ -1,11 +1,17 @@
 [package]
-name = "turncoat-cli"
+name = "turncoat"
 description = "A behavior changelog for every dependency update"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
-publish.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "../../README.md"
+keywords = ["supply-chain", "security", "npm", "pypi", "diff"]
+categories = ["command-line-utilities", "development-tools"]
+# The tests read the core crate's fixtures, which aren't published.
+exclude = ["tests/"]
 
 [[bin]]
 name = "turncoat"
