@@ -7,10 +7,11 @@ version = "0.2.0"
 edition = "2024"
 license = "Apache-2.0"
 rust-version = "1.98"
-publish = false
+repository = "https://github.com/abdulwaarith0/turncoat"
+homepage = "https://github.com/abdulwaarith0/turncoat"
 
 [workspace.dependencies]
-turncoat-core = { path = "crates/turncoat-core" }
+turncoat-core = { path = "crates/turncoat-core", version = "0.2.0" }
 anyhow = "1.0.105"
 base64 = "0.23.1"
 clap = { version = "4.6.10", features = ["derive"] }
