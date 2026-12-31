@@ -45,7 +45,7 @@ interpreter start through a `.pth` file), **T1** on import, **T2** only when cal
 
 Prebuilt binaries for Linux (x86_64, arm64; static), macOS (arm64, x86_64) and Windows (x86_64)
 are attached to each [release](https://github.com/abdulwaarith0/turncoat/releases), with a
-`SHA256SUMS` file to check them against. Or install it from crates.io with Rust 1.98 or later:
+`SHA256SUMS` file to check them against. Or install it from [crates.io](https://crates.io/crates/turncoat) with Rust 1.98 or later:
 `cargo install turncoat --locked`, or build this repository with `cargo build --release`.
 
 ## Usage
@@ -301,6 +301,8 @@ Windows installer):
 
 ## GitHub Action
 
+On the GitHub Marketplace as
+[turncoat dependency diff](https://github.com/marketplace/actions/turncoat-dependency-diff).
 Checks every pull request that changes the lockfile (`package-lock.json` by default, or
 `uv.lock`, `poetry.lock` or a requirements file pinned with hashes), posts the report as one
 comment (updated in place on later pushes) and in the job summary, and fails the check at
