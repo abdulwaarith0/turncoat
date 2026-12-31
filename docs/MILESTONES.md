@@ -1712,6 +1712,16 @@ pairs). Pairs and samples are the same as before; each row was compared with the
   cold cache), as designed. It found esbuild's install script (HIGH), failed the check, and
   updated its one PR comment in place (27 packages changed).
 
+## Open source (2026-12-31)
+
+- The repository is public (owner's decision). Checked first, across all 838 commits: no sample
+  or archive was ever committed (nothing the `.gitignore` keeps out, no `.zip`, `.tgz`, `.whl`,
+  `.exe`, `.asar` or `.vsix`), no token or key, fixtures send only to `.invalid` and `.example`
+  hosts, and the malware-derived results stay untracked.
+- The Action pinned to `@v0.2.0` now uses the release binary: rerun on the test repo's PR #1, it
+  downloaded the x86_64 Linux build, checked it against `SHA256SUMS`, ran `turncoat 0.2.0`, and
+  the whole job took 23 s (4.5 min when it built from source). Same finding, same comment.
+
 ## Next
 
 - Electron, continued: plain NSIS installers.
