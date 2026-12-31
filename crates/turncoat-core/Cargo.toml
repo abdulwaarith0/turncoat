@@ -5,7 +5,13 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
-publish.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "../../README.md"
+keywords = ["supply-chain", "security", "npm", "pypi", "diff"]
+categories = ["development-tools"]
+# The fixtures are inert replicas of malicious packages, kept for the repository's tests only.
+exclude = ["tests/"]
 
 [dependencies]
 base64.workspace = true
