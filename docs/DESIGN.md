@@ -521,14 +521,15 @@ replica** (same structure, harmless payload) to demonstrate the detection.
 | M3 | Lockfile mode (package-lock) + SARIF + GitHub Action | PR comment on a test repo |
 | M4 | PyPI (setup.py, `.pth`, build backends, wheels vs sdist) | eval numbers for PyPI |
 | M5 | crates.io (build.rs, proc-macro, new-dep typosquat), Cargo.lock | arrayref replica caught |
-| 0.1 | Release: crates.io + prebuilt binaries + Action + write-up replaying 2026 incidents | public launch |
+| 0.1 | Release: prebuilt binaries + Action + write-up replaying 2026 incidents | released 2026-12-19 |
+| 0.2 | v2: VS Code extensions, agent skills and plugins, MCP servers, Electron apps | released 2026-12-30; repository public 2026-12-31 |
 
-## 12. Open questions for the owner
+## 12. Decisions
 
-1. **Name**: `turncoat` (free on crates.io and npm today). Keep, or pick another?
-2. **License**: recommend **Apache-2.0** (patent grant, matches yara-x/malcontent/datadog
-   dataset, fine for open-core later). MIT/Apache dual is the Rust norm alternative.
-3. **Repo visibility**: public from day one (build in public, good for portfolio) or private
-   until M2 eval numbers exist (launch with proof)? Recommendation: private until M2.
-4. **Ecosystem order**: npm first (most attacks, most samples), then PyPI, then crates.
-   Alternative: crates first to stand out in the Rust community, but there's far less eval data.
+1. **Name**: `turncoat`.
+2. **License**: Apache-2.0 (patent grant; matches yara-x, malcontent and the Datadog dataset).
+3. **Visibility**: private until the eval numbers and a release existed; public since
+   2026-12-31, after 0.2.0.
+4. **Ecosystem order**: npm first (most attacks, most samples), then PyPI, then crates.io; then
+   VS Code extensions, agent skills and plugins, MCP servers and Electron apps.
+5. **crates.io**: not published yet; install from the release binaries or from source.
