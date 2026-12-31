@@ -532,4 +532,5 @@ replica** (same structure, harmless payload) to demonstrate the detection.
    2026-12-31, after 0.2.0.
 4. **Ecosystem order**: npm first (most attacks, most samples), then PyPI, then crates.io; then
    VS Code extensions, agent skills and plugins, MCP servers and Electron apps.
-5. **crates.io**: not published yet; install from the release binaries or from source.
+5. **crates.io**: published since 0.2.0 as `turncoat` (the command) and `turncoat-core` (the
+   engine), so `cargo install turncoat` works.
