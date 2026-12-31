@@ -51,4 +51,4 @@ jobs:
       - run: cargo test --release --locked -p turncoat-core --test regression_pypi -- --ignored
       - run: cargo test --release --locked -p turncoat-core --test regression_crates -- --ignored
       - run: cargo test --release --locked -p turncoat-core --lib fetch -- --ignored
-      - run: cargo test --release --locked -p turncoat-cli -- --ignored
+      - run: cargo test --release --locked -p turncoat -- --ignored
