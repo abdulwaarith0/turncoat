@@ -45,8 +45,8 @@ interpreter start through a `.pth` file), **T1** on import, **T2** only when cal
 
 Prebuilt binaries for Linux (x86_64, arm64; static), macOS (arm64, x86_64) and Windows (x86_64)
 are attached to each [release](https://github.com/abdulwaarith0/turncoat/releases), with a
-`SHA256SUMS` file to check them against. Or build from source with Rust 1.98 or later:
-`cargo build --release`.
+`SHA256SUMS` file to check them against. Or install it from crates.io with Rust 1.98 or later:
+`cargo install turncoat --locked`, or build this repository with `cargo build --release`.
 
 ## Usage
 
