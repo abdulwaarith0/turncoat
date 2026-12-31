@@ -1744,6 +1744,8 @@ pairs). Pairs and samples are the same as before; each row was compared with the
   published. The archives match `SHA256SUMS`, and the Linux binary, offline in a container,
   reports `turncoat 0.2.1` and gives the same five fixture results as 0.2.0. `turncoat-core`
   and `turncoat` 0.2.1 published to crates.io from the tagged commit.
+- Listed on the GitHub Marketplace by the owner from the v0.2.1 release:
+  [turncoat dependency diff](https://github.com/marketplace/actions/turncoat-dependency-diff).
 
 ## Next
 
